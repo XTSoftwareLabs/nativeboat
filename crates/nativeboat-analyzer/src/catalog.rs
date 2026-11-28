@@ -911,11 +911,17 @@ pub fn exec_command(command: Option<&str>) -> Feature {
 pub fn element(tag: &str) -> Option<Feature> {
     let lowercase = tag.to_ascii_lowercase();
     let (id, name, support, note) = match lowercase.as_str() {
-        "iframe" | "frame" | "frameset" => (
+        "iframe" => (
             "iframe",
             "iframe",
+            Partial,
+            "frames show the application's pages and documents the build compiled, with their scripts, messages and service workers; pages from other sites are not shown",
+        ),
+        "frame" | "frameset" => (
+            "frameset",
+            "frameset",
             Unsupported,
-            "embedded browsing contexts need a browser engine",
+            "framesets are not laid out",
         ),
         "webview" => (
             "webview",

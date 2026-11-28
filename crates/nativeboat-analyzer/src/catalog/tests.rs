@@ -424,11 +424,10 @@ fn web_apis() {
 
 #[test]
 fn elements() {
-    for tag in [
-        "iframe", "frame", "frameset", "webview", "object", "embed", "applet",
-    ] {
+    for tag in ["frame", "frameset", "webview", "object", "embed", "applet"] {
         assert_eq!(support(element(tag)), Unsupported, "{tag}");
     }
+    assert_eq!(support(element("iframe")), Partial);
     assert_eq!(support(element("caption")), Supported);
     for tag in [
         // Media shows its first frame without playing.
