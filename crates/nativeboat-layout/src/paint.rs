@@ -668,14 +668,18 @@ fn spread_corner(corner: Corner, grow: f32) -> Corner {
     }
 }
 
-/// Gradient stops with positions; unpositioned stops are spread evenly.
-fn gradient_stops(stops: &[ColorStop]) -> Vec<(Color, f32)> {
+/// Gradient stops with positions along a gradient line `length` pixels
+/// long; unpositioned stops are spread evenly.
+fn gradient_stops(stops: &[ColorStop], length: f32) -> Vec<(Color, f32)> {
     let last = stops.len().saturating_sub(1);
     let fixed: Vec<Option<f32>> = stops
         .iter()
         .enumerate()
         .map(|(index, stop)| {
-            stop.position.or(match index {
+            let placed = stop
+                .position
+                .map(|position| position + stop.offset / length.max(f32::EPSILON));
+            placed.or(match index {
                 0 => Some(0.0),
                 index if index == last => Some(1.0),
                 _ => None,
@@ -1768,17 +1772,22 @@ impl Painter<'_> {
                     url: url.clone(),
                 }),
             },
-            BackgroundImage::LinearGradient { angle, stops } => items.push(DisplayItem::Gradient {
-                rect,
-                angle: *angle,
-                stops: gradient_stops(stops),
-                radii,
-            }),
+            BackgroundImage::LinearGradient { angle, stops } => {
+                // The gradient line reaches the box's far corners.
+                let (sin, cos) = angle.to_radians().sin_cos();
+                let length = (rect.width * sin).abs() + (rect.height * cos).abs();
+                items.push(DisplayItem::Gradient {
+                    rect,
+                    angle: *angle,
+                    stops: gradient_stops(stops, length),
+                    radii,
+                });
+            }
             // Radial gradients are approximated by a vertical gradient.
             BackgroundImage::RadialGradient { stops } => items.push(DisplayItem::Gradient {
                 rect,
                 angle: 180.0,
-                stops: gradient_stops(stops),
+                stops: gradient_stops(stops, rect.height),
                 radii,
             }),
             BackgroundImage::CrossFade { from, to, progress } => {

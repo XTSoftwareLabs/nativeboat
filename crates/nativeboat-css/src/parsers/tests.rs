@@ -496,7 +496,23 @@ fn background_images() {
     assert_eq!(angle, 180.0);
     assert_eq!(stops.len(), 3);
     assert_eq!(stops[1].position, Some(0.5));
-    assert_eq!(stops[2].position, None);
+    // A length is pixels along the line, which painting places.
+    assert_eq!((stops[2].position, stops[2].offset), (Some(0.0), 10.0));
+    let Some(BackgroundImage::LinearGradient { stops, .. }) = run(
+        background_image,
+        "linear-gradient(black calc(100% - 16px), transparent)",
+    ) else {
+        panic!("expected a gradient");
+    };
+    assert_eq!((stops[0].position, stops[0].offset), (Some(1.0), -16.0));
+    assert_eq!(
+        BackgroundImage::LinearGradient {
+            angle: 180.0,
+            stops: stops.clone()
+        }
+        .to_css(),
+        "linear-gradient(180deg, rgb(0, 0, 0) calc(100% - 16px), rgba(0, 0, 0, 0))"
+    );
     let angle_of = |text: &str| match run(background_image, text) {
         Some(BackgroundImage::LinearGradient { angle, .. }) => angle,
         other => panic!("{text}: {other:?}"),

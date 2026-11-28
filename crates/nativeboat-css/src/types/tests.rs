@@ -244,10 +244,12 @@ fn image_shadow_and_transform_serialization() {
         ColorStop {
             color: Color::BLACK,
             position: None,
+            offset: 0.0,
         },
         ColorStop {
             color: Color::WHITE,
             position: Some(0.5),
+            offset: 0.0,
         },
     ];
     assert_eq!(BackgroundImage::None.to_css(), "none");

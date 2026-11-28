@@ -1518,14 +1518,23 @@ fn helpers() {
     let stop = |position: Option<f32>| ColorStop {
         color: RED,
         position,
+        offset: 0.0,
     };
     let positions = |stops: &[ColorStop]| -> Vec<f32> {
-        gradient_stops(stops)
+        gradient_stops(stops, 100.0)
             .into_iter()
             .map(|(_, position)| position)
             .collect()
     };
-    assert!(gradient_stops(&[]).is_empty());
+    assert!(gradient_stops(&[], 100.0).is_empty());
+    // Stops at lengths are placed along the line's length: 20px and
+    // calc(100% - 16px) of a 100px line.
+    let at = |position: f32, offset: f32| ColorStop {
+        color: RED,
+        position: Some(position),
+        offset,
+    };
+    assert_eq!(positions(&[at(0.0, 20.0), at(1.0, -16.0)]), vec![0.2, 0.84]);
     assert_eq!(positions(&[stop(None)]), vec![0.0]);
     assert_eq!(
         positions(&[stop(Some(-0.2909)), stop(Some(0.5177)), stop(Some(1.2935))]),
