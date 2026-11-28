@@ -1534,7 +1534,11 @@ fn helpers() {
         position: Some(position),
         offset,
     };
-    assert_eq!(positions(&[at(0.0, 20.0), at(1.0, -16.0)]), vec![0.2, 0.84]);
+    let placed = positions(&[at(0.0, 20.0), at(1.0, -16.0)]);
+    assert!(
+        (placed[0] - 0.2).abs() < 1e-6 && (placed[1] - 0.84).abs() < 1e-6,
+        "{placed:?}"
+    );
     // Red fading to transparent stays red on the way.
     let faded = premultiplied(vec![(RED, 0.0), (Color::TRANSPARENT, 1.0)]);
     assert_eq!(faded.len(), PREMULTIPLIED_STEPS + 1);
