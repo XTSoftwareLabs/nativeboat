@@ -511,7 +511,6 @@ const INERT_WEB_CONTENTS: &[(&str, &str)] = &[
     ("endFrameSubscription", "frames are not delivered"),
     ("inspectElement", "developer tools are not available"),
     (
-<<<<<<< HEAD
         "executeJavaScriptInIsolatedWorld",
         "resolves without running the script in the page",
     ),
@@ -522,10 +521,10 @@ const INERT_WEB_CONTENTS: &[(&str, &str)] = &[
     (
         "disableDeviceEmulation",
         "pages are not emulated as other devices",
-=======
+    ),
+    (
         "mainFrame",
         "the page's frame: its url, process ids and send; it has no subframes and runs no scripts",
->>>>>>> origin/main
     ),
 ];
 
