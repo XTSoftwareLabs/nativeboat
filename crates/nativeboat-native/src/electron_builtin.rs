@@ -225,6 +225,10 @@ pub fn module(realm: &mut Realm) -> Object {
         Key::name("protocol"),
         Property::data(Value::Object(protocol)),
     );
+    exports.define(
+        Key::name("TouchBar"),
+        Property::data(Value::Object(touch_bar(realm))),
+    );
     let auto_updater = auto_updater(realm, emitter.as_ref());
     exports.define(
         Key::name("autoUpdater"),
@@ -2050,4 +2054,58 @@ pub(crate) fn file_url(path: &str) -> String {
         }
     }
     url
+}
+
+/// `TouchBar` and its item classes. A Touch Bar is a MacBook's: on Windows,
+/// Electron makes the objects, which keep their options, and shows nothing.
+fn touch_bar(realm: &mut Realm) -> Object {
+    let touch_bar = touch_bar_class(realm, "TouchBar");
+    for name in [
+        "TouchBarButton",
+        "TouchBarColorPicker",
+        "TouchBarGroup",
+        "TouchBarLabel",
+        "TouchBarOtherItemsProxy",
+        "TouchBarPopover",
+        "TouchBarScrubber",
+        "TouchBarSegmentedControl",
+        "TouchBarSlider",
+        "TouchBarSpacer",
+    ] {
+        let item = touch_bar_class(realm, name);
+        touch_bar.define(Key::name(name), Property::hidden(Value::Object(item)));
+    }
+    touch_bar
+}
+
+/// A class whose instances keep the enumerable options they are made with.
+fn touch_bar_class(realm: &mut Realm, name: &'static str) -> Object {
+    let prototype = realm.object();
+    let instance_prototype = prototype.clone();
+    realm.builtin_constructor(
+        name,
+        1,
+        &prototype,
+        move |realm, _, _| {
+            Err(realm.throw(
+                crate::ErrorKind::Type,
+                &format!("Class constructor {name} cannot be invoked without 'new'"),
+            ))
+        },
+        move |realm, _, args| {
+            let object = Object::new(Some(instance_prototype.clone()), crate::Kind::Ordinary);
+            if let Some(Value::Object(options)) = args.first() {
+                for key in ops::own_property_keys(realm, options)? {
+                    if options
+                        .own_property(&key)
+                        .is_some_and(|property| property.enumerable)
+                    {
+                        let value = ops::get(realm, &Value::Object(options.clone()), &key)?;
+                        object.define(key, Property::data(value));
+                    }
+                }
+            }
+            Ok(object)
+        },
+    )
 }
