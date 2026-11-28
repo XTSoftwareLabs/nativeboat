@@ -400,6 +400,9 @@ fn windows_have_no_history_or_developer_tools() {
     let entry = ops::get(&mut realm, &history, &Key::name("getEntryAtIndex")).unwrap();
     let none = ops::call(&mut realm, &entry, history.clone(), &[Value::Number(3.0)]).unwrap();
     assert!(matches!(none, Value::Null));
+}
+
+#[test]
 fn the_main_frame_sends_through_its_contents() {
     let mut realm = Realm::new();
     realm.node_library = Some(library);

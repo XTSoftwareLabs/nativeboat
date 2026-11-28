@@ -767,7 +767,6 @@ pub(crate) fn web_contents(
     Ok(contents)
 }
 
-<<<<<<< HEAD
 /// `webContents.navigationHistory`: a window shows the one page it loaded,
 /// so there is nothing to go back or forward to.
 fn navigation_history(realm: &mut Realm, contents: &Object) {
@@ -811,7 +810,8 @@ fn navigation_history(realm: &mut Realm, contents: &Object) {
         Key::name("navigationHistory"),
         Property::data(Value::Object(history)),
     );
-=======
+}
+
 /// `webContents.mainFrame`: the page, which has no frames of its own the
 /// main process sees. It reads the contents' URL and sends through them.
 fn main_frame(realm: &mut Realm, contents: &Object) {
@@ -863,7 +863,6 @@ fn main_frame(realm: &mut Realm, contents: &Object) {
         ops::call(realm, &method, contents, &[])
     });
     contents.define(Key::name("mainFrame"), Property::data(Value::Object(frame)));
->>>>>>> origin/main
 }
 
 /// Chromium's zoom level of a zoom factor: each level zooms 20% more.
