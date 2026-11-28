@@ -1742,3 +1742,17 @@ fn loaded_files_are_reported_as_file_urls() {
         "file:///C:/My%20App/pages/index%231.html"
     );
 }
+
+#[test]
+fn touch_bars_keep_their_options() {
+    let mut realm = Realm::new();
+    let touch_bar = Value::Object(touch_bar(&mut realm));
+    let button = ops::get(&mut realm, &touch_bar, &Key::name("TouchBarButton")).unwrap();
+    let options = realm.object();
+    options.define(Key::name("label"), Property::data(Value::str("Run")));
+    let item = ops::construct(&mut realm, &button, &[Value::Object(options)]).unwrap();
+    let label = ops::get(&mut realm, &item, &Key::name("label")).unwrap();
+    assert!(matches!(label, Value::String(text) if text.to_rust_lossy() == "Run"));
+    // Classes need `new`.
+    assert!(ops::call(&mut realm, &touch_bar, Value::Undefined, &[]).is_err());
+}

@@ -237,6 +237,8 @@ pub fn electron(api: &str) -> Feature {
         | "Menu" | "MenuItem" | "clipboard" | "shell" | "nativeTheme" | "screen" | "webUtils"
         | "Tray" | "globalShortcut" | "safeStorage" | "powerSaveBlocker" | "powerMonitor"
         | "systemPreferences" | "nativeImage" | "MessageChannelMain" => (Supported, ""),
+        // A MacBook's: Electron on Windows shows nothing either.
+        "TouchBar" => (Supported, ""),
         "desktopCapturer" => (
             Partial,
             "displays are listed as screen sources with empty thumbnails; windows are not listed",

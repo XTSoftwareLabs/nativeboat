@@ -332,6 +332,7 @@ pub(crate) fn install_window_state_methods(realm: &Realm, instance: &Object, win
         "setThumbnailToolTip",
         "setAppDetails",
         "setHasShadow",
+        "setTouchBar",
     ] {
         define(realm, instance, name, 1, |_, _, _| Ok(Value::Undefined));
     }
