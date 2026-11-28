@@ -426,6 +426,8 @@ const WEB_CONTENTS: &[&str] = &[
     "postMessage",
     "isDestroyed",
     "getUserAgent",
+    "devToolsWebContents",
+    "navigationHistory",
     "getURL",
     "getZoomFactor",
     "setZoomFactor",
@@ -510,6 +512,18 @@ const INERT_WEB_CONTENTS: &[(&str, &str)] = &[
     ("beginFrameSubscription", "frames are not delivered"),
     ("endFrameSubscription", "frames are not delivered"),
     ("inspectElement", "developer tools are not available"),
+    (
+        "executeJavaScriptInIsolatedWorld",
+        "resolves without running the script in the page",
+    ),
+    (
+        "enableDeviceEmulation",
+        "pages are not emulated as other devices",
+    ),
+    (
+        "disableDeviceEmulation",
+        "pages are not emulated as other devices",
+    ),
     (
         "mainFrame",
         "the page's frame: its url, process ids and send; it has no subframes and runs no scripts",

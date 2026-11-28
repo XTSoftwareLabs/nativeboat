@@ -383,6 +383,26 @@ fn keys_reach_before_input_listeners_which_may_keep_them_from_the_page() {
 }
 
 #[test]
+fn windows_have_no_history_or_developer_tools() {
+    let mut realm = Realm::new();
+    realm.node_library = Some(library);
+    let emitter = event_emitter(&mut realm).unwrap();
+    let contents = web_contents(&mut realm, emitter.as_ref(), Window::from_raw(10)).unwrap();
+    let target = Value::Object(contents);
+    let tools = ops::get(&mut realm, &target, &Key::name("devToolsWebContents")).unwrap();
+    assert!(matches!(tools, Value::Null));
+    let history = ops::get(&mut realm, &target, &Key::name("navigationHistory")).unwrap();
+    for (name, expected) in [("canGoBack", false), ("canGoForward", false)] {
+        let method = ops::get(&mut realm, &history, &Key::name(name)).unwrap();
+        let answer = ops::call(&mut realm, &method, history.clone(), &[]).unwrap();
+        assert!(matches!(answer, Value::Boolean(value) if value == expected));
+    }
+    let entry = ops::get(&mut realm, &history, &Key::name("getEntryAtIndex")).unwrap();
+    let none = ops::call(&mut realm, &entry, history.clone(), &[Value::Number(3.0)]).unwrap();
+    assert!(matches!(none, Value::Null));
+}
+
+#[test]
 fn the_main_frame_sends_through_its_contents() {
     let mut realm = Realm::new();
     realm.node_library = Some(library);

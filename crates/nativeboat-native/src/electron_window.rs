@@ -646,11 +646,23 @@ pub(crate) fn web_contents(
         0,
         move |_, _, _| Ok(Value::str(&policy.borrow())),
     );
-    define(realm, &contents, "executeJavaScript", 1, |realm, _, _| {
-        let (promise, resolve, _) = crate::promise_builtin::capability(realm);
-        ops::call(realm, &resolve, Value::Undefined, &[Value::Undefined])?;
-        Ok(promise)
-    });
+    for name in ["executeJavaScript", "executeJavaScriptInIsolatedWorld"] {
+        define(realm, &contents, name, 1, |realm, _, _| {
+            let (promise, resolve, _) = crate::promise_builtin::capability(realm);
+            ops::call(realm, &resolve, Value::Undefined, &[Value::Undefined])?;
+            Ok(promise)
+        });
+    }
+    // Pages are not emulated as other devices.
+    for name in ["enableDeviceEmulation", "disableDeviceEmulation"] {
+        define(realm, &contents, name, 1, |_, _, _| Ok(Value::Undefined));
+    }
+    // Developer tools never open, so they have no contents.
+    contents.define(
+        Key::name("devToolsWebContents"),
+        Property::data(Value::Null),
+    );
+    navigation_history(realm, &contents);
     define(realm, &contents, "printToPDF", 1, move |realm, _, args| {
         let (promise, resolve, reject) = crate::promise_builtin::capability(realm);
         let options = arg(args, 0);
@@ -754,6 +766,51 @@ pub(crate) fn web_contents(
     contents.define(Key::name("session"), Property::data(Value::Object(session)));
     main_frame(realm, &contents);
     Ok(contents)
+}
+
+/// `webContents.navigationHistory`: a window shows the one page it loaded,
+/// so there is nothing to go back or forward to.
+fn navigation_history(realm: &mut Realm, contents: &Object) {
+    let history = realm.object();
+    for name in ["canGoBack", "canGoForward", "canGoToOffset"] {
+        define(realm, &history, name, 0, |_, _, _| {
+            Ok(Value::Boolean(false))
+        });
+    }
+    for name in ["goBack", "goForward", "goToIndex", "goToOffset", "clear"] {
+        define(realm, &history, name, 0, |_, _, _| Ok(Value::Undefined));
+    }
+    define(realm, &history, "getActiveIndex", 0, |_, _, _| {
+        Ok(Value::Number(0.0))
+    });
+    define(realm, &history, "length", 0, |_, _, _| {
+        Ok(Value::Number(1.0))
+    });
+    let source = contents.clone();
+    define(
+        realm,
+        &history,
+        "getEntryAtIndex",
+        1,
+        move |realm, _, args| {
+            if ops::to_number(realm, &arg(args, 0))? != 0.0 {
+                return Ok(Value::Null);
+            }
+            let contents = Value::Object(source.clone());
+            let get_url = ops::get_named(realm, &contents, "getURL")?;
+            let url = ops::call(realm, &get_url, contents.clone(), &[])?;
+            let get_title = ops::get_named(realm, &contents, "getTitle")?;
+            let title = ops::call(realm, &get_title, contents, &[])?;
+            let entry = realm.object();
+            entry.define(Key::name("url"), Property::data(url));
+            entry.define(Key::name("title"), Property::data(title));
+            Ok(Value::Object(entry))
+        },
+    );
+    contents.define(
+        Key::name("navigationHistory"),
+        Property::data(Value::Object(history)),
+    );
 }
 
 /// `webContents.mainFrame`: the page, which has no frames of its own the
