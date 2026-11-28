@@ -54,6 +54,15 @@ nativeboat build        # writes dist\<productName>.exe
 dist\<productName>.exe
 ```
 
+## Example
+
+[MarkText Native for Windows](https://github.com/XTSoftwareLabs/marktext-native-win)
+builds the [MarkText](https://github.com/marktext/marktext) Markdown editor
+from its unchanged source with NativeBoat, in GitHub Actions. Its workflows
+show a complete build, from checking out the project to a release, and
+compare the native executable with the official Electron build: download
+size, startup time, memory and processes.
+
 ## Documentation
 
 - [Getting started](docs/getting-started.md): installing, building, signing,
