@@ -1527,7 +1527,7 @@ impl ToCss for BackgroundImage {
                             format_float(position * 100.0)
                         )
                     }
-                    Some(position) if position == 0.0 => {
+                    Some(0.0) => {
                         format!("{} {}px", stop.color.to_css(), format_float(stop.offset))
                     }
                     Some(position) => format!(
