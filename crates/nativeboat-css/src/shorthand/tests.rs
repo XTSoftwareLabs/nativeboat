@@ -538,14 +538,20 @@ fn decoration_and_lists() {
         expanded("text-decoration", "none").unwrap(),
         pairs(&[
             ("text-decoration-line", "none"),
-            ("text-decoration-color", "currentcolor")
+            ("text-decoration-style", "solid"),
+            ("text-decoration-color", "currentcolor"),
+            ("text-decoration-thickness", "auto")
         ])
     );
     assert_eq!(
         expanded("text-decoration", "solid").unwrap()[0],
         ("text-decoration-line", "none".to_owned())
     );
-    assert_eq!(expanded("text-decoration", "1px"), None);
+    assert_eq!(
+        expanded("text-decoration", "1px").unwrap()[3],
+        ("text-decoration-thickness", "1px".to_owned())
+    );
+    assert_eq!(expanded("text-decoration", "1px 2px"), None);
     assert_eq!(
         expanded("list-style", "square inside url(x.png)").unwrap(),
         pairs(&[
