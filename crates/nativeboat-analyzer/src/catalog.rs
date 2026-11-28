@@ -424,6 +424,7 @@ const WEB_CONTENTS: &[&str] = &[
     "postMessage",
     "isDestroyed",
     "getUserAgent",
+    "getURL",
     "getZoomFactor",
     "setZoomFactor",
     "getZoomLevel",
@@ -491,7 +492,6 @@ const INERT_WEB_CONTENTS: &[(&str, &str)] = &[
     ("setVisualZoomLevelLimits", "pages are not pinch-zoomed"),
     ("setAudioMuted", "does not mute the page"),
     ("isLoading", "always false"),
-    ("getURL", "always an empty string"),
     (
         "setUserAgent",
         "getUserAgent reports it; pages keep the native navigator.userAgent",
@@ -995,6 +995,12 @@ pub fn css_property(name: &str, value: &str) -> Option<Feature> {
                 "none takes form controls' native look away and auto keeps it; other values keep the native look",
             )
         }
+        "background-clip" if value.contains("text") => (
+            "background-clip-text",
+            "CSS background-clip: text",
+            Partial,
+            "backgrounds clipped to text are not painted; the text keeps its own color",
+        ),
         name if name.starts_with("scroll-margin") || name.starts_with("scroll-padding") => {
             ("scroll-spacing", "CSS scroll spacing", Supported, "")
         }
