@@ -1146,7 +1146,7 @@ pub fn css_property(name: &str, value: &str) -> Option<Feature> {
             } else {
                 Partial
             },
-            "opaque single-layer linear gradients support angles, single-side directions and increasing percentage, length and calc() stops, including stops outside 0–100%; corner directions, alpha stops, hard stops, repeating/radial gradients and multiple layers remain partial",
+            "single-layer linear gradients support angles, single-side directions, translucent colors (interpolated premultiplied) and increasing percentage, length and calc() stops, including stops outside 0–100%; corner directions, hard stops, repeating/radial gradients and multiple layers remain partial",
         ),
         _ => return None,
     };

@@ -1535,6 +1535,14 @@ fn helpers() {
         offset,
     };
     assert_eq!(positions(&[at(0.0, 20.0), at(1.0, -16.0)]), vec![0.2, 0.84]);
+    // Red fading to transparent stays red on the way.
+    let faded = premultiplied(vec![(RED, 0.0), (Color::TRANSPARENT, 1.0)]);
+    assert_eq!(faded.len(), PREMULTIPLIED_STEPS + 1);
+    let (middle, at_middle) = faded[PREMULTIPLIED_STEPS / 2];
+    assert_eq!((middle.r, middle.g, middle.b, middle.a), (255, 0, 0, 0.5));
+    assert_eq!(at_middle, 0.5);
+    // Stops of one opacity stay as they are.
+    assert_eq!(premultiplied(vec![(RED, 0.0), (BLUE, 1.0)]).len(), 2);
     assert_eq!(positions(&[stop(None)]), vec![0.0]);
     assert_eq!(
         positions(&[stop(Some(-0.2909)), stop(Some(0.5177)), stop(Some(1.2935))]),
