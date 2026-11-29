@@ -993,6 +993,10 @@ fn submit_capture(
                         emit_stream_data(realm, &events.stderr, &events.stderr_pending, &[], true)?;
                         emit_event(realm, &events.stdout, "end", &[])?;
                         emit_event(realm, &events.stderr, "end", &[])?;
+                        // Node's pipes close after they end, before the
+                        // child's own close.
+                        emit_event(realm, &events.stdout, "close", &[Value::Boolean(false)])?;
+                        emit_event(realm, &events.stderr, "close", &[Value::Boolean(false)])?;
                         let code = Value::Number(f64::from(status));
                         emit_event(realm, &events.child, "exit", &[code.clone(), Value::Null])?;
                         emit_event(realm, &events.child, "close", &[code, Value::Null])?;
@@ -1789,7 +1793,7 @@ mod tests {
     }
 
     #[test]
-    fn asynchronous_spawn_emits_spawn_output_end_exit_and_close_in_order() {
+    fn asynchronous_spawn_emits_spawn_output_end_stream_close_exit_and_close_in_order() {
         let mut realm = Realm::new();
         let exports = module(&realm);
         let spawn_args = [Value::str("where.exe"), strings(&realm, &["cmd.exe"])];
@@ -1832,10 +1836,24 @@ mod tests {
             Ok(Value::Undefined)
         });
         listen(&mut realm, &stdout, "end", &end);
+        let events_for_close = events.clone();
+        let closed = realm.function("close", 1, false, move |_, _, _| {
+            events_for_close
+                .borrow_mut()
+                .push("stdout-close".to_owned());
+            Ok(Value::Undefined)
+        });
+        listen(&mut realm, &stdout, "close", &closed);
 
         realm.run_event_loop().unwrap();
         let events = events.borrow();
         assert_eq!(events.first().map(String::as_str), Some("spawn"));
+        let position = |name: &str| events.iter().position(|event| event == name);
+        assert!(position("end") < position("stdout-close"));
+        assert_eq!(
+            events.get(events.len() - 3).map(String::as_str),
+            Some("stdout-close")
+        );
         assert!(events.iter().any(|event| {
             event.starts_with("data:") && event.to_lowercase().contains("cmd.exe")
         }));
