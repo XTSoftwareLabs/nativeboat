@@ -168,3 +168,4 @@ const retargetFor = (node, against) => {
   const id = against === global || !isNode(against) ? 0 : against[ID];
   return wrap(native.retarget(node[ID], id));
 };
+Object.defineProperty(ShadowRoot.prototype, 'adoptedStyleSheets', adoptedStyleSheetsProperty);

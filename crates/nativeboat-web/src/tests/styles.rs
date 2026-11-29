@@ -70,3 +70,28 @@ fn style_sheets() {
         .collect();
     assert_eq!(rules, ["1", "2", "3", "4", "3", "2"]);
 }
+
+/// Documents and shadow roots adopt constructed style sheets: the sheets
+/// apply as style elements kept in step with their rules, also when the
+/// list changes in place, as VS Code's notebook outputs push to it.
+#[test]
+fn adopted_style_sheets() {
+    let mut page = fixture("<div id=host></div>");
+    page.check(
+        r#"
+        const sheet = new CSSStyleSheet(); sheet.replaceSync('p { color: red }');
+        eq(document.adoptedStyleSheets.length, 0, 'none');
+        document.adoptedStyleSheets = [sheet];
+        const adopted = () => [...document.querySelectorAll('style')].map((style) => style.textContent);
+        eq(adopted(), ['p { color: red }'], 'adopted'); eq(document.head.lastChild.localName, 'style', 'at the end of the head');
+        sheet.replaceSync('p { color: blue }'); eq(adopted(), ['p { color: blue }'], 'kept in step');
+        const root = ids('#host').attachShadow({ mode: 'open' });
+        root.adoptedStyleSheets.push(sheet); eq(root.lastChild.textContent, 'p { color: blue }', 'pushed into a shadow root');
+        eq(root.adoptedStyleSheets.includes(sheet), true, 'includes');
+        document.adoptedStyleSheets = []; eq(adopted(), [], 'removed');
+        throws(() => { document.adoptedStyleSheets = [document.createElement('style')]; }, 'TypeError', 'not a sheet');
+        const owned = document.createElement('style'); document.head.appendChild(owned);
+        throws(() => { document.adoptedStyleSheets = [owned.sheet]; }, 'NotAllowedError', 'not constructed');
+        "#,
+    );
+}
