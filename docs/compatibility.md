@@ -143,7 +143,7 @@ implemented natively, so they work without their addon:
 | Web Workers | Partial | dedicated workers run on their page's thread, so long work in a worker holds up the page; a worker script the application makes while it runs, such as a blob, runs only when it just declares, assigns, calls and imports; `SharedWorker` is not available |
 | Web Crypto (`crypto.subtle`) | Partial | SHA digests, HMAC, AES-GCM, AES-CBC and AES-CTR, PBKDF2 and HKDF, with secret keys in raw and JWK formats; RSA, elliptic curves and key wrapping are not available |
 | WebAssembly | Partial | where `WebSocket` is available; modules run in an interpreter, slower than in Electron; SIMD, threads, exception handling, multiple memories and 64-bit memories are not available |
-| Shadow DOM | Partial | shadow trees render with their own style sheets, `:host`, `:host-context()` and `::slotted()`, and retarget events and focus; `adoptedStyleSheets`, `::part()`, `slotchange` and manual slot assignment are not available |
+| Shadow DOM | Partial | shadow trees render with their own style sheets, `:host`, `:host-context()` and `::slotted()`, and retarget events and focus; documents and shadow roots adopt constructed style sheets (`adoptedStyleSheets`); `::part()`, `slotchange` and manual slot assignment are not available |
 | Custom elements | Partial | autonomous and customized built-in elements upgrade and get their lifecycle callbacks; form-associated elements, `ElementInternals` and `adoptedCallback` are not available |
 | HTML drag and drop | Supported | drags inside the app, to and from other apps, and files dropped from Windows |
 | Custom drag images (`setDragImage`) | Partial | drags show the platform's image |

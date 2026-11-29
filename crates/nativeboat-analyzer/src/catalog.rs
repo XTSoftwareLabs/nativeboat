@@ -865,7 +865,7 @@ pub fn web(api: &str) -> Option<Feature> {
         "shadow-dom" => (
             "Shadow DOM",
             Partial,
-            "shadow trees render with their own style sheets, :host, :host-context() and ::slotted(), and retarget events and focus; no adoptedStyleSheets, ::part(), slotchange or manual slot assignment",
+            "shadow trees render with their own style sheets, :host, :host-context() and ::slotted(), and retarget events and focus; documents and shadow roots adopt constructed style sheets; no ::part(), slotchange or manual slot assignment",
         ),
         "custom-elements" => (
             "Custom elements",

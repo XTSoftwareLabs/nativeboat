@@ -292,9 +292,12 @@ const cssRule = (text, sheet) => {
 };
 
 const SHEET = Symbol('nativeboat.sheet');
-// Rules inserted into a <style> element's sheet go to the renderer.
+// Rules inserted into a <style> element's sheet go to the renderer, and
+// those of a constructed sheet to the documents and shadow roots that
+// adopted it.
 const publishRules = (state) => {
   if (state.owner) page.sheetRules(state.owner[ID], state.rules.join('\n'));
+  if (state.adopters) for (const style of state.adopters.values()) style.textContent = state.rules.join('\n');
 };
 class StyleSheet {
   constructor() {
@@ -304,7 +307,7 @@ class StyleSheet {
 class CSSStyleSheet extends StyleSheet {
   constructor() {
     const sheet = Object.create(CSSStyleSheet.prototype);
-    hidden(sheet, SHEET, { owner: null, rules: [] });
+    hidden(sheet, SHEET, { owner: null, rules: [], adopters: new Map() });
     return sheet;
   }
 
@@ -375,6 +378,72 @@ class CSSStyleSheet extends StyleSheet {
     return Promise.resolve(this);
   }
 }
+// `adoptedStyleSheets` of documents and shadow roots: each adopted sheet
+// shows as a style element at the end of the document's head or of the
+// shadow root, in the list's order, kept in step with the sheet's rules.
+// The list is an array whose changes (such as `push`) apply at once.
+const ADOPTED = Symbol('nativeboat.adopted');
+const adoptSheets = (root, sheets) => {
+  const state = root[ADOPTED];
+  for (const sheet of state.applied) {
+    if (sheets.includes(sheet)) continue;
+    sheet[SHEET].adopters.get(root)?.remove();
+    sheet[SHEET].adopters.delete(root);
+  }
+  const parent = root.nodeType === 9 ? root.head || root.documentElement : root;
+  for (const sheet of sheets) {
+    const sheetState = sheet[SHEET];
+    let style = sheetState.adopters.get(root);
+    if (!style) {
+      style = (root.nodeType === 9 ? root : root.ownerDocument).createElement('style');
+      style.textContent = sheetState.rules.join('\n');
+      sheetState.adopters.set(root, style);
+    }
+    if (parent) parent.appendChild(style);
+  }
+  state.applied = [...new Set(sheets)];
+};
+const checkAdopted = (sheet) => {
+  if (!(sheet instanceof CSSStyleSheet)) throw new TypeError("Failed to set the 'adoptedStyleSheets' property: Failed to convert value to 'CSSStyleSheet'.");
+  if (sheet[SHEET].owner) throw new DOMException("Can't adopt non-constructed stylesheets.", 'NotAllowedError');
+  return sheet;
+};
+const adoptedList = (root) => {
+  if (!own(root, ADOPTED)) {
+    const list = [];
+    const proxy = new Proxy(list, {
+      set(target, key, value) {
+        if (typeof key === 'string' && key !== 'length' && /^\d+$/.test(key)) checkAdopted(value);
+        target[key] = value;
+        adoptSheets(root, target.filter(Boolean));
+        return true;
+      },
+      deleteProperty(target, key) {
+        delete target[key];
+        adoptSheets(root, target.filter(Boolean));
+        return true;
+      },
+    });
+    hidden(root, ADOPTED, { list, proxy, applied: [] });
+  }
+  return root[ADOPTED];
+};
+const adoptedStyleSheetsProperty = {
+  get() {
+    return adoptedList(this).proxy;
+  },
+  set(value) {
+    const sheets = [...value].map(checkAdopted);
+    const { list } = adoptedList(this);
+    list.length = 0;
+    list.push(...sheets);
+    adoptSheets(this, sheets);
+  },
+  configurable: true,
+  enumerable: true,
+};
+Object.defineProperty(Document.prototype, 'adoptedStyleSheets', adoptedStyleSheetsProperty);
+
 const sheets = new WeakMap();
 const sheetOf = (element) => {
   let sheet = sheets.get(element);
