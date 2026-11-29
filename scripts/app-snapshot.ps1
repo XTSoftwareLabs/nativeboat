@@ -8,7 +8,8 @@
 # input): `wait:SECONDS`, `key:NAME` (Enter, Escape, Tab, F1-F12,
 # arrows, a letter or digit...), `chord:ctrl+shift+P` (modifiers are set in
 # the application thread's keyboard state while the key is posted),
-# `type:TEXT` (characters) and `shot:NAME` (saves shot-NAME.png).
+# `type:TEXT` (characters), `move:X,Y`, `click:X,Y`, `rclick:X,Y` and
+# `dclick:X,Y` (client pixels) and `shot:NAME` (saves shot-NAME.png).
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$OutputDirectory,
@@ -85,6 +86,35 @@ public static class Snapshot {
         }
     }
 
+    [DllImport("user32.dll")] static extern IntPtr RealChildWindowFromPoint(IntPtr parent, POINT point);
+    [DllImport("user32.dll")] static extern int MapWindowPoints(IntPtr from, IntPtr to, ref POINT point, uint count);
+    public struct POINT { public int X, Y; }
+
+    // Posts a mouse action at a point of the window's client area to the
+    // window or native control there, as the mouse does: `kind` is move,
+    // click, rclick or dclick.
+    public static void Mouse(IntPtr window, string kind, int x, int y) {
+        var point = new POINT { X = x, Y = y };
+        IntPtr target = RealChildWindowFromPoint(window, point);
+        if (target == IntPtr.Zero) target = window;
+        MapWindowPoints(window, target, ref point, 1);
+        IntPtr at = (IntPtr)((point.Y << 16) | (point.X & 0xFFFF));
+        PostMessage(target, 0x0200, IntPtr.Zero, at);
+        Drain(target);
+        if (kind == "move") return;
+        bool right = kind == "rclick";
+        uint down = right ? 0x0204u : 0x0201u;
+        IntPtr held = (IntPtr)(right ? 2 : 1);
+        int presses = kind == "dclick" ? 2 : 1;
+        for (int press = 0; press < presses; press++) {
+            PostMessage(target, press == 1 ? 0x0203u : down, held, at);
+            Drain(target);
+            Thread.Sleep(40);
+            PostMessage(target, down + 1, IntPtr.Zero, at);
+            Drain(target);
+        }
+    }
+
     // Posts characters, one at a time.
     public static void Type(IntPtr window, string text) {
         IntPtr target = Focused(window);
@@ -141,6 +171,10 @@ foreach ($step in $Steps | Where-Object { $_ }) {
             [Snapshot]::Key($handle, (Get-VirtualKey $parts[-1]), $modifiers)
         }
         'type' { [Snapshot]::Type($handle, $value) }
+        { $_ -in 'move', 'click', 'rclick', 'dclick' } {
+            $x, $y = $value -split ','
+            [Snapshot]::Mouse($handle, $kind.Trim(), [int]$x, [int]$y)
+        }
         'shot' { "shot $($value.Trim()): $(Save-Window $handle (Join-Path $OutputDirectory "shot-$($value.Trim()).png"))" }
         default { throw "Unknown step '$step'" }
     }
