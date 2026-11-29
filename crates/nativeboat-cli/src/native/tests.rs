@@ -8143,6 +8143,46 @@ console.log([
     );
 }
 
+/// Array methods and length writes reach arrays through proxies, with and
+/// without traps, and through objects that inherit from a proxy, as in V8.
+#[test]
+fn arrays_behind_proxies_change_as_in_v8() {
+    let fixture = app(r#"'use strict';
+const out = [];
+const attempt = (name, fn) => {
+  try { out.push(name + ':' + JSON.stringify(fn())); } catch (error) { out.push(name + '!' + error.constructor.name); }
+};
+const p = new Proxy([1, 2, 3], {});
+attempt('push', () => [p.push(4), p.length]);
+attempt('length', () => { p.length = 1; return [...p]; });
+attempt('splice', () => [p.splice(0, 1, 'a', 'b'), [...p]]);
+attempt('pop', () => [p.pop(), p.length]);
+attempt('unshift', () => [p.unshift('z'), [...p]]);
+attempt('shift', () => [p.shift(), [...p]]);
+attempt('sort', () => [...p.sort()]);
+attempt('fill', () => [...p.fill(0)]);
+const child = Object.create(p);
+attempt('inherit', () => { child.length = 5; return [child.length, p.length, Object.hasOwn(child, 'length')]; });
+const q = new Proxy([], { set(target, key, value, receiver) { return Reflect.set(target, key, value, receiver); } });
+attempt('reflect', () => { q.push(1, 2); const pushed = q.length; q.length = 0; return [pushed, q.length]; });
+const r = new Proxy([], { defineProperty(target, key, descriptor) { return Reflect.defineProperty(target, key, descriptor); } });
+attempt('define', () => { r.push('x'); r.length = 3; return [r.length, r[0]]; });
+attempt('frozen', () => new Proxy(Object.freeze([1]), {}).push(2));
+const plain = new Proxy({}, {});
+attempt('object', () => { plain.length = 0; Array.prototype.push.call(plain, 'y'); return [plain.length, plain[0]]; });
+console.log(out.join('|'));
+"#);
+    let (code, out, err) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let executable = fixture.path("native-output/native-test.exe");
+    let executed = Command::new(&executable).env("PATH", "").output().unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "push:[4,4]|length:[1]|splice:[[1],[\"a\",\"b\"]]|pop:[\"b\",1]|unshift:[2,[\"z\",\"a\"]]|shift:[\"z\",[\"a\"]]|sort:[\"a\"]|fill:[0]|inherit:[5,1,true]|reflect:[2,0]|define:[3,\"x\"]|frozen!TypeError|object:[1,\"y\"]\n"
+    );
+}
+
 /// A failed job stops new jobs, unless the build keeps going: then jobs
 /// independent of the failure still run, its dependents are skipped, and
 /// every error is reported.
