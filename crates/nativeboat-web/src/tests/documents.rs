@@ -106,13 +106,20 @@ fn iframes_reflect_their_attributes_and_have_no_browsing_context_yet() {
 fn document_write_replaces_the_document_and_loads_it_again() {
     let mut page = fixture("<p id=old>old</p>");
     page.check(r#"
-      const events=[];document.addEventListener('DOMContentLoaded',()=>events.push('ready'));window.addEventListener('load',()=>events.push('load'));
+      globalThis.events=[];document.addEventListener('DOMContentLoaded',()=>events.push('erased'));window.onload=()=>events.push('erased handler');
       eq(document.open(),document,'open returns the document');eq(document.getElementById('old'),null,'emptied');eq(document.readyState,'loading','loading');
+      eq(window.onload,null,'handlers erased');
+      document.addEventListener('DOMContentLoaded',()=>events.push('ready'));window.addEventListener('load',()=>events.push('load'));
       document.write('<p id=new>a');document.writeln('b</p>');document.close();
-      eq(document.getElementById('new').textContent,'ab','written markup');eq(document.body.lastChild.data,'\n','writeln ends its line');eq(document.readyState,'complete','loaded');eq(events.join(),'ready,load','load events');
-      document.close();eq(events.length,2,'close without open does nothing');
-      globalThis.writtenErrors=[];document.addEventListener('error',(event)=>writtenErrors.push(event.target.id),true);
-      document.open();document.write('<img id=written src="missing.png">');document.close();
+      eq(document.getElementById('new').textContent,'ab','written markup');eq(document.body.lastChild.data,'\n','writeln ends its line');
+      eq(document.readyState,'interactive','parsed');eq(events.length,0,'load events are tasks');
+      document.close();
+    "#);
+    page.settle();
+    page.check(r#"
+      eq(events.join(),'ready,load','load events');eq(document.readyState,'complete','loaded');
+      document.open();globalThis.writtenErrors=[];document.addEventListener('error',(event)=>writtenErrors.push(event.target.id),true);
+      document.write('<img id=written src="missing.png">');document.close();
     "#);
     page.settle();
     page.check("eq(writtenErrors.join(),'written','written images load');");

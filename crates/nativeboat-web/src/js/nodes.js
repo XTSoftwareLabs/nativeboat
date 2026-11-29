@@ -1034,11 +1034,14 @@ class Document extends Node {
     return '';
   }
 
-  // `open()` empties the page's document, `write()` gathers its new
-  // markup, and `close()` parses it, runs the scripts it names and loads
-  // the document again.
+  // `open()` empties the page's document and erases its and the window's
+  // listeners, `write()` gathers its new markup, and `close()` parses it,
+  // runs the scripts it names and loads the document again: its
+  // DOMContentLoaded and load events are tasks, as browsers queue them.
   open() {
     if (this !== document) return this;
+    eraseListeners(document);
+    eraseListeners(global);
     while (this.firstChild) this.removeChild(this.firstChild);
     writing = [];
     readyState = 'loading';
@@ -1058,9 +1061,11 @@ class Document extends Node {
     // parser's would.
     parsedMarkup(markup, this);
     readyState = 'interactive';
-    fire(document, Event, 'DOMContentLoaded', { bubbles: true });
-    readyState = 'complete';
-    fire(global, Event, 'load');
+    setTimeout(() => {
+      fire(document, Event, 'DOMContentLoaded', { bubbles: true });
+      readyState = 'complete';
+      fire(global, Event, 'load');
+    }, 0);
   }
 
   write(...text) {
