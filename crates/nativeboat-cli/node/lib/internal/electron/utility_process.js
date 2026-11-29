@@ -271,7 +271,7 @@ class MessagePortMain extends EventEmitter {
       this._flushing = false;
       while (this._started && !this._closed && this._queue.length > 0) {
         const { encoded, ports } = this._queue.shift();
-        this.emit('message', this._plain ? decode(encoded) : { data: decode(encoded), ports });
+        this.emit('message', { data: decode(encoded), ports });
       }
     });
   }
@@ -649,7 +649,7 @@ class ParentPort extends EventEmitter {
       this._flushing = false;
       while (this._queue.length > 0) {
         const { encoded, ports } = this._queue.shift();
-        this.emit('message', { data: decode(encoded), ports });
+        this.emit('message', this._plain ? decode(encoded) : { data: decode(encoded), ports });
       }
     });
   }
