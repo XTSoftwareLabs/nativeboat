@@ -41,6 +41,10 @@ local! {
     /// The control whose native print procedure is running. Windows can
     /// send WM_PRINTCLIENT through its subclass during WM_PRINT.
     static PRINTING: Cell<usize> = const { Cell::new(0) };
+    /// The control whose key press the page cancelled, until the key is
+    /// released: the characters that press types are dropped, as Chromium
+    /// drops a cancelled `keydown`'s `keypress` and text input.
+    static CANCELLED_KEY: Cell<usize> = const { Cell::new(0) };
     static BRUSHES: RefCell<HashMap<COLORREF, HBRUSH>> = RefCell::new(HashMap::new());
 }
 
@@ -1329,7 +1333,14 @@ fn control_message(
             None
         }
         WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
-            if key(window, Some(id), message, wparam, lparam) {
+            let cancelled = key(window, Some(id), message, wparam, lparam);
+            let pressed = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
+            CANCELLED_KEY.set(if pressed && cancelled {
+                hwnd as usize
+            } else {
+                0
+            });
+            if cancelled {
                 return Some(0);
             }
             match (message, wparam as u16) {
@@ -1357,6 +1368,9 @@ fn control_message(
                 _ => None,
             }
         }
+        // The characters of a press the page cancelled (Ctrl+Space types
+        // a space) are not typed.
+        WM_CHAR | WM_SYSCHAR if CANCELLED_KEY.get() == hwnd as usize => Some(0),
         // Tab and Enter would beep in single-line controls.
         WM_CHAR if wparam == 9 || (wparam == 13 && kind != ControlKind::TextArea) => Some(0),
         _ => None,
