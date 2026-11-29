@@ -62,6 +62,10 @@ class Worker extends EventEmitter {
     child.on('message', (data) => this.emit('message', data));
     child.on('error', (_type, _location, report) => this.emit('error', new Error(report || 'The worker failed')));
     child.on('exit', (code) => this._exited(code));
+    // Worker threads end with their process: so do these children.
+    const end = () => child.kill();
+    process.on('exit', end);
+    this.once('exit', () => process.removeListener('exit', end));
   }
 
   _exited(code) {
