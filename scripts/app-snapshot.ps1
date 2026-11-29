@@ -2,22 +2,104 @@
 # window screenshot and the process output, then ends the process. Also
 # writes processes.txt: the CPU time of each process the executable runs
 # as and of its busiest threads, with its command line.
+#
+# -Steps drives the window after the wait, by posting messages to it (no
+# global input): `wait:SECONDS`, `key:NAME` (Enter, Escape, Tab, F1-F12,
+# arrows, a letter or digit...), `chord:ctrl+shift+P` (modifiers are set in
+# the application thread's keyboard state while the key is posted),
+# `type:TEXT` (characters) and `shot:NAME` (saves shot-NAME.png).
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [double]$WaitSeconds = 8,
-    [string[]]$Arguments = @()
+    [string[]]$Arguments = @(),
+    [string[]]$Steps = @()
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
-using System; using System.Runtime.InteropServices;
+using System; using System.Runtime.InteropServices; using System.Threading;
 public static class Snapshot {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")] static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendMessageTimeout(IntPtr h, uint message, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code, uint type);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr process);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] state);
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
     public struct RECT { public int Left, Top, Right, Bottom; }
+
+    // Waits until the window's thread has handled what was posted before.
+    static void Drain(IntPtr target) {
+        IntPtr result;
+        for (int i = 0; i < 2; i++) SendMessageTimeout(target, 0, IntPtr.Zero, IntPtr.Zero, 2, 5000, out result);
+    }
+
+    // Posts one key press; `modifiers` are virtual keys held meanwhile.
+    public static void Key(IntPtr target, int vk, int[] modifiers) {
+        uint scan = MapVirtualKeyW((uint)vk, 0);
+        uint thread = GetWindowThreadProcessId(target, IntPtr.Zero);
+        uint self = GetCurrentThreadId();
+        bool attached = modifiers.Length > 0 && AttachThreadInput(self, thread, true);
+        byte[] saved = new byte[256];
+        if (attached) {
+            Drain(target);
+            Thread.Sleep(150);
+            GetKeyboardState(saved);
+            byte[] held = (byte[])saved.Clone();
+            foreach (int modifier in modifiers) held[modifier] = 0x80;
+            if (Array.IndexOf(modifiers, 0x10) >= 0) held[0xA0] = 0x80;
+            if (Array.IndexOf(modifiers, 0x11) >= 0) held[0xA2] = 0x80;
+            if (Array.IndexOf(modifiers, 0x12) >= 0) held[0xA4] = 0x80;
+            SetKeyboardState(held);
+        }
+        uint down = Array.IndexOf(modifiers, 0x12) >= 0 ? 0x0104u : 0x0100u;
+        PostMessage(target, down, (IntPtr)vk, (IntPtr)(1 | (scan << 16)));
+        Drain(target);
+        Thread.Sleep(40);
+        PostMessage(target, down + 1, (IntPtr)vk, (IntPtr)(1 | (scan << 16) | (3u << 30)));
+        Drain(target);
+        if (attached) {
+            SetKeyboardState(saved);
+            AttachThreadInput(self, thread, false);
+        }
+    }
+
+    // Posts characters, one at a time.
+    public static void Type(IntPtr target, string text) {
+        foreach (char c in text) {
+            PostMessage(target, 0x0102, (IntPtr)c, (IntPtr)1);
+            Drain(target);
+            Thread.Sleep(90);
+        }
+    }
 }
 '@
+$keys = @{
+    enter = 0x0D; escape = 0x1B; esc = 0x1B; tab = 0x09; space = 0x20; backspace = 0x08; delete = 0x2E
+    up = 0x26; down = 0x28; left = 0x25; right = 0x27; home = 0x24; end = 0x23; pageup = 0x21; pagedown = 0x22
+    ctrl = 0x11; control = 0x11; shift = 0x10; alt = 0x12; comma = 0xBC; period = 0xBE; backquote = 0xC0
+}
+function Get-VirtualKey([string]$name) {
+    $lower = $name.ToLowerInvariant()
+    if ($keys.ContainsKey($lower)) { return $keys[$lower] }
+    if ($lower -match '^f([1-9]|1[0-2])$') { return 0x6F + [int]$Matches[1] }
+    if ($name.Length -eq 1 -and $name -match '[A-Za-z0-9]') { return [int][char]$name.ToUpperInvariant() }
+    throw "Unknown key '$name'"
+}
+function Save-Window([IntPtr]$handle, [string]$path) {
+    $rect = New-Object Snapshot+RECT
+    [void][Snapshot]::GetWindowRect($handle, [ref]$rect)
+    $width = [Math]::Max(1, $rect.Right - $rect.Left); $height = [Math]::Max(1, $rect.Bottom - $rect.Top)
+    $bitmap = New-Object System.Drawing.Bitmap $width, $height
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $dc = $graphics.GetHdc(); [void][Snapshot]::PrintWindow($handle, $dc, 2); $graphics.ReleaseHdc($dc)
+    $bitmap.Save($path)
+    "${width}x${height}"
+}
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $profileDir = Join-Path $OutputDirectory 'profile'
 New-Item -ItemType Directory -Force "$profileDir\Roaming", "$profileDir\Local" | Out-Null
@@ -28,18 +110,29 @@ if ($Arguments.Count) { $start.ArgumentList = $Arguments }
 $process = Start-Process @start
 Start-Sleep -Milliseconds ([int]($WaitSeconds * 1000))
 $process.Refresh()
+foreach ($step in $Steps | Where-Object { $_ }) {
+    if ($process.HasExited) { break }
+    $kind, $value = $step -split ':', 2
+    $handle = $process.MainWindowHandle
+    switch ($kind.Trim()) {
+        'wait' { Start-Sleep -Milliseconds ([int]([double]$value * 1000)) }
+        'key' { [Snapshot]::Key($handle, (Get-VirtualKey $value.Trim()), [int[]]@()) }
+        'chord' {
+            $parts = $value.Trim() -split '\+'
+            $modifiers = [int[]]@($parts | Select-Object -SkipLast 1 | ForEach-Object { Get-VirtualKey $_ })
+            [Snapshot]::Key($handle, (Get-VirtualKey $parts[-1]), $modifiers)
+        }
+        'type' { [Snapshot]::Type($handle, $value) }
+        'shot' { "shot $($value.Trim()): $(Save-Window $handle (Join-Path $OutputDirectory "shot-$($value.Trim()).png"))" }
+        default { throw "Unknown step '$step'" }
+    }
+    $process.Refresh()
+}
 if ($process.HasExited) {
     "exited with $($process.ExitCode)"
 } else {
-    $handle = $process.MainWindowHandle
-    $rect = New-Object Snapshot+RECT
-    [void][Snapshot]::GetWindowRect($handle, [ref]$rect)
-    $width = [Math]::Max(1, $rect.Right - $rect.Left); $height = [Math]::Max(1, $rect.Bottom - $rect.Top)
-    $bitmap = New-Object System.Drawing.Bitmap $width, $height
-    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-    $dc = $graphics.GetHdc(); [void][Snapshot]::PrintWindow($handle, $dc, 2); $graphics.ReleaseHdc($dc)
-    $bitmap.Save("$OutputDirectory\window.png")
-    "window '$($process.MainWindowTitle)' ${width}x${height} working set $([int]($process.WorkingSet64 / 1MB)) MB"
+    $size = Save-Window $process.MainWindowHandle "$OutputDirectory\window.png"
+    "window '$($process.MainWindowTitle)' $size working set $([int]($process.WorkingSet64 / 1MB)) MB"
     $report = foreach ($running in Get-Process | Where-Object { $_.Path -eq $process.Path }) {
         $command = (Get-CimInstance Win32_Process -Filter "ProcessId=$($running.Id)").CommandLine
         # Working set, then private bytes: what the process holds, which

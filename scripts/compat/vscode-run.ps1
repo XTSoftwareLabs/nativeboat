@@ -6,14 +6,17 @@
 # NATIVEBOAT_TRACE_IPC=1, VSCODE_ARGUMENTS=--log=trace (more command line
 # arguments) or VSCODE_OPEN=src/app.ts (the file to open instead of the
 # README) for the run, and -Settings is a JSON object of
-# more settings, such as {"workbench.editorAssociations": {...}}.
+# more settings, such as {"workbench.editorAssociations": {...}}. -Steps
+# drives the window after the wait (see app-snapshot.ps1), such as
+# chord:ctrl+shift+F, type:needle, wait:5, shot:search.
 param(
     [Parameter(Mandatory)][string]$Out,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$Folder,
     [int]$WaitSeconds = 120,
     [string[]]$Environment = @(),
-    [string]$Settings = ''
+    [string]$Settings = '',
+    [string[]]$Steps = @()
 )
 $ErrorActionPreference = 'Stop'
 foreach ($setting in $Environment | Where-Object { $_ }) {
@@ -56,7 +59,7 @@ $arguments += Join-Path $Folder ($env:VSCODE_OPEN ? $env:VSCODE_OPEN : 'README.m
 # More command line arguments, such as --log=trace, from VSCODE_ARGUMENTS.
 if ($env:VSCODE_ARGUMENTS) { $arguments += $env:VSCODE_ARGUMENTS -split ' ' | Where-Object { $_ } }
 & (Join-Path $PSScriptRoot '..\app-snapshot.ps1') -Executable $executable.FullName -OutputDirectory $OutputDirectory `
-    -WaitSeconds $WaitSeconds -Arguments $arguments
+    -WaitSeconds $WaitSeconds -Arguments $arguments -Steps $Steps
 Get-Process | Where-Object { $_.Path -eq $executable.FullName } | Stop-Process -Force -ErrorAction SilentlyContinue
 $logs = Join-Path $OutputDirectory 'data\logs'
 if (Test-Path $logs) { Copy-Item $logs (Join-Path $OutputDirectory 'logs') -Recurse }

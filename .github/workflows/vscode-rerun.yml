@@ -25,6 +25,9 @@ on:
       settings:
         description: JSON object of more VS Code settings
         default: ''
+      steps:
+        description: Input steps after the wait, separated by semicolons (wait:5;chord:ctrl+shift+F;type:text;key:Enter;shot:name)
+        default: ''
 
 permissions:
   contents: read
@@ -55,6 +58,7 @@ jobs:
           SAMPLE: ${{ inputs.sample_seconds }}
           DELAY: ${{ inputs.sample_delay }}
           VSCODE_SETTINGS: ${{ inputs.settings }}
+          STEPS: ${{ inputs.steps }}
         run: |
           # Stack samples of the main process, while VS Code runs.
           $sampler = $null
@@ -71,7 +75,8 @@ jobs:
             }
           }
           ./scripts/compat/vscode-run.ps1 -Out "$env:ROOT\out" -OutputDirectory "$env:ROOT\result" -Folder $env:GITHUB_WORKSPACE `
-            -WaitSeconds $env:WAIT -Environment ($env:SETTINGS -split ';') -Settings $env:VSCODE_SETTINGS
+            -WaitSeconds $env:WAIT -Environment ($env:SETTINGS -split ';') -Settings $env:VSCODE_SETTINGS `
+            -Steps ($env:STEPS -split ';')
           if ($sampler) { Receive-Job $sampler -Wait | Select-Object -Last 30 }
       - uses: actions/upload-artifact@v4
         if: always()
