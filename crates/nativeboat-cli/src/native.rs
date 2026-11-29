@@ -325,6 +325,17 @@ pub fn run(args: &Args, stdout: &mut dyn Write, stderr: &mut dyn Write) -> u8 {
             }
         }
     }
+    // Files plugin packages contribute that their own builds make.
+    if crate::prepare::build_plugin_contributions(&project, &crate::steps::shell(), stdout, stderr)
+    {
+        match load(&project.root) {
+            Ok(reloaded) => project = reloaded,
+            Err(error) => {
+                let _ = writeln!(stderr, "error: {error}");
+                return 1;
+            }
+        }
+    }
     // What reading the project found to tell, such as settings this build
     // does not use.
     for warning in &project.warnings {

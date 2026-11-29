@@ -239,6 +239,51 @@ pub(crate) fn install_plugin_dependencies(
     installed
 }
 
+/// Runs the `compile` script of each plugin package whose manifest
+/// contributes files that do not exist (see
+/// `nativeboat_project::plugins::missing_contributions`), as the
+/// application's own build makes them, after its dependencies are
+/// installed. A failed script is reported and the build goes on without
+/// those files. Returns whether any ran, so the project is read again: its
+/// settings may name the files they made.
+pub(crate) fn build_plugin_contributions(
+    project: &nativeboat_project::Project,
+    shell: &Path,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> bool {
+    let mut ran = false;
+    for package in &project.plugin_packages {
+        let missing = nativeboat_project::plugins::missing_contributions(package);
+        if missing.is_empty() {
+            continue;
+        }
+        let manifest = std::fs::read_to_string(package.join("package.json")).unwrap_or_default();
+        let manifest = serde_json::from_str(&manifest).unwrap_or_default();
+        let asset_steps = nativeboat_project::scripts::asset_steps(&manifest);
+        if asset_steps.is_empty() {
+            continue;
+        }
+        let _ = writeln!(
+            stdout,
+            "Running the compile script of the plugin package {}, which makes {}",
+            package.display(),
+            missing.join(", ")
+        );
+        ran = true;
+        let _ = steps::run_with(
+            package,
+            &asset_steps,
+            shell,
+            &[],
+            &mut |_, _, _| false,
+            stdout,
+            stderr,
+        );
+    }
+    ran
+}
+
 /// The name of the mirror of `source`: its folder name, made unique by a
 /// hash of its path.
 fn mirror_name(source: &Path) -> String {

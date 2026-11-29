@@ -17,7 +17,11 @@
     { "path": "extensions/simple-browser/media/index.js", "source": "extensions/simple-browser/preview-src/index.ts" },
     "extensions/media-preview/media/imagePreview.js",
     "extensions/media-preview/media/audioPreview.js",
-    "extensions/media-preview/media/videoPreview.js"
+    "extensions/media-preview/media/videoPreview.js",
+    "extensions/markdown-language-features/notebook-out/index.js",
+    "extensions/markdown-math/notebook-out/katex.js",
+    "extensions/notebook-renderers/renderer-out/index.js",
+    "extensions/ipynb/notebook-out/cellAttachmentRenderer.js"
   ],
   "forks": [
     "extensions/markdown-language-features/node_modules/vscode-markdown-languageserver/dist/node/workerMain",

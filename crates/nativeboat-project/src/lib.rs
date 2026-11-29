@@ -102,6 +102,8 @@ pub struct Project {
     /// The main modules of plugin packages (see [`plugins`]): entries the
     /// program loads when it requires or imports their paths.
     pub plugins: Vec<Entry>,
+    /// The folders of the plugin packages.
+    pub plugin_packages: Vec<PathBuf>,
     /// Renderer pages.
     pub pages: Vec<Entry>,
     /// Base directory for root-relative renderer HTML resources.
@@ -826,6 +828,10 @@ fn load_package(
         Some(patterns) => plugins::entries(root, patterns),
         None => (Vec::new(), Vec::new()),
     };
+    let plugin_packages = plugin_patterns
+        .as_deref()
+        .map(|patterns| plugins::packages(root, patterns))
+        .unwrap_or_default();
     warnings.extend(plugin_warnings);
     let native_feed =
         settings.publish.is_some() || application_package["nativeboat"].get("publish").is_some();
@@ -869,6 +875,7 @@ fn load_package(
         forks,
         scripts,
         plugins,
+        plugin_packages,
         pages,
         renderer_root,
         renderer_build,
