@@ -78,6 +78,42 @@ fn registry_for(realm: &mut Realm) -> &'static Registry {
     registry
 }
 
+/// The schemes `registerSchemesAsPrivileged` made standard, lowercase: a
+/// leaked list, replaced whole when one is added, so any thread reads it.
+static STANDARD: AtomicUsize = AtomicUsize::new(0);
+/// The realm that registered them: the main process's, whose URLs keep
+/// Node's origins.
+static STANDARD_OWNER: AtomicUsize = AtomicUsize::new(0);
+
+fn standard_schemes() -> &'static [String] {
+    let pointer = STANDARD.load(Ordering::Acquire);
+    if pointer == 0 {
+        return &[];
+    }
+    // SAFETY: a non-zero pointer is a list leaked by `add_standard`, which
+    // is never freed or changed.
+    unsafe { &*(pointer as *const Vec<String>) }
+}
+
+fn add_standard(scheme: String) {
+    let mut list = standard_schemes().to_vec();
+    if list.contains(&scheme) {
+        return;
+    }
+    list.push(scheme);
+    let list = alloc::boxed::Box::leak(alloc::boxed::Box::new(list));
+    STANDARD.store(list as *const Vec<String> as usize, Ordering::Release);
+}
+
+/// Whether the main process registered `scheme` as standard, so that pages
+/// parse its URLs with a host and give them the origin `scheme://host`, as
+/// Chromium does.
+pub fn is_standard(scheme: &str) -> bool {
+    standard_schemes()
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(scheme))
+}
+
 /// The lowercase scheme of an absolute URL, without its colon.
 fn scheme_of(url: &str) -> Option<String> {
     let colon = url.find(':')?;
@@ -413,6 +449,21 @@ pub(crate) fn protocol(realm: &mut Realm) -> Object {
                     "registerSchemesAsPrivileged expects an array of schemes",
                 ));
             }
+            // Schemes with the `standard` privilege get origins in pages.
+            for entry in crate::function::list_from_array_like(realm, &custom)? {
+                if !matches!(entry, Value::Object(_)) {
+                    continue;
+                }
+                let privileges = ops::get_named(realm, &entry, "privileges")?;
+                let standard = matches!(privileges, Value::Object(_))
+                    && ops::to_boolean(&ops::get_named(realm, &privileges, "standard")?);
+                if let (true, Value::String(scheme)) =
+                    (standard, ops::get_named(realm, &entry, "scheme")?)
+                {
+                    add_standard(scheme.to_rust_lossy().to_ascii_lowercase());
+                    STANDARD_OWNER.store(realm as *mut Realm as usize, Ordering::Release);
+                }
+            }
             schemes.borrow_mut().push(custom);
             Ok(Value::Undefined)
         },
@@ -488,6 +539,13 @@ pub(crate) fn binding(realm: &mut Realm) -> Object {
             answer.define(Key::name("mimeType"), Property::data(Value::str(&mime)));
         }
         Ok(Value::Object(answer))
+    });
+    // Whether URLs of a scheme have the origin of their scheme and host:
+    // in pages, for the schemes the main process registered as standard.
+    method(realm, &binding, "isStandard", 1, |realm, args| {
+        let scheme = ops::to_string(realm, &arg(args, 0))?.to_rust_lossy();
+        let main = STANDARD_OWNER.load(Ordering::Acquire) == realm as *mut Realm as usize;
+        Ok(Value::Boolean(!main && is_standard(&scheme)))
     });
     binding
 }

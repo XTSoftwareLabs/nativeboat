@@ -275,3 +275,39 @@ fn registered_schemes_are_served_by_their_handlers() {
         Ok(Value::Boolean(true))
     ));
 }
+
+/// Schemes registered with the `standard` privilege are standard in pages,
+/// whose realms are not the main process's.
+#[test]
+fn standard_schemes_have_origins_in_pages() {
+    let mut main = Realm::new();
+    let main = &mut main;
+    let protocol = protocol(main);
+    let entry = |realm: &mut Realm, scheme: &str, privilege: &str| {
+        let privileges = data_object(realm, privilege, Value::Boolean(true));
+        let entry = data_object(realm, "scheme", Value::str(scheme));
+        if let Value::Object(object) = &entry {
+            object.define(Key::name("privileges"), Property::data(privileges));
+        }
+        entry
+    };
+    let standard = entry(main, "Std-Scheme", "standard");
+    let secure = entry(main, "secure-only", "secure");
+    let list = Value::Object(main.array(alloc::vec![standard, secure, Value::Null]));
+    call(main, &protocol, "registerSchemesAsPrivileged", &[list]).unwrap();
+    assert!(is_standard("std-scheme"));
+    assert!(is_standard("STD-SCHEME"));
+    assert!(!is_standard("secure-only"));
+
+    let check = |realm: &mut Realm, scheme: &str| {
+        let binding = binding(realm);
+        matches!(
+            call(realm, &binding, "isStandard", &[Value::str(scheme)]),
+            Ok(Value::Boolean(true))
+        )
+    };
+    assert!(!check(main, "std-scheme"));
+    let mut page = Realm::new();
+    assert!(check(&mut page, "std-scheme"));
+    assert!(!check(&mut page, "secure-only"));
+}
