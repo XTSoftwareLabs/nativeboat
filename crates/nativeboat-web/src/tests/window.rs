@@ -402,6 +402,8 @@ fn globals_and_hooks() {
         reportError(new Error('reported'));
         let errorEvent = null; window.addEventListener('error', (event) => { errorEvent = event.message; event.preventDefault(); }); reportError(new Error('handled')); eq(errorEvent, 'Uncaught Error: handled', 'error event');
         reportError('plain'); eq(errorEvent, 'Uncaught plain', 'plain error event');
+        window.onerror = (message, source, line, column, error) => { globalThis.onerrorArgs = [message, error && error.message]; return true; };
+        reportError(new Error('cancelled')); eq(onerrorArgs, ['Uncaught Error: cancelled', 'cancelled'], 'onerror takes the error parts'); window.onerror = null;
         window.addEventListener('unhandledrejection', (event) => { if (event.reason === 'quiet') event.preventDefault(); }); Promise.reject('quiet'); Promise.reject('loud');
         requestIdleCallback((deadline) => { globalThis.idle = deadline.timeRemaining() >= 0 && !deadline.didTimeout; }); cancelIdleCallback(requestIdleCallback(() => { globalThis.idleRan = true; }, { timeout: 100 }));
         eq(Object.prototype.toString.call(document.createElement('div').dataset) !== '', true, 'dataset');
