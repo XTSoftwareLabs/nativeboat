@@ -98,6 +98,7 @@ pub fn load(realm: &mut Realm, name: &str) -> Completion {
         "binding/modules" => modules_binding(realm),
         "binding/protocol" => crate::electron_protocol::binding(realm),
         "binding/fork" => crate::fork::binding(realm),
+        "binding/child_process" => crate::child_process_builtin::binding(realm),
         "binding/wasm" => crate::wasm_binding::binding(realm),
         "binding/builtins" => builtins_binding(realm),
         "binding/permission" => permission_binding(realm),

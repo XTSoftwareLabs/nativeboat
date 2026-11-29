@@ -92,7 +92,7 @@ It does not build for macOS or Linux.
 | `timers`, `stream`, `stream/web`, `readline` | Supported | |
 | `http`, `console`, `diagnostics_channel` | Supported | |
 | `original-fs` | Supported | the same as `fs`, as compiled applications have no ASAR archives |
-| `child_process` | Partial | `spawn`, `spawnSync`, `exec`, `execFile`, `execSync`, `execFileSync`, and `fork`, which runs modules the build finds by their literal paths in the application's own executable, with Node.js's message channel; `fork` does not send handles and does not use `execPath` or `execArgv` |
+| `child_process` | Partial | `spawn`, `spawnSync`, `exec`, `execFile`, `execSync`, `execFileSync`, and `fork`; asynchronous children are Node's `ChildProcess`, with stream pipes, `stdio` pipe, ignore and inherit, `timeout`, `signal`, `maxBuffer` and libuv's start errors; `fork` which runs modules the build finds by their literal paths in the application's own executable, with Node.js's message channel; `fork` does not send handles and does not use `execPath` or `execArgv` |
 | `https` | Partial | `request` and `get`, with responses that stream as they arrive and `rejectUnauthorized`; servers and custom agents are not available |
 | `net` | Partial | TCP sockets and servers, and Windows named pipes (`\\.\pipe\` names) |
 | `tls` | Partial | constants and classes load; secure connections and servers are not available |
