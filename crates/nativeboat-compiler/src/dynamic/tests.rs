@@ -6251,6 +6251,32 @@ fn package_scripts_named_by_literal_pairs_are_lazy_entries() {
     assert_eq!(plain.entry_count(), 1);
 }
 
+/// A template under a variable that a template makes a package's folder
+/// names a script of that package, as VS Code builds the paths of the
+/// packages it loads from `${nodeModulesPath}/package`.
+#[test]
+fn package_scripts_named_by_folder_templates_are_lazy_entries() {
+    let files = [
+        (
+            "main.ts",
+            "declare const root: string; declare function load(path: string): void; \
+             const folder = `${root}/@scope/detect`; \
+             export const go = () => load(`${folder}/dist/index.js`); load(`${root}/other.js`);",
+        ),
+        ("@scope/detect/dist/index.js", "var detected = 1;"),
+    ];
+    let options = CompileOptions {
+        package_scripts: true,
+        ..CompileOptions::default()
+    };
+    let mut requested = Vec::new();
+    let module = mixed_with("main.ts", &files, &options, &mut requested).unwrap();
+    assert_eq!(
+        module.scripts(),
+        [("node_modules/@scope/detect/dist/index.js".to_owned(), 1)]
+    );
+}
+
 /// In a graph that constructs workers, string literals given to calls and
 /// constructors that are paths of scripts make the scripts they name lazy
 /// entries, keyed by those paths; a graph without workers looks none up.

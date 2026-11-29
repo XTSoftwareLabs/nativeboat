@@ -748,6 +748,14 @@ fn scan(path: &Path, text: String, options: &CompileOptions) -> Result<Record, V
     }
     let mut dynamic_imports = DynamicImports::default();
     dynamic_imports.visit_program(&program);
+    for (folder, file) in &dynamic_imports.folder_files {
+        for (name, package) in &dynamic_imports.package_folders {
+            let pair = (package.clone(), file.clone());
+            if name == folder && !dynamic_imports.package_pairs.contains(&pair) {
+                dynamic_imports.package_pairs.push(pair);
+            }
+        }
+    }
     record.package_pairs = core::mem::take(&mut dynamic_imports.package_pairs);
     record.worker_paths = core::mem::take(&mut dynamic_imports.worker_paths);
     record.constructs_workers = dynamic_imports.constructs_workers;
@@ -1328,6 +1336,12 @@ struct DynamicImports {
     properties: Vec<(String, Vec<Choice>)>,
     /// String literals given side by side to calls.
     package_pairs: Vec<(String, String)>,
+    /// Variables a template makes a package's folder of, as
+    /// `` const folder = `${root}/package` ``, and the files templates name
+    /// in such folders, as `` `${folder}/dist/index.js` ``: the package and
+    /// the file are a pair too.
+    package_folders: Vec<(String, String)>,
+    folder_files: Vec<(String, String)>,
     /// String literals given to calls and constructors that are paths of
     /// scripts.
     worker_paths: Vec<String>,
@@ -1764,7 +1778,20 @@ impl<'a> Visit<'a> for DynamicImports {
         walk::walk_import_expression(self, expression);
     }
 
+    fn visit_template_literal(&mut self, template: &TemplateLiteral<'a>) {
+        if let Some((folder, path)) = under_variable(template) {
+            self.folder_files.push((folder, path));
+        }
+        walk::walk_template_literal(self, template);
+    }
+
     fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        if let BindingPattern::BindingIdentifier(name) = &declarator.id
+            && let Some(Expression::TemplateLiteral(template)) = &declarator.init
+            && let Some((_, package)) = under_variable(template)
+        {
+            self.package_folders.push((name.name.to_string(), package));
+        }
         if let BindingPattern::BindingIdentifier(name) = &declarator.id
             && let Some(init) = &declarator.init
         {
@@ -2074,6 +2101,20 @@ impl Graph {
             names.extend(starred.into_iter().filter(|name| name != "default"));
         }
     }
+}
+
+/// The variable and the path after it of a template that is a path under
+/// a variable's value: `` `${folder}/path` ``.
+fn under_variable(template: &TemplateLiteral<'_>) -> Option<(String, String)> {
+    let [Expression::Identifier(folder)] = template.expressions.as_slice() else {
+        return None;
+    };
+    let [first, rest] = template.quasis.as_slice() else {
+        return None;
+    };
+    let path = rest.value.cooked.as_ref()?.strip_prefix('/')?;
+    (first.value.cooked.as_ref()?.is_empty() && !path.is_empty())
+        .then(|| (folder.name.to_string(), path.to_owned()))
 }
 
 /// The request a pair of literals makes when it may name a package and a
