@@ -587,7 +587,7 @@ const defineHandlers = (prototype, names) => {
           const listener = (event) => {
             // A global object's `onerror` takes the error's parts, and
             // returning true cancels the error, as in browsers.
-            if (name === 'error' && event instanceof ErrorEvent && !isNode(this)) {
+            if (name === 'error' && event instanceof ErrorEvent && this === global) {
               const result = handlers[name].call(this, event.message, event.filename, event.lineno, event.colno, event.error);
               if (result === true) event.preventDefault();
               return;
