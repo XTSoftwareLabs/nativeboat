@@ -694,7 +694,7 @@ fn premultiplied(stops: Vec<(Color, f32)>) -> Vec<(Color, f32)> {
                 }
                 let mixed =
                     f32::from(near) * from.a * (1.0 - progress) + f32::from(far) * to.a * progress;
-                (mixed / alpha).round().clamp(0.0, 255.0) as u8
+                crate::math::round(mixed / alpha).clamp(0.0, 255.0) as u8
             };
             let color = Color::rgba(
                 channel(from.r, to.r),
@@ -1817,7 +1817,7 @@ impl Painter<'_> {
             },
             BackgroundImage::LinearGradient { angle, stops } => {
                 // The gradient line reaches the box's far corners.
-                let (sin, cos) = angle.to_radians().sin_cos();
+                let (sin, cos) = crate::math::sin_cos(angle.to_radians());
                 let length = (rect.width * sin).abs() + (rect.height * cos).abs();
                 items.push(DisplayItem::Gradient {
                     rect,
