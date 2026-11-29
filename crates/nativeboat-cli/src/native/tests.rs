@@ -8170,8 +8170,7 @@ attempt('define', () => { r.push('x'); r.length = 3; return [r.length, r[0]]; })
 attempt('frozen', () => new Proxy(Object.freeze([1]), {}).push(2));
 const plain = new Proxy({}, {});
 attempt('object', () => { plain.length = 0; Array.prototype.push.call(plain, 'y'); return [plain.length, plain[0]]; });
-console.log(out.join('
-'));
+console.log(out.join('|'));
 "#);
     let (code, out, err) = run(&fixture, &["--out", "native-output"]);
     assert_eq!(code, 0, "{out}{err}");
@@ -8180,20 +8179,7 @@ console.log(out.join('
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "push:[4,4]
-length:[1]
-splice:[[1],[\"a\",\"b\"]]
-pop:[\"b\",1]
-unshift:[2,[\"z\",\"a\"]]
-shift:[\"z\",[\"a\"]]
-sort:[\"a\"]
-fill:[0]
-inherit:[5,1,true]
-reflect:[2,0]
-define:[3,\"x\"]
-frozen!TypeError
-object:[1,\"y\"]
-"
+        "push:[4,4]|length:[1]|splice:[[1],[\"a\",\"b\"]]|pop:[\"b\",1]|unshift:[2,[\"z\",\"a\"]]|shift:[\"z\",[\"a\"]]|sort:[\"a\"]|fill:[0]|inherit:[5,1,true]|reflect:[2,0]|define:[3,\"x\"]|frozen!TypeError|object:[1,\"y\"]\n"
     );
 }
 
