@@ -77,7 +77,10 @@ const receiveWindowMessages = (port, source, loaded) => {
     hidden(global, 'top', parentWindow ? parentWindow.top : proxy);
     hidden(global, 'frameElement', null);
     receiveWindowMessages(port, proxy, null);
-    global.addEventListener('load', () => port.postMessage({ kind: 'load' }), { once: true });
+    // Each load of the frame's document, also after `document.open()`.
+    const loaded = () => port.postMessage({ kind: 'load' });
+    keptListeners.add(loaded);
+    global.addEventListener('load', loaded);
   }
 }
 

@@ -407,6 +407,23 @@ const addListener = (target, type, callback, options) => {
   if (signal) signal.addEventListener('abort', () => removeListener(target, type, callback, { capture }));
 };
 
+// Listeners the prelude adds that `document.open()` keeps.
+const keptListeners = new WeakSet();
+
+// `document.open()` erases the document's and its window's listeners and
+// event handlers.
+const eraseListeners = (target) => {
+  const types = listeners.get(idOf(target));
+  if (types) {
+    for (const [type, list] of types) {
+      const kept = list.filter((entry) => keptListeners.has(entry.callback));
+      for (const entry of list) if (!kept.includes(entry)) entry.removed = true;
+      types.set(type, kept);
+    }
+  }
+  if (own(target, HANDLERS)) delete target[HANDLERS];
+};
+
 const removeListener = (target, type, callback, options) => {
   const { capture } = flatten(options);
   const types = listeners.get(idOf(target));
