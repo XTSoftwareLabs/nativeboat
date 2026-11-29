@@ -298,3 +298,40 @@ fn configured_plugin_compilers_keep_the_projects_resource_sequence() {
         assert_eq!(found.last().unwrap().command, "electron-vite build");
     }
 }
+
+/// A plugin's compile script runs its asset scripts, through `npm run` and
+/// `npm-run-all`, without the TypeScript compiles the build replaces.
+#[test]
+fn asset_steps_leave_out_compilers_and_compile_tasks() {
+    let steps = |package: Value| {
+        asset_steps(&package)
+            .into_iter()
+            .map(|step| (step.script, step.command, step.optional))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        steps(json!({"scripts": {
+            "compile": "npx gulp compile-extension:math && npm run build-notebook",
+            "build-notebook": "node ./esbuild.notebook.mts"
+        }})),
+        [(
+            "build-notebook".to_owned(),
+            "node ./esbuild.notebook.mts".to_owned(),
+            true
+        )]
+    );
+    assert_eq!(
+        steps(json!({"scripts": {
+            "compile": "npm-run-all2 -lp build-ext build-webview",
+            "build-ext": "node ../../node_modules/gulp/bin/gulp.js compile-extension:md",
+            "build-webview": "node ./esbuild.webview.mts && tsc -p ./tsconfig.json"
+        }})),
+        [(
+            "build-webview".to_owned(),
+            "node ./esbuild.webview.mts".to_owned(),
+            true
+        )]
+    );
+    assert!(steps(json!({"scripts": {"compile": "tsc -p ./"}})).is_empty());
+    assert!(steps(json!({"name": "no-scripts"})).is_empty());
+}

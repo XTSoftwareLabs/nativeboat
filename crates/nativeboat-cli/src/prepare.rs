@@ -257,26 +257,20 @@ pub(crate) fn build_plugin_contributions(
             continue;
         }
         let manifest = std::fs::read_to_string(package.join("package.json")).unwrap_or_default();
-        let Some(command) = serde_json::from_str::<serde_json::Value>(&manifest)
-            .ok()
-            .and_then(|manifest| manifest["scripts"]["compile"].as_str().map(str::to_owned))
-        else {
+        let manifest = serde_json::from_str(&manifest).unwrap_or_default();
+        let asset_steps = nativeboat_project::scripts::asset_steps(&manifest);
+        if asset_steps.is_empty() {
             continue;
-        };
+        }
         let _ = writeln!(
             stdout,
             "Running the compile script of the plugin package {}, which makes {}",
             package.display(),
             missing.join(", ")
         );
-        let step = Step {
-            script: "compile".to_owned(),
-            command,
-            optional: true,
-        };
         let _ = steps::run_with(
             package,
-            &[step],
+            &asset_steps,
             shell,
             &[],
             &mut |_, _, _| false,

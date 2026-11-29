@@ -288,6 +288,67 @@ fn expand(
     None
 }
 
+/// Whether a command runs a task runner on a compile task, as
+/// `gulp compile-extension:git` or `node ../gulp.js compile`, which compiles
+/// TypeScript the compiler compiles itself.
+fn is_compile_task(words: &[String]) -> bool {
+    let mut words = launched(words);
+    if words.first().is_some_and(|program| name(program) == "node") {
+        words = &words[1..];
+    }
+    words.split_first().is_some_and(|(program, tasks)| {
+        TASK_RUNNERS.contains(&name(program).as_str())
+            && tasks.iter().any(|task| task.contains("compile"))
+    })
+}
+
+/// The commands a plugin package's `compile` script runs that make files
+/// other than the compiled code: its scripts, as `npm run` and
+/// `npm-run-all`/`run-p`/`run-s` name them, without the TypeScript
+/// compilers and compile tasks the build replaces. VS Code's built-in
+/// extensions compile with `gulp compile-extension:<name>` and then bundle
+/// webview and notebook scripts and copy assets with `npm run
+/// build-notebook`.
+pub fn asset_steps(package: &Value) -> Vec<Step> {
+    let Some(scripts) = package["scripts"].as_object() else {
+        return Vec::new();
+    };
+    let mut steps = Vec::new();
+    let mut pending = vec![("compile".to_owned(), 0)];
+    while let Some((script, depth)) = pending.pop() {
+        let mut expanded = Vec::new();
+        if depth > DEPTH || expand(scripts, &script, &[], 0, &mut expanded).is_some() {
+            continue;
+        }
+        let mut found = Vec::new();
+        for step in expanded {
+            let words = words(&step.command);
+            let launched = launched(&words);
+            let runner = launched.first().is_some_and(|program| {
+                matches!(
+                    name(program).as_str(),
+                    "npm-run-all" | "npm-run-all2" | "run-p" | "run-s"
+                )
+            });
+            if runner {
+                for named in launched[1..].iter().filter(|word| !word.starts_with('-')) {
+                    if scripts.contains_key(named.as_str()) {
+                        found.push((named.clone(), depth + 1));
+                    }
+                }
+            } else if !is_compiler(&step.command) && !is_compile_task(&words) {
+                steps.push(Step {
+                    optional: true,
+                    ..step
+                });
+            }
+        }
+        // Scripts run in the order named.
+        pending.extend(found.into_iter().rev());
+    }
+    steps
+}
+
 /// How well a packaging script suits a Windows build: 0 when it targets
 /// Windows, 1 when it names no platform, 2 when it targets another.
 fn rank(script: &str, packager: &str) -> u8 {
