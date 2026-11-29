@@ -247,6 +247,8 @@ fn message_ports_start_move_and_close() {
         throws(() => first.port1.postMessage('self', [first.port1]), 'DataCloneError', 'own port');
         throws(() => first.port1.postMessage('twice', [second.port1, second.port1]), 'DataCloneError', 'duplicate');
         throws(() => first.port1.postMessage('value', [{}]), 'DataCloneError', 'not a port');
+        const buffers = new MessageChannel(); const buffer = new ArrayBuffer(4); buffers.port1.postMessage(buffer, [buffer]);
+        throws(() => buffers.port1.postMessage(buffer, [buffer, buffer]), 'DataCloneError', 'duplicate buffer');
         setTimeout(() => { log.push('before start'); first.port2.start(); }, 0);
         first.port2.addEventListener('message', (event) => {
           if (event.data !== 'carry') return;
