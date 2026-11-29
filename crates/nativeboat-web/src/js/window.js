@@ -361,6 +361,26 @@ Object.assign(navigator, {
       const text = page.readClipboard();
       return text === null ? clipboardDenied() : Promise.resolve(text);
     },
+    // One item of the formats the clipboard has, as Chromium reads them.
+    read: async () => {
+      const contents = page.readClipboardContents();
+      if (contents === null) return clipboardDenied();
+      const items = {};
+      for (const [type, data] of contents) if (clipboardTypes.includes(type)) items[type] = new Blob([data], { type });
+      return [Reflect.construct(ClipboardItem, [items, { [clipboardRead]: true }])];
+    },
+    // Chromium writes one item, of the formats it supports.
+    write: async (items) => {
+      items = [...items];
+      if (items.some((item) => !(item instanceof ClipboardItem))) throw new TypeError("Failed to execute 'write' on 'Clipboard': Failed to convert value to 'ClipboardItem'.");
+      if (items.length > 1) throw new DOMException('Support for multiple ClipboardItems is not implemented.', 'NotAllowedError');
+      if (!items.length) return;
+      const [item] = items;
+      for (const type of item.types) if (!clipboardTypes.includes(type)) throw new DOMException(`Type ${type} not supported on write.`, 'NotAllowedError');
+      const text = async (type) => (item.types.includes(type) ? (await item.getType(type)).text() : null);
+      const [plain, html] = [await text('text/plain'), await text('text/html')];
+      if (!page.writeClipboardContents(plain, html)) throw new DOMException('The clipboard is not available.', 'NotAllowedError');
+    },
   },
   sendBeacon: () => false,
   vibrate: () => false,
@@ -1603,6 +1623,38 @@ class Blob {
   }
 }
 
+// The formats navigator.clipboard reads and writes.
+const clipboardTypes = ['text/plain', 'text/html'];
+const clipboardRead = Symbol('read');
+
+class ClipboardItem {
+  constructor(items, options = {}) {
+    const entries = Object.entries(items ?? {});
+    if (!entries.length && !options[clipboardRead]) throw new TypeError("Failed to construct 'ClipboardItem': Empty dictionary argument");
+    hidden(this, '_items', new Map(entries.map(([type, value]) => [type, Promise.resolve(value)])));
+    hidden(this, '_types', Object.freeze(entries.map(([type]) => type)));
+    hidden(this, '_style', options.presentationStyle ?? 'unspecified');
+  }
+
+  get types() {
+    return this._types;
+  }
+
+  get presentationStyle() {
+    return this._style;
+  }
+
+  async getType(type) {
+    if (!this._items.has(type)) throw new DOMException('The type was not found', 'NotFoundError');
+    const value = await this._items.get(type);
+    return value instanceof Blob ? value : new Blob([String(value)], { type });
+  }
+
+  static supports(type) {
+    return clipboardTypes.includes(type);
+  }
+}
+
 class File extends Blob {
   constructor(parts, name, options = {}) {
     super(parts, options);
@@ -2042,6 +2094,7 @@ const globals = {
   TransitionEvent,
   DragEvent,
   ClipboardEvent,
+  ClipboardItem,
   DataTransfer,
   FileList,
   CanvasRenderingContext2D,
