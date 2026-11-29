@@ -725,28 +725,50 @@ fn truncate(value: f64, low: f64, high: f64) -> Result<f64, Trap> {
     }
 }
 
+/// Pops the top of an operand stack that holds at least one operand, as
+/// validation guarantees.
+#[inline(always)]
+fn pop_unchecked(stack: &mut Vec<u64>) -> u64 {
+    let length = stack.len();
+    debug_assert!(length > 0, "an operand");
+    // SAFETY: validated code never pops an empty operand stack.
+    unsafe {
+        stack.set_len(length - 1);
+        *stack.as_ptr().add(length - 1)
+    }
+}
+
+/// The top of an operand stack that holds at least one operand.
+#[inline(always)]
+fn top_unchecked(stack: &mut [u64]) -> &mut u64 {
+    let length = stack.len();
+    debug_assert!(length > 0, "an operand");
+    // SAFETY: as for `pop_unchecked`.
+    unsafe { stack.get_unchecked_mut(length - 1) }
+}
+
 /// Runs a numeric instruction on the top of the stack.
-#[inline]
+#[inline(always)]
 fn numeric(stack: &mut Vec<u64>, code: u16) -> Result<(), Trap> {
     macro_rules! unary {
         (|$a:ident| $e:expr) => {{
-            let top = stack.last_mut().expect("an operand");
+            let top = top_unchecked(stack);
             let $a = *top;
             *top = $e;
         }};
     }
     macro_rules! binary {
         (|$a:ident, $b:ident| $e:expr) => {{
-            let $b = stack.pop().expect("an operand");
-            let top = stack.last_mut().expect("an operand");
+            let $b = pop_unchecked(stack);
+            let top = top_unchecked(stack);
             let $a = *top;
             *top = $e;
         }};
     }
     macro_rules! binary_try {
         (|$a:ident, $b:ident| $e:expr) => {{
-            let $b = stack.pop().expect("an operand");
-            let top = stack.last_mut().expect("an operand");
+            let $b = pop_unchecked(stack);
+            let top = top_unchecked(stack);
             let $a = *top;
             *top = $e?;
         }};
@@ -900,7 +922,7 @@ fn numeric(stack: &mut Vec<u64>, code: u16) -> Result<(), Trap> {
         0xA6 => binary!(|a, b| (a & 0x7FFF_FFFF_FFFF_FFFF) | (b & 0x8000_0000_0000_0000)),
         0xA7 => unary!(|a| a & 0xFFFF_FFFF),
         0xA8 | 0xAA => {
-            let top = stack.last_mut().expect("an operand");
+            let top = top_unchecked(stack);
             let value = if code == 0xA8 {
                 f64::from(f32_of(*top))
             } else {
@@ -909,7 +931,7 @@ fn numeric(stack: &mut Vec<u64>, code: u16) -> Result<(), Trap> {
             *top = of_i32(truncate(value, -2_147_483_648.0, 2_147_483_647.0)? as i32);
         }
         0xA9 | 0xAB => {
-            let top = stack.last_mut().expect("an operand");
+            let top = top_unchecked(stack);
             let value = if code == 0xA9 {
                 f64::from(f32_of(*top))
             } else {
@@ -920,7 +942,7 @@ fn numeric(stack: &mut Vec<u64>, code: u16) -> Result<(), Trap> {
         0xAC => unary!(|a| i64::from(a as i32) as u64),
         0xAD => unary!(|a| a & 0xFFFF_FFFF),
         0xAE | 0xB0 => {
-            let top = stack.last_mut().expect("an operand");
+            let top = top_unchecked(stack);
             let value = if code == 0xAE {
                 f64::from(f32_of(*top))
             } else {
@@ -935,7 +957,7 @@ fn numeric(stack: &mut Vec<u64>, code: u16) -> Result<(), Trap> {
             *top = truncated as i64 as u64;
         }
         0xAF | 0xB1 => {
-            let top = stack.last_mut().expect("an operand");
+            let top = top_unchecked(stack);
             let value = if code == 0xAF {
                 f64::from(f32_of(*top))
             } else {
@@ -981,6 +1003,60 @@ fn numeric(stack: &mut Vec<u64>, code: u16) -> Result<(), Trap> {
 }
 
 impl Exec {
+    /// Pushes an operand. Each frame reserves room for its deepest operand
+    /// stack when it starts, so there is always room.
+    #[inline(always)]
+    fn push(&mut self, value: u64) {
+        let length = self.stack.len();
+        debug_assert!(length < self.stack.capacity(), "a reserved slot");
+        // SAFETY: the frame reserved its operands' slots.
+        unsafe {
+            self.stack.as_mut_ptr().add(length).write(value);
+            self.stack.set_len(length + 1);
+        }
+    }
+
+    #[inline(always)]
+    fn pop(&mut self) -> u64 {
+        pop_unchecked(&mut self.stack)
+    }
+
+    #[inline(always)]
+    fn top(&mut self) -> &mut u64 {
+        top_unchecked(&mut self.stack)
+    }
+
+    /// A local's slot; validation checks local indexes.
+    #[inline(always)]
+    fn local(&self, base: usize, index: u32) -> u64 {
+        debug_assert!(base + (index as usize) < self.stack.len());
+        // SAFETY: the frame's locals are below its operands.
+        unsafe { *self.stack.get_unchecked(base + index as usize) }
+    }
+
+    #[inline(always)]
+    fn set_local(&mut self, base: usize, index: u32, value: u64) {
+        debug_assert!(base + (index as usize) < self.stack.len());
+        // SAFETY: as for `local`.
+        unsafe { *self.stack.get_unchecked_mut(base + index as usize) = value }
+    }
+
+    /// Where a memory's bytes are and how many there are, for accesses
+    /// until the memory may change size: when it grows, or other code runs.
+    fn memory_view(memory: &Option<Rc<Memory>>) -> (*mut u8, usize) {
+        match memory {
+            Some(memory) => {
+                // Without a borrow: host code that calls back into
+                // WebAssembly may hold one.
+                let bytes: *mut Vec<u8> = memory.bytes.as_ptr();
+                // SAFETY: the vector lives as long as the memory, and only
+                // its buffer's address and length are read.
+                unsafe { ((*bytes).as_mut_ptr(), (*bytes).len()) }
+            }
+            None => (core::ptr::null_mut(), 0),
+        }
+    }
+
     /// A value's slot.
     fn slot(&mut self, value: Val) -> u64 {
         match value {
@@ -1025,7 +1101,7 @@ impl Exec {
 
     #[inline]
     fn address(&mut self, offset: u32) -> usize {
-        let address = self.stack.pop().expect("an address") as u32;
+        let address = self.pop() as u32;
         address as usize + offset as usize
     }
 
@@ -1034,44 +1110,59 @@ impl Exec {
         let mut body = instance.module.bodies[index as usize].clone();
         let mut base = self.stack.len() - body.params as usize;
         self.stack.resize(base + body.locals as usize, 0);
+        self.stack.reserve(body.max_height as usize + 1);
         let mut operands = base + body.locals as usize;
         let mut memory = instance.memory.clone();
+        let mut view = Self::memory_view(&memory);
+        // Bodies end with `Return` and branches land inside them, so the
+        // instruction at `pc` always exists.
+        let mut ops: *const Op = body.ops.as_ptr();
         let mut pc = 0usize;
+        // Memory accesses read and write the bytes `view` finds, checked
+        // against its length.
+        macro_rules! read {
+            ($address:expr, $size:expr) => {{
+                let address: usize = $address;
+                if address + $size > view.1 {
+                    return Err(Trap::MemoryOutOfBounds);
+                }
+                // SAFETY: in bounds of the memory's bytes, which nothing
+                // resized since `view` was taken.
+                unsafe { core::ptr::read_unaligned(view.0.add(address).cast::<[u8; $size]>()) }
+            }};
+        }
         macro_rules! load {
             ($offset:expr, $size:expr, |$bytes:ident| $convert:expr) => {{
                 let address = self.address($offset);
-                let memory = memory.as_ref().expect("a memory");
-                let all = memory.bytes.borrow();
-                let Some(slice) = all.get(address..address + $size) else {
-                    return Err(Trap::MemoryOutOfBounds);
-                };
-                let $bytes: [u8; $size] = slice.try_into().expect("the access size");
+                let $bytes: [u8; $size] = read!(address, $size);
                 let value = $convert;
-                drop(all);
-                self.stack.push(value);
+                self.push(value);
             }};
         }
         macro_rules! store {
             ($offset:expr, $size:expr, |$value:ident| $bytes:expr) => {{
-                let $value = self.stack.pop().expect("a value");
+                let $value = self.pop();
                 let address = self.address($offset);
-                let memory = memory.as_ref().expect("a memory");
-                let mut all = memory.bytes.borrow_mut();
-                let Some(slice) = all.get_mut(address..address + $size) else {
+                if address + $size > view.1 {
                     return Err(Trap::MemoryOutOfBounds);
-                };
+                }
                 let bytes: [u8; $size] = $bytes;
-                slice.copy_from_slice(&bytes);
+                // SAFETY: as for `read!`.
+                unsafe {
+                    core::ptr::write_unaligned(view.0.add(address).cast::<[u8; $size]>(), bytes)
+                }
             }};
         }
         loop {
-            let op = body.ops[pc];
+            debug_assert!(pc < body.ops.len());
+            // SAFETY: see `ops`; `body` keeps the instructions alive.
+            let op = unsafe { *ops.add(pc) };
             pc += 1;
             match op {
                 Op::Unreachable => return Err(Trap::Unreachable),
                 Op::Jump(target) => pc = target as usize,
                 Op::JumpIfZero(target) => {
-                    if self.stack.pop().expect("a condition") as u32 == 0 {
+                    if self.pop() as u32 == 0 {
                         pc = target as usize;
                     }
                 }
@@ -1088,13 +1179,13 @@ impl Exec {
                     height,
                     arity,
                 }) => {
-                    if self.stack.pop().expect("a condition") as u32 != 0 {
+                    if self.pop() as u32 != 0 {
                         self.branch(operands + height as usize, arity as usize);
                         pc = target as usize;
                     }
                 }
                 Op::BrTable { start, count } => {
-                    let index = self.stack.pop().expect("an index") as u32;
+                    let index = self.pop() as u32;
                     let chosen = index.min(count - 1);
                     let target = body.targets[(start + chosen) as usize];
                     self.branch(operands + target.height as usize, target.arity as usize);
@@ -1113,7 +1204,9 @@ impl Exec {
                     pc = frame.pc;
                     base = frame.base;
                     operands = base + body.locals as usize;
+                    ops = body.ops.as_ptr();
                     memory = instance.memory.clone();
+                    view = Self::memory_view(&memory);
                 }
                 Op::Call(callee) => {
                     let func = instance.funcs()[callee as usize].clone();
@@ -1141,16 +1234,20 @@ impl Exec {
                             base = callee_base;
                             self.stack.resize(top, 0);
                             operands = top;
+                            ops = body.ops.as_ptr();
                             memory = instance.memory.clone();
+                            view = Self::memory_view(&memory);
+                            self.stack.reserve(body.max_height as usize + 1);
                             pc = 0;
                         }
                         Func::Host { ty, callable, .. } => {
                             self.call_host(host, callable, ty)?;
+                            view = Self::memory_view(&memory);
                         }
                     }
                 }
                 Op::CallIndirect { ty, table } => {
-                    let element = self.stack.pop().expect("an element index") as u32;
+                    let element = self.pop() as u32;
                     let func = {
                         let elements = instance.tables[table as usize].elements.borrow();
                         match elements.get(element as usize) {
@@ -1187,11 +1284,15 @@ impl Exec {
                             base = callee_base;
                             self.stack.resize(top, 0);
                             operands = top;
+                            ops = body.ops.as_ptr();
                             memory = instance.memory.clone();
+                            view = Self::memory_view(&memory);
+                            self.stack.reserve(body.max_height as usize + 1);
                             pc = 0;
                         }
                         Func::Host { ty, callable, .. } => {
                             self.call_host(host, callable, ty)?;
+                            view = Self::memory_view(&memory);
                         }
                     }
                 }
@@ -1199,38 +1300,78 @@ impl Exec {
                     self.stack.pop();
                 }
                 Op::Select => {
-                    let condition = self.stack.pop().expect("a condition") as u32;
-                    let second = self.stack.pop().expect("an operand");
+                    let condition = self.pop() as u32;
+                    let second = self.pop();
                     if condition == 0 {
-                        *self.stack.last_mut().expect("an operand") = second;
+                        *self.top() = second;
                     }
                 }
                 Op::LocalGet(index) => {
-                    let value = self.stack[base + index as usize];
-                    self.stack.push(value);
+                    let value = self.local(base, index);
+                    self.push(value);
                 }
                 Op::LocalSet(index) => {
-                    let value = self.stack.pop().expect("a value");
-                    self.stack[base + index as usize] = value;
+                    let value = self.pop();
+                    self.set_local(base, index, value);
                 }
                 Op::LocalTee(index) => {
-                    let value = *self.stack.last().expect("a value");
-                    self.stack[base + index as usize] = value;
+                    let value = *self.top();
+                    self.set_local(base, index, value);
+                }
+                Op::LocalGet2(first, second) => {
+                    let (first, second) = (self.local(base, first), self.local(base, second));
+                    self.push(first);
+                    self.push(second);
+                }
+                Op::LocalCopy(from, to) => {
+                    let value = self.local(base, from);
+                    self.set_local(base, to, value);
+                }
+                Op::LocalSetConst(index, bits) => self.set_local(base, index, u64::from(bits)),
+                Op::I32AddConst(constant) => {
+                    let top = self.top();
+                    *top = u64::from((*top as u32).wrapping_add(constant));
+                }
+                Op::LocalI32AddConst(index, constant) => {
+                    let value = self.local(base, index);
+                    self.push(u64::from((value as u32).wrapping_add(constant)));
+                }
+                Op::LocalI32Load(index, offset) => {
+                    let address = self.local(base, index) as u32 as usize + offset as usize;
+                    let bytes: [u8; 4] = read!(address, 4);
+                    self.push(u64::from(u32::from_le_bytes(bytes)));
+                }
+                Op::LocalI32Load8U(index, offset) => {
+                    let address = self.local(base, index) as u32 as usize + offset as usize;
+                    let bytes: [u8; 1] = read!(address, 1);
+                    self.push(u64::from(bytes[0]));
                 }
                 Op::GlobalGet(index) => {
                     let global = &instance.globals()[index as usize];
-                    let value = global.value.borrow().clone();
-                    let slot = self.slot(value);
-                    self.stack.push(slot);
+                    let numeric = match &*global.value.borrow() {
+                        Val::I32(value) => Some(of_i32(*value)),
+                        Val::I64(value) => Some(*value as u64),
+                        Val::F32(bits) => Some(u64::from(*bits)),
+                        Val::F64(bits) => Some(*bits),
+                        Val::Ref(_) => None,
+                    };
+                    let slot = match numeric {
+                        Some(slot) => slot,
+                        None => {
+                            let value = global.value.borrow().clone();
+                            self.slot(value)
+                        }
+                    };
+                    self.push(slot);
                 }
                 Op::GlobalSet(index) => {
-                    let slot = self.stack.pop().expect("a value");
+                    let slot = self.pop();
                     let global = &instance.globals()[index as usize];
                     let value = self.val(global.ty.ty, slot);
                     *global.value.borrow_mut() = value;
                 }
                 Op::TableGet(table) => {
-                    let element = self.stack.pop().expect("an index") as u32;
+                    let element = self.pop() as u32;
                     let reference = {
                         let elements = instance.tables[table as usize].elements.borrow();
                         elements
@@ -1239,11 +1380,11 @@ impl Exec {
                             .ok_or(Trap::TableOutOfBounds)?
                     };
                     let slot = self.slot(Val::Ref(reference));
-                    self.stack.push(slot);
+                    self.push(slot);
                 }
                 Op::TableSet(table) => {
-                    let slot = self.stack.pop().expect("a reference");
-                    let element = self.stack.pop().expect("an index") as u32;
+                    let slot = self.pop();
+                    let element = self.pop() as u32;
                     let reference = self.reference_at(slot);
                     let mut elements = instance.tables[table as usize].elements.borrow_mut();
                     let Some(entry) = elements.get_mut(element as usize) else {
@@ -1284,39 +1425,40 @@ impl Exec {
                 Op::I64Store32(offset) => store!(offset, 4, |v| (v as u32).to_le_bytes()),
                 Op::MemorySize => {
                     let pages = memory.as_ref().map_or(0, |memory| memory.pages());
-                    self.stack.push(u64::from(pages));
+                    self.push(u64::from(pages));
                 }
                 Op::MemoryGrow => {
-                    let delta = self.stack.pop().expect("a delta") as u32;
+                    let delta = self.pop() as u32;
                     let result = memory
                         .as_ref()
                         .and_then(|memory| memory.grow(delta))
                         .map_or(u64::from(u32::MAX), u64::from);
-                    self.stack.push(result);
+                    view = Self::memory_view(&memory);
+                    self.push(result);
                 }
-                Op::Const(bits) => self.stack.push(bits),
+                Op::Const(bits) => self.push(bits),
                 Op::Numeric(code) => numeric(&mut self.stack, code)?,
-                Op::RefNull => self.stack.push(0),
+                Op::RefNull => self.push(0),
                 Op::RefIsNull => {
-                    let top = self.stack.last_mut().expect("a reference");
+                    let top = self.top();
                     *top = of_bool(*top == 0);
                 }
                 Op::RefFunc(index) => {
                     let func = instance.funcs()[index as usize].clone();
                     let slot = self.reference(Ref::Func(func));
-                    self.stack.push(slot);
+                    self.push(slot);
                 }
                 Op::MemoryInit(data) => {
-                    let length = self.stack.pop().expect("a length") as u32;
-                    let source = self.stack.pop().expect("a source") as u32;
-                    let destination = self.stack.pop().expect("a destination") as u32;
+                    let length = self.pop() as u32;
+                    let source = self.pop() as u32;
+                    let destination = self.pop() as u32;
                     memory_init(&instance, data, destination, source, length)?;
                 }
                 Op::DataDrop(data) => instance.dropped.borrow_mut()[data as usize] = true,
                 Op::MemoryCopy => {
-                    let length = self.stack.pop().expect("a length") as u32 as usize;
-                    let source = self.stack.pop().expect("a source") as u32 as usize;
-                    let destination = self.stack.pop().expect("a destination") as u32 as usize;
+                    let length = self.pop() as u32 as usize;
+                    let source = self.pop() as u32 as usize;
+                    let destination = self.pop() as u32 as usize;
                     let memory = memory.as_ref().expect("a memory");
                     let mut bytes = memory.bytes.borrow_mut();
                     if source + length > bytes.len() || destination + length > bytes.len() {
@@ -1325,9 +1467,9 @@ impl Exec {
                     bytes.copy_within(source..source + length, destination);
                 }
                 Op::MemoryFill => {
-                    let length = self.stack.pop().expect("a length") as u32 as usize;
-                    let value = self.stack.pop().expect("a value") as u8;
-                    let destination = self.stack.pop().expect("a destination") as u32 as usize;
+                    let length = self.pop() as u32 as usize;
+                    let value = self.pop() as u8;
+                    let destination = self.pop() as u32 as usize;
                     let memory = memory.as_ref().expect("a memory");
                     let mut bytes = memory.bytes.borrow_mut();
                     let Some(range) = bytes.get_mut(destination..destination + length) else {
@@ -1336,9 +1478,9 @@ impl Exec {
                     range.fill(value);
                 }
                 Op::TableInit { elem, table } => {
-                    let length = self.stack.pop().expect("a length") as u32;
-                    let source = self.stack.pop().expect("a source") as u32;
-                    let destination = self.stack.pop().expect("a destination") as u32;
+                    let length = self.pop() as u32;
+                    let source = self.pop() as u32;
+                    let destination = self.pop() as u32;
                     table_init(&instance, table, elem, destination, source, length)?;
                 }
                 Op::ElemDrop(elem) => instance.elems.borrow_mut()[elem as usize].clear(),
@@ -1346,9 +1488,9 @@ impl Exec {
                     destination,
                     source,
                 } => {
-                    let length = self.stack.pop().expect("a length") as u32 as usize;
-                    let from = self.stack.pop().expect("a source") as u32 as usize;
-                    let to = self.stack.pop().expect("a destination") as u32 as usize;
+                    let length = self.pop() as u32 as usize;
+                    let from = self.pop() as u32 as usize;
+                    let to = self.pop() as u32 as usize;
                     let source_table = &instance.tables[source as usize];
                     let destination_table = &instance.tables[destination as usize];
                     let copied: Vec<Option<Ref>> = {
@@ -1365,22 +1507,22 @@ impl Exec {
                     elements[to..to + length].clone_from_slice(&copied);
                 }
                 Op::TableGrow(table) => {
-                    let delta = self.stack.pop().expect("a delta") as u32;
-                    let slot = self.stack.pop().expect("a reference");
+                    let delta = self.pop() as u32;
+                    let slot = self.pop();
                     let initial = self.reference_at(slot);
                     let result = instance.tables[table as usize]
                         .grow(delta, initial)
                         .map_or(u64::from(u32::MAX), u64::from);
-                    self.stack.push(result);
+                    self.push(result);
                 }
                 Op::TableSize(table) => {
                     let size = instance.tables[table as usize].size();
-                    self.stack.push(u64::from(size));
+                    self.push(u64::from(size));
                 }
                 Op::TableFill(table) => {
-                    let length = self.stack.pop().expect("a length") as u32 as usize;
-                    let slot = self.stack.pop().expect("a reference");
-                    let destination = self.stack.pop().expect("a destination") as u32 as usize;
+                    let length = self.pop() as u32 as usize;
+                    let slot = self.pop();
+                    let destination = self.pop() as u32 as usize;
                     let reference = self.reference_at(slot);
                     let mut elements = instance.tables[table as usize].elements.borrow_mut();
                     let Some(range) = elements.get_mut(destination..destination + length) else {
