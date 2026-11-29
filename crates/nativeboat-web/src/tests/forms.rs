@@ -71,6 +71,27 @@ fn selects_and_options() {
     );
 }
 
+/// A select's options are an HTMLOptionsCollection: setting its length
+/// removes options or adds empty ones, and setting an index replaces,
+/// appends or removes an option, as in Chromium.
+#[test]
+fn option_collections_set_their_length_and_indexes() {
+    let mut page = fixture(FORM);
+    page.check(
+        r#"
+        'use strict';
+        const s = ids('#s'); const options = s.options;
+        assert(options instanceof HTMLOptionsCollection && options instanceof HTMLCollection, 'class');
+        options.length = 0; eq([s.length, options.length], [0, 0], 'cleared');
+        options.length = 2; eq([...options].map((option) => option.value), ['', ''], 'grown');
+        options[0] = new Option('A', 'a'); options[3] = new Option('D', 'd');
+        eq([...s.options].map((option) => option.value), ['a', '', '', 'd'], 'assigned');
+        options[1] = null; eq(s.length, 3, 'removed by null');
+        options.length = 1; eq(s.item(0).value, 'a', 'shrunk'); eq(s.length, 1, 'one left');
+        "#,
+    );
+}
+
 #[test]
 fn constraint_validation_reports_what_the_document_checks() {
     let mut page = fixture(

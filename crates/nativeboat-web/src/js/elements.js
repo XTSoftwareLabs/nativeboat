@@ -998,6 +998,39 @@ reflect(HTMLTextAreaElement.prototype, [
 register(HTMLTextAreaElement, ['textarea']);
 
 const optionsOf = (select) => wrapAll(native.options(select[ID]));
+const OPTIONS_OWNER = Symbol('nativeboat.optionsOwner');
+
+// A select's options: setting the length removes options from the end or
+// adds empty ones, as Chromium does.
+class HTMLOptionsCollection extends HTMLCollection {
+  get length() {
+    return this[LIST_COUNT]();
+  }
+
+  set length(value) {
+    const select = this[OPTIONS_OWNER];
+    const length = Number(value) >>> 0;
+    const options = optionsOf(select);
+    for (const option of options.slice(length)) option.remove();
+    for (let added = options.length; added < length; added++) select.appendChild(select.ownerDocument.createElement('option'));
+  }
+
+  get selectedIndex() {
+    return this[OPTIONS_OWNER].selectedIndex;
+  }
+
+  set selectedIndex(value) {
+    this[OPTIONS_OWNER].selectedIndex = value;
+  }
+
+  add(option, before = null) {
+    this[OPTIONS_OWNER].add(option, before);
+  }
+
+  remove(index) {
+    this[OPTIONS_OWNER].remove(Number(index));
+  }
+}
 
 class HTMLSelectElement extends HTMLElement {
   constructor() {
@@ -1025,18 +1058,22 @@ class HTMLSelectElement extends HTMLElement {
   }
 
   get options() {
-    const list = htmlCollection(() => optionsOf(this));
     const select = this;
-    return Object.defineProperties(list, {
-      selectedIndex: {
-        get: () => select.selectedIndex,
-        set: (value) => {
-          select.selectedIndex = value;
-        },
-      },
-      add: { value: (option, before) => select.add(option, before) },
-      remove: { value: (index) => select.remove(index) },
+    const list = collection(HTMLOptionsCollection, () => optionsOf(select), undefined, undefined, (index, option) => {
+      const options = optionsOf(select);
+      if (option === null || option === undefined) {
+        options[index]?.remove();
+        return;
+      }
+      if (index < options.length) {
+        options[index].replaceWith(option);
+        return;
+      }
+      for (let added = options.length; added < index; added++) select.appendChild(select.ownerDocument.createElement('option'));
+      select.appendChild(option);
     });
+    hidden(list, OPTIONS_OWNER, select);
+    return list;
   }
 
   get selectedOptions() {
