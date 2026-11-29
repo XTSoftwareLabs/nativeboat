@@ -275,7 +275,10 @@ fn library(realm: &mut Realm, linked: &Cell<Option<bool>>) -> Option<Value> {
     if linked.get() == Some(false) || realm.node_library.is_none() {
         return None;
     }
-    let module = crate::modules::load(realm, "node:internal/child_process").ok();
+    // A library without the module gives undefined.
+    let module = crate::modules::load(realm, "node:internal/child_process")
+        .ok()
+        .filter(|module| matches!(module, Value::Object(_)));
     linked.set(Some(module.is_some()));
     module
 }
