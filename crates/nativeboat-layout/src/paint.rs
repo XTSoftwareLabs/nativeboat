@@ -668,14 +668,61 @@ fn spread_corner(corner: Corner, grow: f32) -> Corner {
     }
 }
 
-/// Gradient stops with positions; unpositioned stops are spread evenly.
-fn gradient_stops(stops: &[ColorStop]) -> Vec<(Color, f32)> {
+/// How many parts a pair of stops whose opacity differs is split into.
+const PREMULTIPLIED_STEPS: usize = 8;
+
+/// Gradient stops with stops in between those whose opacity and color both
+/// differ, which keep the colors CSS interpolates with premultiplied alpha:
+/// painting interpolates each channel on its own, so a color fading to
+/// transparent black would darken on the way.
+fn premultiplied(stops: Vec<(Color, f32)>) -> Vec<(Color, f32)> {
+    let mut result = Vec::with_capacity(stops.len());
+    for pair in stops.windows(2) {
+        let [(from, start), (to, end)] = pair else {
+            continue;
+        };
+        result.push((*from, *start));
+        if from.a == to.a || (from.r, from.g, from.b) == (to.r, to.g, to.b) {
+            continue;
+        }
+        for step in 1..PREMULTIPLIED_STEPS {
+            let progress = step as f32 / PREMULTIPLIED_STEPS as f32;
+            let alpha = from.a + (to.a - from.a) * progress;
+            let channel = |near: u8, far: u8| {
+                if alpha <= 0.0 {
+                    return 0;
+                }
+                let mixed =
+                    f32::from(near) * from.a * (1.0 - progress) + f32::from(far) * to.a * progress;
+                crate::math::round(mixed / alpha).clamp(0.0, 255.0) as u8
+            };
+            let color = Color::rgba(
+                channel(from.r, to.r),
+                channel(from.g, to.g),
+                channel(from.b, to.b),
+                alpha,
+            );
+            result.push((color, start + (end - start) * progress));
+        }
+    }
+    if let Some(last) = stops.last() {
+        result.push(*last);
+    }
+    result
+}
+
+/// Gradient stops with positions along a gradient line `length` pixels
+/// long; unpositioned stops are spread evenly.
+fn gradient_stops(stops: &[ColorStop], length: f32) -> Vec<(Color, f32)> {
     let last = stops.len().saturating_sub(1);
     let fixed: Vec<Option<f32>> = stops
         .iter()
         .enumerate()
         .map(|(index, stop)| {
-            stop.position.or(match index {
+            let placed = stop
+                .position
+                .map(|position| position + stop.offset / length.max(f32::EPSILON));
+            placed.or(match index {
                 0 => Some(0.0),
                 index if index == last => Some(1.0),
                 _ => None,
@@ -1768,17 +1815,22 @@ impl Painter<'_> {
                     url: url.clone(),
                 }),
             },
-            BackgroundImage::LinearGradient { angle, stops } => items.push(DisplayItem::Gradient {
-                rect,
-                angle: *angle,
-                stops: gradient_stops(stops),
-                radii,
-            }),
+            BackgroundImage::LinearGradient { angle, stops } => {
+                // The gradient line reaches the box's far corners.
+                let (sin, cos) = crate::math::sin_cos(angle.to_radians());
+                let length = (rect.width * sin).abs() + (rect.height * cos).abs();
+                items.push(DisplayItem::Gradient {
+                    rect,
+                    angle: *angle,
+                    stops: premultiplied(gradient_stops(stops, length)),
+                    radii,
+                });
+            }
             // Radial gradients are approximated by a vertical gradient.
             BackgroundImage::RadialGradient { stops } => items.push(DisplayItem::Gradient {
                 rect,
                 angle: 180.0,
-                stops: gradient_stops(stops),
+                stops: premultiplied(gradient_stops(stops, rect.height)),
                 radii,
             }),
             BackgroundImage::CrossFade { from, to, progress } => {

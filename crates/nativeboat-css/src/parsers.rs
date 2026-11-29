@@ -759,19 +759,20 @@ fn color_stop(part: &[ComponentValue], context: &Context) -> Option<Vec<ColorSto
     let color = color(core::slice::from_ref(color_value), context)?;
     let mut stops = Vec::new();
     for position in positions {
-        let position = match position {
-            ComponentValue::Token(Token::Percentage(percent)) => Some(*percent as f32 / 100.0),
-            other => {
-                length_percentage(other, &context.length)?;
-                None
-            }
-        };
-        stops.push(ColorStop { color, position });
+        // A length or `calc()` is a fraction of the line and pixels.
+        let length = length_percentage(position, &context.length)?;
+        let offset = length.resolve(0.0);
+        stops.push(ColorStop {
+            color,
+            position: Some(length.resolve(1.0) - offset),
+            offset,
+        });
     }
     if stops.is_empty() {
         stops.push(ColorStop {
             color,
             position: None,
+            offset: 0.0,
         });
     }
     Some(stops)
@@ -820,9 +821,13 @@ fn interpolated(
     mut stops: Vec<ColorStop>,
     interpolation: Option<crate::color::Interpolation>,
 ) -> Vec<ColorStop> {
+    // Stops at lengths are placed when painting, against the line's length.
     let Some(interpolation) = interpolation.filter(|method| !method.is_srgb()) else {
         return stops;
     };
+    if stops.iter().any(|stop| stop.offset != 0.0) {
+        return stops;
+    }
     let last = stops.len() - 1;
     stops[0].position.get_or_insert(0.0);
     stops[last].position.get_or_insert(1.0);
@@ -859,6 +864,7 @@ fn interpolated(
             result.push(ColorStop {
                 color: interpolation.between(from.color, to.color, progress),
                 position: Some(start + (end - start) * progress),
+                offset: 0.0,
             });
         }
     }

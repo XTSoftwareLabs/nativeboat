@@ -1461,6 +1461,10 @@ pub struct ColorStop {
     pub color: Color,
     /// Position as a fraction of the gradient line, if given.
     pub position: Option<f32>,
+    /// Pixels the position is moved by along the line, for stops given
+    /// as lengths or `calc()` of a length and a percentage.
+    #[serde(default)]
+    pub offset: f32,
 }
 
 /// The `background-image` property.
@@ -1516,13 +1520,23 @@ impl ToCss for BackgroundImage {
             stops
                 .iter()
                 .map(|stop| match stop.position {
-                    Some(position) => {
+                    Some(position) if stop.offset == 0.0 => {
                         format!(
                             "{} {}%",
                             stop.color.to_css(),
                             format_float(position * 100.0)
                         )
                     }
+                    Some(0.0) => {
+                        format!("{} {}px", stop.color.to_css(), format_float(stop.offset))
+                    }
+                    Some(position) => format!(
+                        "{} calc({}% {} {}px)",
+                        stop.color.to_css(),
+                        format_float(position * 100.0),
+                        if stop.offset < 0.0 { '-' } else { '+' },
+                        format_float(stop.offset.abs())
+                    ),
                     None => stop.color.to_css(),
                 })
                 .collect::<Vec<_>>()

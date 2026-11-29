@@ -1518,14 +1518,35 @@ fn helpers() {
     let stop = |position: Option<f32>| ColorStop {
         color: RED,
         position,
+        offset: 0.0,
     };
     let positions = |stops: &[ColorStop]| -> Vec<f32> {
-        gradient_stops(stops)
+        gradient_stops(stops, 100.0)
             .into_iter()
             .map(|(_, position)| position)
             .collect()
     };
-    assert!(gradient_stops(&[]).is_empty());
+    assert!(gradient_stops(&[], 100.0).is_empty());
+    // Stops at lengths are placed along the line's length: 20px and
+    // calc(100% - 16px) of a 100px line.
+    let at = |position: f32, offset: f32| ColorStop {
+        color: RED,
+        position: Some(position),
+        offset,
+    };
+    let placed = positions(&[at(0.0, 20.0), at(1.0, -16.0)]);
+    assert!(
+        (placed[0] - 0.2).abs() < 1e-6 && (placed[1] - 0.84).abs() < 1e-6,
+        "{placed:?}"
+    );
+    // Red fading to transparent stays red on the way.
+    let faded = premultiplied(vec![(RED, 0.0), (Color::TRANSPARENT, 1.0)]);
+    assert_eq!(faded.len(), PREMULTIPLIED_STEPS + 1);
+    let (middle, at_middle) = faded[PREMULTIPLIED_STEPS / 2];
+    assert_eq!((middle.r, middle.g, middle.b, middle.a), (255, 0, 0, 0.5));
+    assert_eq!(at_middle, 0.5);
+    // Stops of one opacity stay as they are.
+    assert_eq!(premultiplied(vec![(RED, 0.0), (BLUE, 1.0)]).len(), 2);
     assert_eq!(positions(&[stop(None)]), vec![0.0]);
     assert_eq!(
         positions(&[stop(Some(-0.2909)), stop(Some(0.5177)), stop(Some(1.2935))]),
