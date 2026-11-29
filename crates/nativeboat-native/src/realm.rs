@@ -637,12 +637,7 @@ impl Realm {
     /// The registered script whose path ends `url`, compared as
     /// [`Realm::dynamic_import_matching`] compares them.
     pub(crate) fn script_entry(&self, url: &str) -> Option<usize> {
-        let path = url
-            .split(['?', '#'])
-            .next()
-            .unwrap_or_default()
-            .replace('\\', "/")
-            .to_ascii_lowercase();
+        let path = script_path(url);
         self.scripts
             .iter()
             .find(|(key, _)| {
@@ -675,12 +670,7 @@ impl Realm {
         candidates: &[(&str, usize)],
     ) -> Completion {
         let text = crate::ops::to_string(self, specifier)?.to_rust_lossy();
-        let path = text
-            .split(['?', '#'])
-            .next()
-            .unwrap_or_default()
-            .replace('\\', "/")
-            .to_ascii_lowercase();
+        let path = script_path(&text);
         let found = candidates.iter().find(|(key, _)| {
             let key = key.to_ascii_lowercase();
             path.strip_suffix(&key)
@@ -1401,4 +1391,18 @@ fn settle_after(
         Value::Object(on_rejected),
     );
     Ok(())
+}
+
+/// The path a script URL is matched by: without query or fragment, with
+/// forward slashes, lowercase, and with Electron's archive of the
+/// application's packages (`node_modules.asar`, and its unpacked files)
+/// read as the `node_modules` folder the build compiled them from.
+fn script_path(url: &str) -> String {
+    url.split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .replace('\\', "/")
+        .to_ascii_lowercase()
+        .replace("/node_modules.asar.unpacked/", "/node_modules/")
+        .replace("/node_modules.asar/", "/node_modules/")
 }
