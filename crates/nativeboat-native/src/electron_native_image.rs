@@ -989,7 +989,8 @@ pub(crate) fn clipboard_image(
 /// the window's pixels at its scale factor; empty when nothing was captured.
 pub(crate) fn window_image(realm: &mut Realm, window: usize, area: Option<[f64; 4]>) -> Object {
     let scale = windows::window_scale(window);
-    let area = area.map(|area| area.map(|value| libm::round(value * f64::from(scale)) as i32));
+    let area = area
+        .map(|area| area.map(|value| crate::float::floor(value * f64::from(scale) + 0.5) as i32));
     let reps = windows::capture_window(window, area)
         .filter(|(width, height, _)| *width > 0 && *height > 0)
         .map(|pixels| vec![Rep::from_pixels(scale, pixels, true)]);

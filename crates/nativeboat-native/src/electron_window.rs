@@ -672,7 +672,8 @@ pub(crate) fn web_contents(
             Value::Object(_) => {
                 let mut values = [0.0; 4];
                 for (value, key) in values.iter_mut().zip(["x", "y", "width", "height"]) {
-                    *value = ops::to_number(realm, &ops::get_named(realm, &rect, key)?)?;
+                    let field = ops::get_named(realm, &rect, key)?;
+                    *value = ops::to_number(realm, &field)?;
                 }
                 // An empty rectangle captures the whole page, as in Electron.
                 (values[2] > 0.0 && values[3] > 0.0).then_some(values)
