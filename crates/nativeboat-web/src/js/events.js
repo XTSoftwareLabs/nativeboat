@@ -427,7 +427,8 @@ const removeListener = (target, type, callback, options) => {
 const parentOf = (target, event, origin) => {
   if (target === global) return null;
   if (target === document) return event.type === 'load' ? null : global;
-  if (!isNode(target)) return eventParents.get(target) || null;
+  if (eventParents.has(target)) return eventParents.get(target);
+  if (!isNode(target)) return null;
   const id = idOf(target);
   if (shadowRootIds.length) {
     const slot = native.assignedSlot(id);

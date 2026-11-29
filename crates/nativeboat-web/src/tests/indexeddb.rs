@@ -154,7 +154,7 @@ open.onsuccess = async () => {
         ),
         r#"
         eq(log, [
-          '1:1:A 2:2:B 3:3:C', '3:3 2:2 1:1', 'new:2 new:3 old:1 red:1 red:3', 'red:1 old:1 new:2', 'new:2 red:1 red:3', '2:2:B',
+          'upgrade 0->1', '1:1:A 2:2:B 3:3:C', '3:3 2:2 1:1', 'new:2 new:3 old:1 red:1 red:3', 'red:1 old:1 new:2', 'new:2 red:1 red:3', '2:2:B',
           'moved DataError', '1:1:A 2:2:B 3:3:C', '1:1:A2 2:2:B',
         ], 'cursors');
         "#,
@@ -213,7 +213,7 @@ open.onsuccess = () => {
         ),
         r#"
         eq(log, [
-          'aborted null', 'kept 3', 'threw AbortError', 'versionchange 1->2', 'upgrade 1->2 books by_author,by_isbn',
+          'upgrade 0->1', 'aborted null', 'kept 3', 'threw AbortError', 'versionchange 1->2', 'upgrade 1->2 books by_author,by_isbn',
           'lower VersionError', 'deleted 2', 'left 0',
         ], 'transactions');
         "#,
