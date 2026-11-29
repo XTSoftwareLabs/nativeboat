@@ -8122,8 +8122,7 @@ B:true:hello
 /// as an error: its own `stack` starts with its name and message.
 #[test]
 fn node_dom_exceptions_have_stacks() {
-    let fixture = app(
-        r#"const error = new DOMException('stopped', 'AbortError');
+    let fixture = app(r#"const error = new DOMException('stopped', 'AbortError');
 const plain = {};
 Error.captureStackTrace(plain);
 console.log([
@@ -8132,8 +8131,7 @@ console.log([
   error instanceof Error,
   typeof plain.stack,
 ].join('|'));
-"#,
-    );
+"#);
     let (code, out, err) = run(&fixture, &["--out", "native-output"]);
     assert_eq!(code, 0, "{out}{err}");
     let executable = fixture.path("native-output/native-test.exe");
