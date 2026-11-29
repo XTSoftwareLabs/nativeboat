@@ -67,8 +67,17 @@ const collectionIndex = (key) => {
   }
   return Number(key);
 };
-const indexed = (target, read, count = () => read().length, at = (index) => read()[index]) =>
+// `assign`, when given, sets an index, as HTMLOptionsCollection's setter.
+const indexed = (target, read, count = () => read().length, at = (index) => read()[index], assign = null) =>
   new Proxy(target, {
+    set(object, key, value, receiver) {
+      const index = assign && collectionIndex(key);
+      if (index !== null && index !== false) {
+        assign(index, value);
+        return true;
+      }
+      return Reflect.set(object, key, value, receiver);
+    },
     get(object, key, receiver) {
       const index = collectionIndex(key);
       if (index !== null) return at(index) ?? undefined;
@@ -150,11 +159,11 @@ class HTMLCollection {
 }
 
 // A live (or, for a fixed array, static) list of nodes.
-const collection = (constructor, read, count = () => read().length, at = (index) => read()[index]) => {
+const collection = (constructor, read, count = () => read().length, at = (index) => read()[index], assign = null) => {
   const list = Object.create(constructor.prototype);
   hidden(list, LIST, read);
   hidden(list, LIST_COUNT, count);
-  return indexed(list, read, count, at);
+  return indexed(list, read, count, at, assign);
 };
 const nodeList = (read, count, at) => collection(NodeList, read, count, at);
 const staticNodeList = (nodes) => nodeList(() => nodes);

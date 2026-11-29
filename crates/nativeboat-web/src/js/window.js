@@ -2114,6 +2114,7 @@ const globals = {
   Attr,
   NodeList,
   HTMLCollection,
+  HTMLOptionsCollection,
   Node,
   CharacterData,
   Text,
