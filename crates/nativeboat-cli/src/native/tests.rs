@@ -7581,7 +7581,7 @@ fn worker_threads_run_compiled_modules() {
     let fixture = Fixture::new(&[
         (
             "package.json",
-            r#"{"name":"native-worker-test","type":"module","main":"main.js","nativeboat":{"forks":["worker.js"]}}"#,
+            r#"{"name":"native-worker-test","type":"module","main":"main.js","devDependencies":{"electron":"44"},"nativeboat":{"forks":["worker.js"]}}"#,
         ),
         (
             "main.js",
