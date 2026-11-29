@@ -95,9 +95,22 @@ pub fn plan(root: &Path, tools: bool) -> Option<Install> {
     if tools {
         wanted.extend(needed(&top, true));
     }
+    // A folder with a lockfile of its own installs into its own
+    // node_modules, which Node finds first: what an ancestor's holds is
+    // another install, often of another version (VS Code's
+    // extensions/node_modules/typescript beside the repository's own).
+    let own = LOCKFILES
+        .iter()
+        .any(|(lockfile, _)| root.join(lockfile).is_file());
     let missing: Vec<String> = wanted
         .into_iter()
-        .filter(|name| !installed(root, name))
+        .filter(|name| {
+            if own {
+                !package_json(&root.join("node_modules"), name).is_file()
+            } else {
+                !installed(root, name)
+            }
+        })
         .collect();
     if missing.is_empty() {
         return None;
@@ -136,13 +149,13 @@ fn provided(name: &str) -> bool {
 
 /// Whether Node finds an installed package from `root`.
 fn installed(root: &Path, name: &str) -> bool {
-    root.ancestors().any(|directory| {
-        directory
-            .join("node_modules")
-            .join(name)
-            .join("package.json")
-            .is_file()
-    })
+    root.ancestors()
+        .any(|directory| package_json(&directory.join("node_modules"), name).is_file())
+}
+
+/// The manifest of package `name` in a `node_modules` folder.
+fn package_json(modules: &Path, name: &str) -> PathBuf {
+    modules.join(name).join("package.json")
 }
 
 /// The directory a package manager installs `root`'s dependencies from:
