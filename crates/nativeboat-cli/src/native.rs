@@ -4651,6 +4651,21 @@ fn context_library_source(
 /// lets the program find and resolve it as it would the file its package's
 /// build makes, and the other files of a TypeScript plugin's source folder
 /// (scripts, data) go to the folder it emits to.
+/// The folder of the installed package a path (relative, with `/`
+/// separators) is in: up to its last `node_modules/<name>` or
+/// `node_modules/@scope/<name>`.
+fn package_folder(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let at = parts.iter().rposition(|part| *part == "node_modules")?;
+    let length = if parts.get(at + 1)?.starts_with('@') {
+        3
+    } else {
+        2
+    };
+    // The package's own files, not the folder itself.
+    (parts.len() > at + length).then(|| parts[..at + length].join("/"))
+}
+
 fn write_plugin_files(
     project: &Project,
     compilation: &NativeCompilation,
@@ -4677,6 +4692,16 @@ fn write_plugin_files(
                     std::fs::write(&file, "// Compiled into the application's executable.\n")
                 })
                 .map_err(|error| format!("cannot write {}: {error}", file.display()))?;
+        }
+        // A module of a package comes with the package's manifest, which
+        // programs read its version from, as VS Code reads TypeScript's.
+        if let Some(package) = package_folder(path) {
+            let manifest = format!("{package}/package.json");
+            let (source, target) = (project.root.join(&manifest), output.join(&manifest));
+            if source.is_file() && !target.exists() {
+                std::fs::copy(&source, &target)
+                    .map_err(|error| format!("cannot write {}: {error}", target.display()))?;
+            }
         }
     }
     fn copy_folder(source: &Path, target: &Path) -> Result<(), String> {

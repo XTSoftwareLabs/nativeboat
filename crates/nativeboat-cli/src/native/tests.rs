@@ -9094,3 +9094,17 @@ fn generated_libraries_leave_out_llvm_bitcode() {
         "{arguments:?}"
     );
 }
+
+#[test]
+fn package_folders_of_module_paths() {
+    assert_eq!(
+        package_folder("extensions/node_modules/typescript/lib/tsserver.js").as_deref(),
+        Some("extensions/node_modules/typescript")
+    );
+    assert_eq!(
+        package_folder("node_modules/@scope/pkg/dist/a.js").as_deref(),
+        Some("node_modules/@scope/pkg")
+    );
+    assert_eq!(package_folder("src/main.js"), None);
+    assert_eq!(package_folder("node_modules/pkg"), None);
+}

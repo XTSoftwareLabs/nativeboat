@@ -20,6 +20,7 @@
     "extensions/media-preview/media/videoPreview.js"
   ],
   "forks": [
-    "extensions/markdown-language-features/node_modules/vscode-markdown-languageserver/dist/node/workerMain"
+    "extensions/markdown-language-features/node_modules/vscode-markdown-languageserver/dist/node/workerMain",
+    "extensions/node_modules/typescript/lib/tsserver.js"
   ]
 }
