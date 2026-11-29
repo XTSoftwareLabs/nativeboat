@@ -8,7 +8,7 @@
 # input): `wait:SECONDS`, `key:NAME` (Enter, Escape, Tab, F1-F12,
 # arrows, a letter or digit...), `chord:ctrl+shift+P` (modifiers are set in
 # the application thread's keyboard state while the key is posted),
-# `type:TEXT` (characters), `move:X,Y`, `click:X,Y`, `rclick:X,Y` and
+# `type:TEXT` (key presses, or characters the layout lacks), `move:X,Y`, `click:X,Y`, `rclick:X,Y` and
 # `dclick:X,Y` (client pixels) and `shot:NAME` (saves shot-NAME.png).
 param(
     [Parameter(Mandatory)][string]$Executable,
@@ -115,12 +115,22 @@ public static class Snapshot {
         }
     }
 
-    // Posts characters, one at a time.
+    [DllImport("user32.dll")] static extern short VkKeyScanW(char c);
+
+    // Types characters, one at a time: a key press (with Shift when the
+    // layout needs it) for those the keyboard layout has, as typing makes
+    // them, else the character alone.
     public static void Type(IntPtr window, string text) {
-        IntPtr target = Focused(window);
         foreach (char c in text) {
-            PostMessage(target, 0x0102, (IntPtr)c, (IntPtr)1);
-            Drain(target);
+            short scan = VkKeyScanW(c);
+            int vk = scan & 0xFF, shift = (scan >> 8) & 0xFF;
+            if (scan != -1 && (shift & ~1) == 0) {
+                Key(window, vk, shift == 1 ? new[] { 0x10 } : new int[0]);
+            } else {
+                IntPtr target = Focused(window);
+                PostMessage(target, 0x0102, (IntPtr)c, (IntPtr)1);
+                Drain(target);
+            }
             Thread.Sleep(90);
         }
     }
