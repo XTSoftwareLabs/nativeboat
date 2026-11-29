@@ -736,3 +736,48 @@ fn shadow_trees_match_their_own_rules_their_hosts_and_slotted_elements() {
             .is_none()
     );
 }
+
+/// Matches of `:has()` in a rule's subject are reused while the element's
+/// parent's subtree is unchanged, and follow changes deep in it and in
+/// siblings; `:has()` before the subject is matched every time.
+#[test]
+fn subject_has_matches_follow_their_subtrees() {
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<ul id=list><li id=one><span><b id=deep></b></span></li><li id=two></li></ul><div id=row><i id=icon></i></div><p id=other></p>",
+    ));
+    let (sheet, diagnostics) = parse_stylesheet(
+        "li:has(.mark) {color:red} li:has(+ li.next) {opacity:.5} #row:has(.on) i {color:blue}",
+    );
+    assert!(diagnostics.is_empty());
+    let sheets = [SheetRef {
+        sheet: &sheet,
+        origin: Origin::Author,
+    }];
+    let environment = StyleEnvironment::default();
+    let id = |dom: &Dom, name| dom.get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let (one, two, deep, icon, other) = (
+        id(&dom, "one"),
+        id(&dom, "two"),
+        id(&dom, "deep"),
+        id(&dom, "icon"),
+        id(&dom, "other"),
+    );
+    let first = Styles::compute(&dom, &sheets, &environment);
+    assert_ne!(first.get(one).unwrap().color, Color::rgb(255, 0, 0));
+    dom.set_attribute(deep, "class", "mark").unwrap();
+    let marked = Styles::compute_reusing(&dom, &sheets, &environment, Some(&first));
+    assert_eq!(marked.get(one).unwrap().color, Color::rgb(255, 0, 0));
+    dom.set_attribute(two, "class", "next").unwrap();
+    let next = Styles::compute_reusing(&dom, &sheets, &environment, Some(&marked));
+    assert_eq!(next.get(one).unwrap().opacity, 0.5);
+    dom.set_attribute(other, "class", "unrelated").unwrap();
+    let unrelated = Styles::compute_reusing(&dom, &sheets, &environment, Some(&next));
+    assert_eq!(unrelated.get(one).unwrap().color, Color::rgb(255, 0, 0));
+    assert_eq!(unrelated.get(one).unwrap().opacity, 0.5);
+    dom.set_attribute(deep, "class", "").unwrap();
+    let cleared = Styles::compute_reusing(&dom, &sheets, &environment, Some(&unrelated));
+    assert_ne!(cleared.get(one).unwrap().color, Color::rgb(255, 0, 0));
+    dom.set_attribute(icon, "class", "on").unwrap();
+    let on = Styles::compute_reusing(&dom, &sheets, &environment, Some(&cleared));
+    assert_eq!(on.get(icon).unwrap().color, Color::rgb(0, 0, 255));
+}
