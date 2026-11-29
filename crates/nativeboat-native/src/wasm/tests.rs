@@ -874,3 +874,38 @@ fn signed_leb128_immediates_decode() {
     }
     let _ = (F32, F64);
 }
+
+/// Common sequences run fused, and branches still land on their starts: a
+/// loop whose first instructions fuse adds 3 per turn.
+#[test]
+fn fused_sequences_compute_as_their_parts() {
+    // (local $acc i32) acc = n; loop { acc = acc + 3; n = n - 1; br_if n }
+    // n = 7; return acc + n
+    let mut code = vec![0x20, 0, 0x21, 1, 0x03, 0x40, 0x20, 1];
+    code.extend(i32_const(3));
+    code.extend([0x6A, 0x21, 1, 0x20, 0]);
+    code.extend(i32_const(-1));
+    code.extend([0x6A, 0x22, 0, 0x0D, 0, 0x0B]);
+    code.extend(i32_const(7));
+    code.extend([0x21, 0, 0x20, 1, 0x20, 0, 0x6A]);
+    let bytes = functions(
+        &[func_type(&[I32], &[I32])],
+        &[(0, body(&[(1, I32)], &code))],
+        &["run"],
+    );
+    let compiled = Rc::new(decode::decode(bytes.clone()).expect("a valid module"));
+    let ops = &compiled.bodies[0].ops;
+    assert!(
+        ops.iter()
+            .any(|op| matches!(op, super::compile::Op::LocalI32AddConst(1, 3))),
+        "{ops:?}"
+    );
+    assert!(
+        ops.iter()
+            .any(|op| matches!(op, super::compile::Op::LocalSetConst(0, 7))),
+        "{ops:?}"
+    );
+    let instance = instance(bytes, Vec::new());
+    assert_eq!(i32_result(call(&instance, "run", vec![Val::I32(5)])), 27);
+    assert_eq!(i32_result(call(&instance, "run", vec![Val::I32(1)])), 11);
+}

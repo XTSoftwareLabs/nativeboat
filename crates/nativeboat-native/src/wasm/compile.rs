@@ -97,6 +97,21 @@ pub(crate) enum Op {
     TableGrow(u32),
     TableSize(u32),
     TableFill(u32),
+    // Instructions fused from common sequences, which run as one.
+    /// `local.get a; local.get b`.
+    LocalGet2(u32, u32),
+    /// `local.get a; local.set b`.
+    LocalCopy(u32, u32),
+    /// `i32.const c; local.set a`, with `c` as its slot's bits.
+    LocalSetConst(u32, u32),
+    /// `i32.const c; i32.add`.
+    I32AddConst(u32),
+    /// `local.get a; i32.const c; i32.add`.
+    LocalI32AddConst(u32, u32),
+    /// `local.get a; i32.load offset`.
+    LocalI32Load(u32, u32),
+    /// `local.get a; i32.load8_u offset`.
+    LocalI32Load8U(u32, u32),
 }
 
 /// A compiled function body.
@@ -204,6 +219,9 @@ struct Compiler<'c, 'a> {
     height: u32,
     max_height: u32,
     locals: Vec<ValType>,
+    /// The first instruction that may be fused with earlier ones: none
+    /// before it, where a branch may land, are.
+    barrier: usize,
 }
 
 const MAX_LOCALS: u64 = 50_000;
@@ -233,6 +251,7 @@ pub(crate) fn compile(
         height: 0,
         max_height: 0,
         locals,
+        barrier: 0,
     };
     compiler.controls.push(Control {
         is_loop: false,
@@ -271,6 +290,52 @@ impl Compiler<'_, '_> {
 
     fn emit(&mut self, op: Op) {
         if !self.unreachable() {
+            self.ops.push(op);
+            self.fuse();
+        }
+    }
+
+    /// Replaces the sequence the last instructions make with one fused
+    /// instruction, when none of them is a branch target.
+    fn fuse(&mut self) {
+        let length = self.ops.len();
+        let tail = |count: usize| length >= count && length - count >= self.barrier;
+        let fused = match self.ops[length - 1] {
+            Op::LocalGet(b) if tail(2) => match self.ops[length - 2] {
+                Op::LocalGet(a) => Some((2, Op::LocalGet2(a, b))),
+                _ => None,
+            },
+            Op::LocalSet(b) if tail(2) => match self.ops[length - 2] {
+                Op::LocalGet(a) => Some((2, Op::LocalCopy(a, b))),
+                Op::Const(bits) if bits <= u64::from(u32::MAX) => {
+                    Some((2, Op::LocalSetConst(b, bits as u32)))
+                }
+                _ => None,
+            },
+            Op::Numeric(0x6A) if tail(2) => match self.ops[length - 2] {
+                Op::Const(bits) if bits <= u64::from(u32::MAX) => {
+                    if tail(3)
+                        && let Op::LocalGet(a) = self.ops[length - 3]
+                    {
+                        Some((3, Op::LocalI32AddConst(a, bits as u32)))
+                    } else {
+                        Some((2, Op::I32AddConst(bits as u32)))
+                    }
+                }
+                _ => None,
+            },
+            Op::I32Load(offset) if tail(2) => match self.ops[length - 2] {
+                Op::LocalGet(a) => Some((2, Op::LocalI32Load(a, offset))),
+                _ => None,
+            },
+            Op::I32Load8U(offset) if tail(2) => match self.ops[length - 2] {
+                Op::LocalGet(a) => Some((2, Op::LocalI32Load8U(a, offset))),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((count, op)) = fused {
+            self.ops.truncate(length - count);
             self.ops.push(op);
         }
     }
@@ -447,6 +512,8 @@ impl Compiler<'_, '_> {
     fn body(&mut self, reader: &mut Reader<'_>) -> Decoded<()> {
         loop {
             let opcode = reader.byte()?;
+            // Control instructions place the labels branches land on.
+            let control = matches!(opcode, 0x02..=0x05 | 0x0B);
             match opcode {
                 0x00 => {
                     self.emit(Op::Unreachable);
@@ -901,6 +968,9 @@ impl Compiler<'_, '_> {
                 0xFD => return self.error(reader, "Wasm SIMD unsupported"),
                 0xFE => return self.error(reader, "invalid atomic opcode"),
                 _ => return self.error(reader, &format!("invalid opcode 0x{opcode:x}")),
+            }
+            if control {
+                self.barrier = self.ops.len();
             }
         }
     }
