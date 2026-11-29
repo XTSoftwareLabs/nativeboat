@@ -6286,7 +6286,7 @@ fn computed_requires_of_a_folder_compile_its_scripts() {
     let files = [
         (
             "main.ts",
-            "import detect from './node_modules/detector/lib/index.js'; export const value = detect;",
+            "import { load } from './node_modules/detector/lib/index.js'; export const value = load;",
         ),
         (
             "node_modules/detector/package.json",
@@ -6294,9 +6294,12 @@ fn computed_requires_of_a_folder_compile_its_scripts() {
         ),
         (
             "node_modules/detector/lib/index.js",
-            "module.exports = (id) => require('./' + id + '.js');",
+            "export const load = (id) => require('./' + id + '.js');",
         ),
-        ("node_modules/detector/lib/979.js", "module.exports = 979;"),
+        (
+            "node_modules/detector/lib/979.js",
+            "export const chunk = 979;",
+        ),
         ("node_modules/detector/lib/readme.md", "not a script"),
     ];
     let mut requested = Vec::new();
