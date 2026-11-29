@@ -614,6 +614,9 @@ pub(crate) fn selected<'a>(
                 // Its message port classes and `Worker` are the library's.
                 selected.insert("internal/worker/io".to_owned());
                 selected.insert("internal/worker/threads".to_owned());
+                // A worker is a forked child, which connects to its parent
+                // through the utility process module.
+                selected.insert("internal/electron/utility_process".to_owned());
             } else if name == "child_process" {
                 // Its ChildProcess, whose pipes are the library's streams.
                 selected.insert("internal/child_process".to_owned());
