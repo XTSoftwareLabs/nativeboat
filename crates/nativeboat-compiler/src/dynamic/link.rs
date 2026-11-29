@@ -100,6 +100,11 @@ struct Record {
     /// name, which workers may run, and how many were looked up.
     worker_paths: Vec<String>,
     worker_paths_done: usize,
+    /// Computed requires of files in a folder, as `require('./' + chunk)`
+    /// loads a bundle's chunks: the literal start of the request and the
+    /// literal end, and how many were looked up.
+    folder_requests: Vec<(String, String)>,
+    folder_requests_done: usize,
     /// Whether the module constructs a `Worker` or `SharedWorker`.
     constructs_workers: bool,
     /// CommonJS requests through a module-scoped `createRequire`, with their
@@ -403,6 +408,8 @@ fn scan(path: &Path, text: String, options: &CompileOptions) -> Result<Record, V
         package_scripts: Vec::new(),
         worker_paths: Vec::new(),
         worker_paths_done: 0,
+        folder_requests: Vec::new(),
+        folder_requests_done: 0,
         constructs_workers: false,
         create_require_calls: Vec::new(),
         create_require_request_indexes: HashSet::new(),
@@ -758,6 +765,7 @@ fn scan(path: &Path, text: String, options: &CompileOptions) -> Result<Record, V
     }
     record.package_pairs = core::mem::take(&mut dynamic_imports.package_pairs);
     record.worker_paths = core::mem::take(&mut dynamic_imports.worker_paths);
+    record.folder_requests = core::mem::take(&mut dynamic_imports.folder_requests);
     record.constructs_workers = dynamic_imports.constructs_workers;
     let (candidates, deferred, properties) = dynamic_imports.candidates();
     record.property_values = properties;
@@ -1246,6 +1254,8 @@ fn placeholder(path: &Path) -> Record {
         package_scripts: Vec::new(),
         worker_paths: Vec::new(),
         worker_paths_done: 0,
+        folder_requests: Vec::new(),
+        folder_requests_done: 0,
         constructs_workers: false,
         create_require_calls: Vec::new(),
         create_require_request_indexes: HashSet::new(),
@@ -1345,6 +1355,8 @@ struct DynamicImports {
     /// String literals given to calls and constructors that are paths of
     /// scripts.
     worker_paths: Vec<String>,
+    /// Computed requires of files in a folder (see `Record::folder_requests`).
+    folder_requests: Vec<(String, String)>,
     /// Whether the module constructs a `Worker` or `SharedWorker`.
     constructs_workers: bool,
 }
@@ -1746,6 +1758,14 @@ impl<'a> Visit<'a> for DynamicImports {
             self.constructs_workers = true;
         }
         self.note_worker_paths(&call.arguments);
+        if let Expression::Identifier(callee) = &call.callee
+            && callee.name == "require"
+            && let [argument] = call.arguments.as_slice()
+            && let Some(request) = argument.as_expression().and_then(folder_request)
+            && !self.folder_requests.contains(&request)
+        {
+            self.folder_requests.push(request);
+        }
         for pair in call.arguments.windows(2) {
             if let [
                 Argument::StringLiteral(package),
@@ -2166,6 +2186,119 @@ fn resolve_package_scripts(
         }
         let record = records[index].as_mut().expect("the record was read above");
         record.package_pairs_done = record.package_pairs.len();
+        for (key, target, text) in found {
+            let next = match indexes.get(&target) {
+                Some(next) => *next,
+                None => {
+                    let next = records.len();
+                    indexes.insert(target.clone(), next);
+                    records.push(None);
+                    pending.push((target, text));
+                    added = true;
+                    next
+                }
+            };
+            records[index]
+                .as_mut()
+                .expect("the record was read above")
+                .package_scripts
+                .push((key, next));
+        }
+    }
+    added
+}
+
+/// The literal start and end of a computed request for a file in a folder,
+/// as `'./' + chunk + '.js'` or `` `./locale/${name}.json` ``: the start
+/// names a folder relative to the module.
+pub(super) fn folder_request(expression: &Expression<'_>) -> Option<(String, String)> {
+    let (start, end) = match expression.without_parentheses() {
+        Expression::TemplateLiteral(template) if !template.expressions.is_empty() => (
+            template.quasis.first()?.value.cooked.as_ref()?.to_string(),
+            template.quasis.last()?.value.cooked.as_ref()?.to_string(),
+        ),
+        Expression::BinaryExpression(binary)
+            if binary.operator == oxc::syntax::operator::BinaryOperator::Addition =>
+        {
+            let mut left = &binary.left;
+            while let Expression::BinaryExpression(inner) = left.without_parentheses() {
+                left = &inner.left;
+            }
+            let Expression::StringLiteral(start) = left.without_parentheses() else {
+                return None;
+            };
+            let end = match binary.right.without_parentheses() {
+                Expression::StringLiteral(end) => end.value.to_string(),
+                _ => String::new(),
+            };
+            (start.value.to_string(), end)
+        }
+        _ => return None,
+    };
+    ((start.starts_with("./") || start.starts_with("../")) && start.contains('/'))
+        .then_some((start, end))
+}
+
+/// Looks up the files computed requires of a folder may name (see
+/// `Record::folder_requests`): scripts in a package's folder whose names
+/// start and end as the request does, added as modules of the graph keyed
+/// by their path from `node_modules`, which a computed require finds them
+/// by when the program runs. Whether any module was added.
+fn resolve_folder_scripts(
+    records: &mut Vec<Option<Record>>,
+    indexes: &mut HashMap<PathBuf, usize>,
+    pending: &mut Vec<(PathBuf, ModuleSource)>,
+    load: LoadSource<'_>,
+) -> bool {
+    let mut added = false;
+    for index in 0..records.len() {
+        let Some(record) = records[index].as_ref() else {
+            continue;
+        };
+        if record.folder_requests_done == record.folder_requests.len() {
+            continue;
+        }
+        let from = record.path.clone();
+        let requests = record.folder_requests[record.folder_requests_done..].to_vec();
+        let mut found = Vec::new();
+        for (start, end) in requests {
+            let (folder, stem) = start.rsplit_once('/').unwrap_or((".", ""));
+            let Some(directory) = from.parent().map(|parent| parent.join(folder)) else {
+                continue;
+            };
+            let Ok(listing) = std::fs::read_dir(&directory) else {
+                continue;
+            };
+            let mut files: Vec<PathBuf> = listing
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file())
+                .filter(|path| {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    name.starts_with(stem)
+                        && name.ends_with(&end)
+                        && [".js", ".cjs", ".mjs"]
+                            .iter()
+                            .any(|extension| name.ends_with(extension))
+                })
+                .collect();
+            files.sort();
+            for target in files {
+                let normalized = target
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_ascii_lowercase();
+                let Some(at) = normalized.rfind("node_modules/") else {
+                    continue;
+                };
+                let key = normalized[at..].to_owned();
+                if let Some(text) = load(&target) {
+                    found.push((key, target, text));
+                }
+            }
+        }
+        let record = records[index].as_mut().expect("the record was read above");
+        record.folder_requests_done = record.folder_requests.len();
         for (key, target, text) in found {
             let next = match indexes.get(&target) {
                 Some(next) => *next,
@@ -2685,6 +2818,7 @@ pub(super) fn project(
                 &mut *resolve,
                 &mut *load,
             ));
+        let folders = resolve_folder_scripts(&mut records, &mut indexes, &mut pending, &mut *load);
         if !resolve_deferred_imports(
             &mut records,
             &mut indexes,
@@ -2692,6 +2826,7 @@ pub(super) fn project(
             &mut *resolve,
             &mut *load,
         ) && !scripts
+            && !folders
         {
             break;
         }

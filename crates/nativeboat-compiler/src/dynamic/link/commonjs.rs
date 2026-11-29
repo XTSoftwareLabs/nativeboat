@@ -408,6 +408,7 @@ pub(super) fn scan(
         optional: HashSet::new(),
         require_operations: HashSet::new(),
         warnings: Vec::new(),
+        folder_requests: Vec::new(),
     };
     collector.visit_program(&program);
     if !strict_source {
@@ -423,6 +424,7 @@ pub(super) fn scan(
     record.requests = collector.requests;
     record.optional = collector.optional;
     record.resolutions = collector.resolutions;
+    record.folder_requests = collector.folder_requests;
     record.original = Some(original);
     record.named_exports = true;
     Ok(record)
@@ -466,6 +468,8 @@ struct Requests<'s> {
     require_operations: HashSet<Span>,
     /// Uses that compile but fail when they run.
     warnings: Vec<Diagnostic>,
+    /// Computed requires of files in a folder (see `Record::folder_requests`).
+    folder_requests: Vec<(String, String)>,
 }
 
 /// A value build-time defines and literals decide.
@@ -784,6 +788,22 @@ impl<'a> Visit<'a> for Requests<'_> {
                     self.requests.push((literal.value.to_string(), literal.span, None));
                     if self.try_depth > 0 {
                         self.optional.insert(literal.span);
+                    }
+                }
+                // A request of a file in a folder may name the scripts
+                // there, which the build compiles as bundlers include them.
+                [argument]
+                    if argument
+                        .as_expression()
+                        .and_then(super::folder_request)
+                        .is_some() =>
+                {
+                    let request = argument
+                        .as_expression()
+                        .and_then(super::folder_request)
+                        .expect("the guard found a folder request");
+                    if !self.folder_requests.contains(&request) {
+                        self.folder_requests.push(request);
                     }
                 }
                 // A request computed when the application runs names no

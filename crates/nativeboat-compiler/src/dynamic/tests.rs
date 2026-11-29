@@ -6277,6 +6277,67 @@ fn package_scripts_named_by_folder_templates_are_lazy_entries() {
     );
 }
 
+/// A computed require of a file in a package's folder, as a bundle loads
+/// its chunks (`require('./' + id + '.js')`), makes the scripts there that
+/// the request can name lazy entries, keyed by their path from
+/// node_modules, which the require finds when the program runs.
+#[test]
+fn computed_requires_of_a_folder_compile_its_scripts() {
+    // The folder is listed, so the files are on disk.
+    let root =
+        std::env::temp_dir().join(format!("nativeboat-folder-requires-{}", std::process::id()));
+    let files = [
+        (
+            "main.ts",
+            "import { load } from './node_modules/detector/lib/index.js'; export const value = load;",
+        ),
+        (
+            "node_modules/detector/lib/index.js",
+            "export const load = (id) => require('./' + id + '.js');",
+        ),
+        (
+            "node_modules/detector/lib/979.js",
+            "export const chunk = 979;",
+        ),
+        ("node_modules/detector/lib/readme.md", "not a script"),
+    ];
+    for (name, text) in files {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+    }
+    let module = compile_sources_with_options(
+        &std::fs::canonicalize(root.join("main.ts")).unwrap(),
+        &mut |from, name, _| {
+            let base = from.parent().unwrap_or(Path::new("."));
+            std::fs::canonicalize(base.join(name)).ok()
+        },
+        &mut |path| {
+            std::fs::read_to_string(path).ok().map(|text| ModuleSource {
+                text,
+                kind: ModuleKind::EsModule,
+            })
+        },
+        &CompileOptions::default(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let module = module.unwrap();
+    assert!(
+        module
+            .scripts()
+            .iter()
+            .any(|(key, _)| key == "node_modules/detector/lib/979.js"),
+        "{:?}",
+        module.scripts()
+    );
+    assert!(
+        !module
+            .scripts()
+            .iter()
+            .any(|(key, _)| key.ends_with("readme.md"))
+    );
+}
+
 /// In a graph that constructs workers, string literals given to calls and
 /// constructors that are paths of scripts make the scripts they name lazy
 /// entries, keyed by those paths; a graph without workers looks none up.
