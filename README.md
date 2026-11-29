@@ -54,14 +54,71 @@ nativeboat build        # writes dist\<productName>.exe
 dist\<productName>.exe
 ```
 
+## Build in GitHub Actions
+
+The [NativeBoat Build action](https://github.com/XTSoftwareLabs/nativeboat-action)
+downloads a NativeBoat release and builds your project on a Windows runner:
+
+```yaml
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: XTSoftwareLabs/nativeboat-action@v1
+        id: nativeboat
+        with:
+          project-path: .        # the Electron project's folder
+          analyze: 'true'        # print the support report first
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-windows
+          path: ${{ steps.nativeboat.outputs.output-path }}
+```
+
+If the project's dependencies aren't installed, NativeBoat installs them with
+the project's package manager, so set that up too (for example
+`pnpm/action-setup` for a pnpm project). Upload the whole output folder: the
+executable needs the files next to it. The action's
+[README](https://github.com/XTSoftwareLabs/nativeboat-action#readme) lists
+its inputs, such as `version` to pin a NativeBoat release and `sign` to sign
+the executable, and its outputs.
+
 ## Example
 
 [MarkText Native for Windows](https://github.com/XTSoftwareLabs/marktext-native-win)
 builds the [MarkText](https://github.com/marktext/marktext) Markdown editor
-from its unchanged source with NativeBoat, in GitHub Actions. Its workflows
-show a complete build, from checking out the project to a release, and
-compare the native executable with the official Electron build: download
-size, startup time, memory and processes.
+from its unchanged source with the action:
+
+```yaml
+      - uses: actions/checkout@v7
+        with:
+          repository: marktext/marktext
+          ref: v0.20.0
+          path: marktext
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: marktext/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.21.1'
+      - uses: XTSoftwareLabs/nativeboat-action@v1.0.1
+        id: nativeboat
+        with:
+          project-path: marktext/packages/desktop
+          output-path: ${{ github.workspace }}/native-dist
+          analyze: 'true'
+```
+
+Its [build workflow](https://github.com/XTSoftwareLabs/marktext-native-win/blob/main/.github/workflows/build.yml)
+then zips the output folder and uploads it, and compares the native
+executable with the official Electron build: download size, startup time,
+memory and processes. Its
+[release workflow](https://github.com/XTSoftwareLabs/marktext-native-win/blob/main/.github/workflows/release.yml)
+publishes that ZIP as a GitHub release.
 
 ## Documentation
 
