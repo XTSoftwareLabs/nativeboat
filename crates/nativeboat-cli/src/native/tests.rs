@@ -7573,6 +7573,49 @@ dns.lookup('localhost', { all: true }, (error, list) => {
 /// structured-clone types and cycles, and a transferred `MessagePortMain`
 /// carries messages between the processes. Piped standard streams exist as
 /// soon as `fork` returns and carry what the child prints.
+/// `worker_threads.Worker` runs a module the build compiled for forking in
+/// a child process: the worker gets `parentPort`, `workerData` and
+/// `isMainThread`, and messages are structured clones both ways.
+#[test]
+fn worker_threads_run_compiled_modules() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-worker-test","type":"module","main":"main.js","devDependencies":{"electron":"44"},"nativeboat":{"forks":["worker.js"]}}"#,
+        ),
+        (
+            "main.js",
+            "import { Worker } from 'node:worker_threads';\n\
+             import { fileURLToPath } from 'node:url';\n\
+             const worker = new Worker(fileURLToPath(new URL('./worker.js', import.meta.url)), { workerData: { greeting: 'hi' } });\n\
+             worker.on('message', (value) => { console.log('message', value.reply, value.bytes.length); worker.postMessage('stop'); });\n\
+             worker.on('exit', (code) => console.log('exit', code));\n\
+             setTimeout(() => { console.log('lost'); process.exit(0); }, 15000).unref();\n\
+             worker.postMessage({ name: 'native' });",
+        ),
+        (
+            "worker.js",
+            "import { parentPort, workerData, isMainThread } from 'node:worker_threads';\n\
+             parentPort.on('message', (value) => {\n\
+               if (value === 'stop') process.exit(0);\n\
+               parentPort.postMessage({ reply: `${workerData.greeting} ${value.name} ${isMainThread}`, bytes: new TextEncoder().encode('abc') });\n\
+             });",
+        ),
+    ]);
+    let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let executed = Command::new(fixture.path("native-output/native-worker-test.exe"))
+        .output()
+        .unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "message hi native false 3\nexit 0\n",
+        "{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+}
+
 #[test]
 fn compiles_and_runs_forked_utility_processes() {
     let fixture = app(

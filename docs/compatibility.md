@@ -100,7 +100,7 @@ It does not build for macOS or Linux.
 | `crypto` | Partial | MD5, SHA-1 and SHA-2 hashes, HMACs, PBKDF2, HKDF, AES ciphers (ECB, CBC, CTR, GCM), random values, secret keys, X.509 certificates and `webcrypto`; public-key cryptography, Diffie-Hellman and scrypt throw when called |
 | `module` | Partial | `createRequire`, `isBuiltin`, `builtinModules` and resolve hooks from `registerHooks`; modules are linked when the application is built, so loader state does not change what loads, and `register()` hooks never run |
 | `async_hooks` | Partial | `AsyncLocalStorage` and `AsyncResource` |
-| `worker_threads` | Partial | `MessageChannel`, `MessagePort`, `BroadcastChannel` and the main thread's identity, within one process; worker threads cannot be started |
+| `worker_threads` | Partial | `MessageChannel`, `MessagePort`, `BroadcastChannel`, and `Worker`, which runs a module the build compiled for forking (a `forks` entry) in a child process of the application, with `parentPort`, `workerData` and structured-clone messages; workers that evaluate code they are given are not available |
 | `zlib` | Partial | deflate and gzip; brotli is not available; the stream classes write their output when the input ends |
 | `constants` | Partial | filesystem and Windows constants; OpenSSL constants are not available |
 | `tty` | Partial | `isatty` only; terminal streams are not available |
