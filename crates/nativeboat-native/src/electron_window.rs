@@ -751,7 +751,6 @@ pub(crate) fn web_contents(
         "closeDevTools",
         "toggleDevTools",
         "setWindowOpenHandler",
-        "reload",
         "focus",
         "showDefinitionForSelection",
         "setVisualZoomLevelLimits",
@@ -765,7 +764,6 @@ pub(crate) fn web_contents(
         "startDrag",
         "invalidate",
         "setFrameRate",
-        "reloadIgnoringCache",
     ] {
         define(realm, &contents, name, 1, |_, _, _| Ok(Value::Undefined));
     }

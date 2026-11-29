@@ -1965,10 +1965,23 @@ fn install_window_methods(
             contents.define(Key::name(name), Property::data(value));
         }
     }
+    let reloaded = loaded.clone();
     let url = realm.function("getURL", 0, false, move |_, _, _| {
         Ok(Value::str(&loaded.borrow()))
     });
     contents.define(Key::name("getURL"), Property::data(Value::Object(url)));
+    // Reloading loads the page the window shows again.
+    for name in ["reload", "reloadIgnoringCache"] {
+        let loaded = reloaded.clone();
+        let reload = realm.function(name, 0, false, move |realm, _, _| {
+            let target = loaded.borrow().clone();
+            if !target.is_empty() {
+                realm.register_electron_window_load(window.raw(), target);
+            }
+            Ok(Value::Undefined)
+        });
+        contents.define(Key::name(name), Property::data(Value::Object(reload)));
+    }
     instance.define(
         Key::name("webContents"),
         Property::data(Value::Object(contents.clone())),
