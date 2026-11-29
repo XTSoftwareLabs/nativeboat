@@ -71,10 +71,11 @@ const navigateForm = (form) => {
   host.print('warn', `Form submission to '${form.action}' is not supported; call preventDefault() in the submit handler.`);
 };
 
-const navigate = (url, target = '') => {
+const navigate = (url, target = '', features = '') => {
   const next = new URL(url, location.href);
   if (target && target !== '_self') {
     if (typeof host.web.onopen === 'function') host.web.onopen(next.href, target);
+    else if (typeof host.open === 'function') host.open(next.href, target, features);
     return;
   }
   const current = new URL(location.href);
@@ -1992,8 +1993,8 @@ const globals = {
   },
   confirm: (message = '') => (typeof host.web.onconfirm === 'function' ? !!host.web.onconfirm(String(message)) : false),
   prompt: (message = '', value = '') => (typeof host.web.onprompt === 'function' ? host.web.onprompt(String(message), String(value)) : null),
-  open: (url = '', target = '_blank') => {
-    navigate(String(url), String(target) || '_blank');
+  open: (url = '', target = '_blank', features = '') => {
+    navigate(String(url), String(target) || '_blank', String(features));
     return null;
   },
   close: () => {

@@ -771,6 +771,68 @@ fn windows_load_another_page_with_a_new_preload_run() {
     );
 }
 
+/// A page's `window.open` asks its contents' window open handler, as in
+/// Electron: a denied window does not open; without a handler the page
+/// opens in a new window, which `did-create-window` reports.
+#[test]
+fn window_open_asks_the_window_open_handler() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-open-test","type":"module","main":"main.ts","devDependencies":{"electron":"44"}}"#,
+        ),
+        (
+            "main.ts",
+            "import { app, BrowserWindow, ipcMain } from 'electron';\n\
+             const window = new BrowserWindow({ show: false, webPreferences: { preload: './preload.ts' } });\n\
+             window.webContents.setWindowOpenHandler((details) => {\n\
+               console.log('asked', details.url.endsWith('/other.html'), details.frameName, details.disposition);\n\
+               window.webContents.setWindowOpenHandler(null);\n\
+               window.webContents.send('open', 'again');\n\
+               return { action: 'deny' };\n\
+             });\n\
+             window.webContents.on('did-create-window', (created, details) => console.log('created', created instanceof BrowserWindow, details.url.endsWith('/other.html')));\n\
+             ipcMain.on('opened', (_event, page) => { console.log('page', page); app.quit(); });\n\
+             setTimeout(() => { console.log('lost'); app.quit(); }, 5000);\n\
+             window.webContents.on('did-finish-load', () => window.webContents.send('open', 'first'));\n\
+             window.loadFile('index.html');",
+        ),
+        (
+            "index.html",
+            "<!doctype html><html><body><script type=module src='/opener.ts'></script></body></html>",
+        ),
+        (
+            "other.html",
+            "<!doctype html><html><body><script type=module src='/other.ts'></script></body></html>",
+        ),
+        (
+            "preload.ts",
+            "import { contextBridge, ipcRenderer } from 'electron';\n\
+             contextBridge.exposeInMainWorld('api', {\n\
+               on: (channel, listener) => ipcRenderer.on(channel, (_event, value) => listener(value)),\n\
+               send: (...values) => ipcRenderer.send(...values),\n\
+             });",
+        ),
+        (
+            "opener.ts",
+            "api.on('open', () => window.open('./other.html', 'named'));",
+        ),
+        ("other.ts", "api.send('opened', 'other');"),
+    ]);
+    let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let executed = Command::new(fixture.path("native-output/native-open-test.exe"))
+        .output()
+        .unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "asked true named foreground-tab\ncreated true true\npage other\n",
+        "{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+}
+
 #[test]
 fn page_scripts_end_in_checkpoints_that_settle_earlier_ipc() {
     // As ytDownloader's deferred i18n script awaits the locale from an

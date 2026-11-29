@@ -248,6 +248,23 @@ fn host(realm: &Realm) -> Object {
         }
         Ok(Value::Undefined)
     });
+    // The page opens a window: an Electron window's contents decide in its
+    // main realm, after the renderer's current task.
+    let open = realm.function("open", 3, false, |realm, _, args| {
+        let url = ops::to_string(realm, arg(args, 0))?.to_rust_lossy();
+        let target = ops::to_string(realm, arg(args, 1))?.to_rust_lossy();
+        let features = ops::to_string(realm, arg(args, 2))?.to_rust_lossy();
+        let main = realm.electron_ipc_main;
+        let window = realm.electron_window;
+        if main != 0 && window != 0 && main != realm as *mut Realm as usize {
+            // SAFETY: as for `title`.
+            let main = unsafe { &mut *(main as *mut Realm) };
+            main.enqueue(Box::new(move |main| {
+                crate::electron_window::page_open(main, window, &url, &target, &features)
+            }));
+        }
+        Ok(Value::Undefined)
+    });
     // A context menu no page script cancelled: an Electron window's
     // `webContents` emits `context-menu` with its parameters in its main
     // realm, after the renderer's current task.
@@ -380,6 +397,7 @@ fn host(realm: &Realm) -> Object {
         ("report", report),
         ("title", title),
         ("navigate", navigate),
+        ("open", open),
         ("contextMenu", context_menu),
     ] {
         host.define(Key::name(name), Property::hidden(Value::Object(function)));

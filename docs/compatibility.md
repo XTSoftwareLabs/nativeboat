@@ -58,7 +58,7 @@ It does not build for macOS or Linux.
 | API | Support | Notes |
 | --- | --- | --- |
 | `app`, `BrowserWindow` | Supported | including transparent, always-on-top and taskbar-less windows, `autoHideMenuBar` and window icons |
-| A window's `webContents` | Partial | messages and message ports, zoom, editing commands, printing, `capturePage`, loading and events work; loading another page or reloading navigates the window (its preload runs again); `executeJavaScript` resolves without running the script, and developer tools and find in page are not available; members such as `debugger` are not available |
+| A window's `webContents` | Partial | messages and message ports, zoom, editing commands, printing, `capturePage`, loading and events work; loading another page or reloading navigates the window (its preload runs again); `window.open` asks `setWindowOpenHandler`, and an allowed page opens in a new window (web addresses open in the default browser); `executeJavaScript` resolves without running the script, and developer tools and find in page are not available; members such as `debugger` are not available |
 | `ipcMain`, `ipcRenderer`, `contextBridge` | Supported | |
 | `dialog`, `Menu`, `MenuItem` | Supported | |
 | `clipboard`, `shell` | Supported | |

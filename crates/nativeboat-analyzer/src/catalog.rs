@@ -432,6 +432,8 @@ const WEB_CONTENTS: &[&str] = &[
     // The window loads its page again, with a new run of its preload.
     "reload",
     "reloadIgnoringCache",
+    // `window.open` asks the handler; allowed pages open in new windows.
+    "setWindowOpenHandler",
     "getZoomFactor",
     "setZoomFactor",
     "getZoomLevel",
@@ -496,7 +498,6 @@ const INERT_WEB_CONTENTS: &[(&str, &str)] = &[
     ("closeDevTools", "developer tools are not available"),
     ("toggleDevTools", "developer tools are not available"),
     ("focus", "does not move the keyboard focus"),
-    ("setWindowOpenHandler", "the handler is not called"),
     ("setVisualZoomLevelLimits", "pages are not pinch-zoomed"),
     ("setAudioMuted", "does not mute the page"),
     ("isLoading", "always false"),
