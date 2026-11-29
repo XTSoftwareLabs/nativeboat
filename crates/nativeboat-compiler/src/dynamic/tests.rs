@@ -6286,7 +6286,7 @@ fn computed_requires_of_a_folder_compile_its_scripts() {
     let files = [
         (
             "main.ts",
-            "import detect from 'detector'; export const value = detect;",
+            "import detect from './node_modules/detector/lib/index.js'; export const value = detect;",
         ),
         (
             "node_modules/detector/package.json",
