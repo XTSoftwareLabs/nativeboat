@@ -61,12 +61,17 @@ fn workspace_members_install_from_the_workspace() {
             missing: names(&["electron-vite", "tsx"]),
         })
     );
-    // A member with its own lockfile installs by itself.
+    // A member with its own lockfile installs by itself, into its own
+    // node_modules: the workspace's hoisted copy is another install (as
+    // VS Code's extensions/node_modules/typescript is beside the
+    // repository's).
     fixture.write("packages/app/package-lock.json", b"{}");
     let install = plan(&app, true).unwrap();
     assert_eq!(install.root, app);
     assert_eq!(install.manager, Manager::Npm);
-    assert_eq!(install.missing, names(&["electron-vite"]));
+    assert_eq!(install.missing, names(&["electron-vite", "vue"]));
+    fixture.write("packages/app/node_modules/vue/package.json", b"{}");
+    assert_eq!(plan(&app, false), None);
 }
 
 #[test]
