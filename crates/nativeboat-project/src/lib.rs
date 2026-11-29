@@ -404,6 +404,30 @@ fn emitted_in_place(path: &str) -> Option<String> {
 /// `FileAccess.asBrowserUri('vs/…/workbench.html')`, resolved against the
 /// compiled modules' root) or to the application root (`app.getAppPath()`).
 /// Returns the source and the paths the application loads it by.
+/// The local scripts a page's HTML loads with `<script src>`: paths
+/// relative to the page, or to the application's folder when they start
+/// with `/`.
+fn page_scripts(root: &Path, page: &Path) -> Vec<PathBuf> {
+    let Ok(html) = std::fs::read_to_string(page) else {
+        return Vec::new();
+    };
+    let document = nativeboat_html::parse_document(&html);
+    let directory = page.parent().unwrap_or(root);
+    document
+        .elements()
+        .iter()
+        .filter(|element| element.name == "script")
+        .filter_map(|element| element.attribute("src"))
+        .filter(|src| !src.contains("://") && !src.starts_with("//"))
+        .map(|src| match src.strip_prefix('/') {
+            Some(rooted) => root.join(rooted),
+            None => directory.join(src),
+        })
+        .map(|path| nativeboat_bundler::resolve::normalize(&path))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
 fn locate(
     root: &Path,
     emits: &[Emit],
@@ -747,6 +771,28 @@ fn load_package(
                     locate(root, &emits, &resolver, reference).filter(|(source, _)| is_html(source))
                 {
                     add_entry(&mut pages, found);
+                }
+            }
+            // Pages open other pages (`window.open('./other.html')`, a
+            // link, `location.href`): the HTML files their scripts name,
+            // relative to the page, are pages too.
+            let mut next = 0;
+            while next < pages.len() {
+                let page = pages[next].source.clone();
+                next += 1;
+                let directory = page.parent().unwrap_or(root).to_path_buf();
+                for script in page_scripts(root, &page) {
+                    for reference in crate::scan::scan_shipped(&script, &resolver).pages {
+                        let reference = crate::scan::Reference {
+                            directory: directory.clone(),
+                            literal: reference.literal,
+                        };
+                        if let Some(found) = locate(root, &emits, &resolver, &reference)
+                            .filter(|(source, _)| is_html(source))
+                        {
+                            add_entry(&mut pages, found);
+                        }
+                    }
                 }
             }
             if pages.is_empty()

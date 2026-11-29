@@ -384,6 +384,20 @@ fn wrap(realm: &mut Realm, handle: Object) -> Value {
     Value::Object(handle)
 }
 
+/// Forgets a realm that goes away, as a document's ports close when it
+/// unloads: its ends, its page entry and the deliveries queued for it, so
+/// no message reaches it.
+pub(crate) fn forget(realm: &Realm) {
+    let here = address(realm);
+    let Ok(mut hub) = realm.message_ports.try_borrow_mut() else {
+        return;
+    };
+    hub.ends.retain(|_, end| end.realm != here);
+    hub.pages.retain(|(_, page)| *page != here);
+    hub.page_messages.retain(|(_, owner, ..)| *owner != here);
+    hub.flushing.retain(|target| *target != here);
+}
+
 /// Registers `realm` as the page of its window, for its preload's
 /// `window.postMessage`.
 pub(crate) fn register_page(realm: &mut Realm) {

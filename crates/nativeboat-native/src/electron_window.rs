@@ -750,8 +750,6 @@ pub(crate) fn web_contents(
         "openDevTools",
         "closeDevTools",
         "toggleDevTools",
-        "setWindowOpenHandler",
-        "reload",
         "focus",
         "showDefinitionForSelection",
         "setVisualZoomLevelLimits",
@@ -765,10 +763,24 @@ pub(crate) fn web_contents(
         "startDrag",
         "invalidate",
         "setFrameRate",
-        "reloadIgnoringCache",
     ] {
         define(realm, &contents, name, 1, |_, _, _| Ok(Value::Undefined));
     }
+    // The handler `window.open` in the window's page asks (see
+    // `page_open`).
+    define(
+        realm,
+        &contents,
+        "setWindowOpenHandler",
+        1,
+        |_, this, args| {
+            if let Value::Object(contents) = this {
+                let handler = args.first().cloned().unwrap_or(Value::Undefined);
+                contents.define(Key::name(WINDOW_OPEN_HANDLER), Property::hidden(handler));
+            }
+            Ok(Value::Undefined)
+        },
+    );
     // Every window's contents share the default session, as in Electron;
     // a realm without the Electron module gets one of its own.
     let session = match realm.electron_session.clone() {
@@ -1352,6 +1364,140 @@ pub(crate) fn page_title_updated(
     if !*prevented.borrow() {
         app_host::set_window_title(app_host::Window::from_raw(window), title.units());
     }
+    Ok(())
+}
+
+/// Where a window's contents keep the handler `setWindowOpenHandler` set.
+const WINDOW_OPEN_HANDLER: &str = "__nativeboatWindowOpenHandler";
+
+/// A window's page opens a window (`window.open`, a link to another
+/// target): as in Electron, the contents' window open handler decides with
+/// the details, and a window it allows, or opened without a handler, is a
+/// new `BrowserWindow` showing the URL (with the handler's options), which
+/// `did-create-window` reports. A web address is no page the build compiled,
+/// so it opens in the default browser instead.
+#[cfg(feature = "dom")]
+pub(crate) fn page_open(
+    realm: &mut Realm,
+    window: usize,
+    url: &str,
+    frame_name: &str,
+    features: &str,
+) -> Result<(), Thrown> {
+    let Some((_, contents)) = realm.electron_window_objects(window) else {
+        return Ok(());
+    };
+    let details = realm.object();
+    let disposition = if features.is_empty() {
+        "foreground-tab"
+    } else {
+        "new-window"
+    };
+    for (name, value) in [
+        ("url", url),
+        ("frameName", frame_name),
+        ("features", features),
+        ("disposition", disposition),
+    ] {
+        details.define(Key::name(name), Property::data(Value::str(value)));
+    }
+    let referrer = realm.object();
+    referrer.define(Key::name("url"), Property::data(Value::str("")));
+    referrer.define(
+        Key::name("policy"),
+        Property::data(Value::str("strict-origin-when-cross-origin")),
+    );
+    details.define(
+        Key::name("referrer"),
+        Property::data(Value::Object(referrer)),
+    );
+    let handler = ops::get_named(realm, &Value::Object(contents.clone()), WINDOW_OPEN_HANDLER)?;
+    let mut options = Value::Undefined;
+    if crate::array_builtin::is_callable(&handler) {
+        let response = ops::call(
+            realm,
+            &handler,
+            Value::Undefined,
+            &[Value::Object(details.clone())],
+        )?;
+        let action = match &response {
+            Value::Object(_) => ops::get_named(realm, &response, "action")?,
+            _ => Value::Undefined,
+        };
+        if !matches!(&action, Value::String(action) if action.to_rust_lossy() == "allow") {
+            return Ok(());
+        }
+        options = ops::get_named(realm, &response, "overrideBrowserWindowOptions")?;
+    }
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let _ = crate::electron_shell::execute(url, None, None);
+        return Ok(());
+    }
+    let electron = Value::Object(crate::electron_builtin::module(realm));
+    let constructor = ops::get_named(realm, &electron, "BrowserWindow")?;
+    let options = match options {
+        Value::Object(options) => options,
+        _ => realm.object(),
+    };
+    // As in Electron, the window runs its opener's preload unless the
+    // handler gave it another.
+    let preferences =
+        match ops::get_named(realm, &Value::Object(options.clone()), "webPreferences")? {
+            Value::Object(preferences) => preferences,
+            _ => {
+                let preferences = realm.object();
+                options.define(
+                    Key::name("webPreferences"),
+                    Property::data(Value::Object(preferences.clone())),
+                );
+                preferences
+            }
+        };
+    let preload = ops::get_named(realm, &Value::Object(preferences.clone()), "preload")?;
+    if matches!(preload, Value::Undefined)
+        && let Some(path) = realm.electron_window_preload(window)
+    {
+        preferences.define(Key::name("preload"), Property::data(Value::str(&path)));
+    }
+    let created = ops::construct(realm, &constructor, &[Value::Object(options)])?;
+    let load = ops::get_named(realm, &created, "loadURL")?;
+    ops::call(realm, &load, created.clone(), &[Value::str(url)])?;
+    emit(
+        realm,
+        &contents,
+        "did-create-window",
+        &[created, Value::Object(details)],
+    )?;
+    Ok(())
+}
+
+/// A window's page navigates (`location.href`, a link) or reloads: as in
+/// Electron, a navigation is `will-navigate` on its `webContents` first,
+/// which `preventDefault` refuses, and then the window loads the URL.
+#[cfg(feature = "dom")]
+pub(crate) fn page_navigation(
+    realm: &mut Realm,
+    window: usize,
+    url: &str,
+    reload: bool,
+) -> Result<(), Thrown> {
+    let Some((_, contents)) = realm.electron_window_objects(window) else {
+        return Ok(());
+    };
+    if !reload {
+        let (event, prevented) = preventable_event(realm);
+        event.define(Key::name("url"), Property::data(Value::str(url)));
+        emit(
+            realm,
+            &contents,
+            "will-navigate",
+            &[Value::Object(event), Value::str(url)],
+        )?;
+        if *prevented.borrow() {
+            return Ok(());
+        }
+    }
+    realm.register_electron_window_load(window, url.into());
     Ok(())
 }
 

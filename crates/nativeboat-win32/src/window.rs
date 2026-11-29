@@ -373,6 +373,16 @@ pub fn create_window(options: &WindowOptions) -> Result<WindowId, Error> {
 /// takes the messages passed on to it.
 pub unsafe fn adopt(hwnd: HWND) -> Result<WindowId, Error> {
     init()?;
+    // A window that shows another page keeps its procedure; the page it
+    // showed leaves its surfaces and controls.
+    let adopted = HOSTS.with_borrow(|hosts| hosts.contains_key(&(hwnd as usize)));
+    if adopted
+        && let Some(window) =
+            STATE.with_borrow(|state| state.handles.get(&(hwnd as usize)).map(|(id, _)| *id))
+    {
+        reset(window);
+        return Ok(window);
+    }
     let window = register(hwnd, None, None);
     // Scroll surfaces and controls are child windows that paint themselves.
     // Without clipping them, the window's own painting covers them until
@@ -388,6 +398,42 @@ pub unsafe fn adopt(hwnd: HWND) -> Result<WindowId, Error> {
     let host = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, adopted_proc as *const () as isize) };
     HOSTS.with_borrow_mut(|hosts| hosts.insert(hwnd as usize, host));
     Ok(window)
+}
+
+/// Removes what a window's page showed: its surfaces but the window's own,
+/// its controls, and what the window painted.
+fn reset(window: WindowId) {
+    let (surfaces, controls) = STATE.with_borrow(|state| {
+        state
+            .windows
+            .get(&window)
+            .map_or_else(Default::default, |data| {
+                (
+                    data.surfaces
+                        .keys()
+                        .copied()
+                        .filter(|id| *id != 0)
+                        .collect::<Vec<_>>(),
+                    data.controls.keys().copied().collect::<Vec<_>>(),
+                )
+            })
+    });
+    for id in controls {
+        controls::remove(window, id);
+    }
+    for id in surfaces {
+        remove_surface(window, id);
+    }
+    STATE.with_borrow_mut(|state| {
+        if let Some(data) = state.windows.get_mut(&window) {
+            data.focus_target = None;
+            if let Some(root) = data.surfaces.get_mut(&0) {
+                root.items.clear();
+                root.content = (0.0, 0.0);
+                root.scroll = (0.0, 0.0);
+            }
+        }
+    });
 }
 
 /// Records a window's state and accepts files dropped on it.

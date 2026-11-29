@@ -177,7 +177,11 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(core::iter::once(0)).collect()
 }
 
-fn execute(target: &str, parameters: Option<&str>, directory: Option<&str>) -> Result<(), i32> {
+pub(crate) fn execute(
+    target: &str,
+    parameters: Option<&str>,
+    directory: Option<&str>,
+) -> Result<(), i32> {
     let operation = wide("open");
     let target = wide(target);
     let parameters = parameters.map(wide);

@@ -1052,6 +1052,14 @@ impl PageWindows {
         );
     }
 
+    /// Removes the page of a native window, by its handle, as the window
+    /// navigates to another page.
+    pub fn remove(&self, window: usize) {
+        self.0.borrow_mut().retain(|page| {
+            nativeboat_win32::hwnd(page.window).is_none_or(|hwnd| hwnd as usize != window)
+        });
+    }
+
     /// The window showing a native window.
     pub fn get(&self, window: WindowId) -> Option<Rc<PageWindow>> {
         self.0
