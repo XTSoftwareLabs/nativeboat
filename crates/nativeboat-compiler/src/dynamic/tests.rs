@@ -6283,14 +6283,13 @@ fn package_scripts_named_by_folder_templates_are_lazy_entries() {
 /// node_modules, which the require finds when the program runs.
 #[test]
 fn computed_requires_of_a_folder_compile_its_scripts() {
+    // The folder is listed, so the files are on disk.
+    let root =
+        std::env::temp_dir().join(format!("nativeboat-folder-requires-{}", std::process::id()));
     let files = [
         (
             "main.ts",
             "import { load } from './node_modules/detector/lib/index.js'; export const value = load;",
-        ),
-        (
-            "node_modules/detector/package.json",
-            r#"{"name":"detector","main":"lib/index.js"}"#,
         ),
         (
             "node_modules/detector/lib/index.js",
@@ -6302,14 +6301,27 @@ fn computed_requires_of_a_folder_compile_its_scripts() {
         ),
         ("node_modules/detector/lib/readme.md", "not a script"),
     ];
-    let mut requested = Vec::new();
-    let module = mixed_with(
-        "main.ts",
-        &files,
+    for (name, text) in files {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+    }
+    let module = compile_sources_with_options(
+        &std::fs::canonicalize(root.join("main.ts")).unwrap(),
+        &mut |from, name, _| {
+            let base = from.parent().unwrap_or(Path::new("."));
+            std::fs::canonicalize(base.join(name)).ok()
+        },
+        &mut |path| {
+            std::fs::read_to_string(path).ok().map(|text| ModuleSource {
+                text,
+                kind: ModuleKind::EsModule,
+            })
+        },
         &CompileOptions::default(),
-        &mut requested,
-    )
-    .unwrap();
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let module = module.unwrap();
     assert!(
         module
             .scripts()
