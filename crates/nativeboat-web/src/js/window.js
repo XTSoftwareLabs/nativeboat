@@ -87,6 +87,7 @@ const navigate = (url, target = '') => {
     return;
   }
   if (typeof host.web.onnavigate === 'function') host.web.onnavigate(next.href);
+  else if (typeof host.navigate === 'function') host.navigate(next.href, false);
 };
 
 const activate = (target, init, trusted = true) => {
@@ -227,6 +228,7 @@ class Location {
 
   reload() {
     if (typeof host.web.onreload === 'function') host.web.onreload();
+    else if (typeof host.navigate === 'function') host.navigate(currentURL.href, true);
   }
 
   toString() {

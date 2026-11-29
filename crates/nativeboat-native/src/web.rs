@@ -232,6 +232,22 @@ fn host(realm: &Realm) -> Object {
         }
         Ok(Value::Undefined)
     });
+    // The page navigates or reloads: an Electron window loads the URL in
+    // its main realm, after the renderer's current task.
+    let navigate = realm.function("navigate", 2, false, |realm, _, args| {
+        let url = ops::to_string(realm, arg(args, 0))?.to_rust_lossy();
+        let reload = ops::to_boolean(arg(args, 1));
+        let main = realm.electron_ipc_main;
+        let window = realm.electron_window;
+        if main != 0 && window != 0 && main != realm as *mut Realm as usize {
+            // SAFETY: as for `title`.
+            let main = unsafe { &mut *(main as *mut Realm) };
+            main.enqueue(Box::new(move |main| {
+                crate::electron_window::page_navigation(main, window, &url, reload)
+            }));
+        }
+        Ok(Value::Undefined)
+    });
     // A context menu no page script cancelled: an Electron window's
     // `webContents` emits `context-menu` with its parameters in its main
     // realm, after the renderer's current task.
@@ -363,6 +379,7 @@ fn host(realm: &Realm) -> Object {
         ("print", print),
         ("report", report),
         ("title", title),
+        ("navigate", navigate),
         ("contextMenu", context_menu),
     ] {
         host.define(Key::name(name), Property::hidden(Value::Object(function)));

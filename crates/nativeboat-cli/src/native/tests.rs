@@ -719,11 +719,13 @@ fn windows_load_another_page_with_a_new_preload_run() {
             "import { app, BrowserWindow, ipcMain } from 'electron';\n\
              const window = new BrowserWindow({ show: false, webPreferences: { preload: './preload.ts' } });\n\
              window.webContents.on('did-finish-load', () => window.webContents.send('name', 'hello'));\n\
+             window.webContents.on('will-navigate', (_event, url) => console.log('will-navigate', url.endsWith('/index.html')));\n\
              let loads = 0;\n\
              ipcMain.on('preload', (_event, run) => console.log('preload', run));\n\
              ipcMain.on('named', (_event, page, name) => {\n\
                console.log(page, name);\n\
-               if (++loads === 1) window.loadFile('second.html'); else if (loads === 2) window.loadFile('index.html'); else app.quit();\n\
+               loads++;\n\
+               if (loads === 1) window.loadFile('second.html'); else if (loads === 3) window.webContents.reload(); else if (loads === 4) app.quit();\n\
              });\n\
              setTimeout(() => { console.log('lost'); app.quit(); }, 5000);\n\
              window.loadFile('index.html');",
@@ -752,7 +754,7 @@ fn windows_load_another_page_with_a_new_preload_run() {
         ),
         (
             "second.ts",
-            "api.on('name', (name) => api.send('named', 'second', name));",
+            "api.on('name', (name) => { api.send('named', 'second', name); location.href = './index.html'; });",
         ),
     ]);
     let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
@@ -763,7 +765,7 @@ fn windows_load_another_page_with_a_new_preload_run() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "preload 1\nfirst hello\npreload 1\nsecond hello\npreload 1\nfirst hello\n",
+        "preload 1\nfirst hello\npreload 1\nsecond hello\nwill-navigate true\npreload 1\nfirst hello\npreload 1\nfirst hello\n",
         "{}",
         String::from_utf8_lossy(&executed.stderr)
     );

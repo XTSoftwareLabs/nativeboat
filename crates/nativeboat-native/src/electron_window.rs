@@ -1353,6 +1353,36 @@ pub(crate) fn page_title_updated(
     Ok(())
 }
 
+/// A window's page navigates (`location.href`, a link) or reloads: as in
+/// Electron, a navigation is `will-navigate` on its `webContents` first,
+/// which `preventDefault` refuses, and then the window loads the URL.
+#[cfg(feature = "dom")]
+pub(crate) fn page_navigation(
+    realm: &mut Realm,
+    window: usize,
+    url: &str,
+    reload: bool,
+) -> Result<(), Thrown> {
+    let Some((_, contents)) = realm.electron_window_objects(window) else {
+        return Ok(());
+    };
+    if !reload {
+        let (event, prevented) = preventable_event(realm);
+        event.define(Key::name("url"), Property::data(Value::str(url)));
+        emit(
+            realm,
+            &contents,
+            "will-navigate",
+            &[Value::Object(event), Value::str(url)],
+        )?;
+        if *prevented.borrow() {
+            return Ok(());
+        }
+    }
+    realm.register_electron_window_load(window, url.into());
+    Ok(())
+}
+
 /// A window's page asked for a context menu: `context-menu` on its
 /// `webContents` with the parameters the page describes.
 #[cfg(feature = "dom")]
