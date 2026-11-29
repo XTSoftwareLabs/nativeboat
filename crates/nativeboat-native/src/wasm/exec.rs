@@ -1114,6 +1114,9 @@ impl Exec {
         let mut operands = base + body.locals as usize;
         let mut memory = instance.memory.clone();
         let mut view = Self::memory_view(&memory);
+        // Bodies end with `Return` and branches land inside them, so the
+        // instruction at `pc` always exists.
+        let mut ops: *const Op = body.ops.as_ptr();
         let mut pc = 0usize;
         // Memory accesses read and write the bytes `view` finds, checked
         // against its length.
@@ -1151,7 +1154,9 @@ impl Exec {
             }};
         }
         loop {
-            let op = body.ops[pc];
+            debug_assert!(pc < body.ops.len());
+            // SAFETY: see `ops`; `body` keeps the instructions alive.
+            let op = unsafe { *ops.add(pc) };
             pc += 1;
             match op {
                 Op::Unreachable => return Err(Trap::Unreachable),
@@ -1199,6 +1204,7 @@ impl Exec {
                     pc = frame.pc;
                     base = frame.base;
                     operands = base + body.locals as usize;
+                    ops = body.ops.as_ptr();
                     memory = instance.memory.clone();
                     view = Self::memory_view(&memory);
                 }
@@ -1228,6 +1234,7 @@ impl Exec {
                             base = callee_base;
                             self.stack.resize(top, 0);
                             operands = top;
+                            ops = body.ops.as_ptr();
                             memory = instance.memory.clone();
                             view = Self::memory_view(&memory);
                             self.stack.reserve(body.max_height as usize + 1);
@@ -1277,6 +1284,7 @@ impl Exec {
                             base = callee_base;
                             self.stack.resize(top, 0);
                             operands = top;
+                            ops = body.ops.as_ptr();
                             memory = instance.memory.clone();
                             view = Self::memory_view(&memory);
                             self.stack.reserve(body.max_height as usize + 1);
