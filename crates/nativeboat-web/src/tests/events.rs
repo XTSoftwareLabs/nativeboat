@@ -117,7 +117,8 @@ fn compiled_handler_attributes_follow_set_attribute() {
 
 /// Script elements a page inserts load their source once they are in the
 /// document, once: a script this engine has not compiled fires `error`.
-/// Detached scripts and scripts of other types do not load.
+/// Detached scripts, scripts of other types and scripts of documents
+/// without a window (DOMParser's) do not load.
 #[test]
 fn inserted_scripts_load_once_connected() {
     let mut page = fixture("<div id=host></div>");
@@ -136,6 +137,11 @@ fn inserted_scripts_load_once_connected() {
         data.setAttribute('src', 'x.json');
         data.addEventListener('error', () => seen.push('json'));
         document.body.appendChild(data);
+        const parsed = new DOMParser().parseFromString('<html><head></head><body></body></html>', 'text/html');
+        const windowless = parsed.createElement('script');
+        windowless.setAttribute('src', 'node_modules/pkg/other.js');
+        windowless.addEventListener('error', () => seen.push('parsed'));
+        parsed.head.appendChild(windowless);
         "#,
     );
     page.settle();
