@@ -29,9 +29,68 @@ pub fn patterns(value: &serde_json::Value) -> Option<Vec<String>> {
         .collect()
 }
 
-/// The entries of the plugin packages `patterns` name under `root`, and a
-/// warning for each package whose `main` module has no file or source.
-pub fn entries(root: &Path, patterns: &[String]) -> (Vec<Entry>, Vec<String>) {
+/// The plugin packages `patterns` name under `root`: the folders of the
+/// packages in the folders they match, and of packages nested in them.
+pub fn packages(root: &Path, patterns: &[String]) -> Vec<PathBuf> {
+    let mut packages = Vec::new();
+    for folder in folders(root, patterns) {
+        let mut found = Vec::new();
+        collect_packages(&folder, NESTED_DEPTH, &mut found);
+        found.sort();
+        packages.extend(found);
+    }
+    packages
+}
+
+/// The files a plugin package's manifest contributes by relative paths
+/// (`"./notebook-out/katex.min.css"`) that neither exist nor are emitted
+/// from TypeScript sources: the package's own build makes them, as VS
+/// Code's markdown-math copies KaTeX's style sheet and fonts.
+pub fn missing_contributions(package: &Path) -> Vec<String> {
+    let Some(manifest) = read_jsonc(&package.join("package.json")) else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    relative_paths(&manifest["contributes"], &mut paths);
+    paths.sort();
+    paths.dedup();
+    paths.retain(|path| {
+        let file = nativeboat_bundler::resolve::normalize(&package.join(path));
+        let script = file
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| SOURCES.iter().any(|(emitted, _)| *emitted == extension));
+        file.starts_with(package)
+            && !file.exists()
+            && !(script && source_of_emitted(package, &file).is_some())
+    });
+    paths
+}
+
+/// The strings in a manifest value that are relative file paths.
+fn relative_paths(value: &serde_json::Value, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text)
+            if text.starts_with("./") && !text.contains(['*', '?', '{', '$']) =>
+        {
+            found.push(text.clone());
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                relative_paths(item, found);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values() {
+                relative_paths(item, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The folders below `root` that `patterns` match, in order.
+fn folders(root: &Path, patterns: &[String]) -> Vec<PathBuf> {
     let (exclude, include): (Vec<&String>, Vec<&String>) = patterns
         .iter()
         .partition(|pattern| pattern.starts_with('!'));
@@ -53,39 +112,39 @@ pub fn entries(root: &Path, patterns: &[String]) -> (Vec<Entry>, Vec<String>) {
                 .any(|pattern| crate::glob::matches(pattern, &segments))
     });
     folders.sort();
+    folders
+}
+
+/// The entries of the plugin packages `patterns` name under `root`, and a
+/// warning for each package whose `main` module has no file or source.
+pub fn entries(root: &Path, patterns: &[String]) -> (Vec<Entry>, Vec<String>) {
     let mut entries = Vec::new();
     let mut warnings = Vec::new();
-    for folder in folders {
-        let mut packages = Vec::new();
-        collect_packages(&folder, NESTED_DEPTH, &mut packages);
-        packages.sort();
-        for package in packages {
-            let Some(manifest) = read_jsonc(&package.join("package.json")) else {
-                continue;
-            };
-            let Some(main) = manifest["main"].as_str() else {
-                continue;
-            };
-            let emitted =
-                emitted_file(&nativeboat_bundler::resolve::normalize(&package.join(main)));
-            match source_of_emitted(&package, &emitted) {
-                Some(source) if !entries.iter().any(|entry: &Entry| entry.source == source) => {
-                    let path = crate::relative(root, &emitted);
-                    let mut runtime_paths = vec![path.clone()];
-                    if let Some(stem) = path.strip_suffix(".js") {
-                        runtime_paths.push(stem.to_owned());
-                    }
-                    entries.push(Entry {
-                        source,
-                        runtime_paths,
-                    });
+    for package in packages(root, patterns) {
+        let Some(manifest) = read_jsonc(&package.join("package.json")) else {
+            continue;
+        };
+        let Some(main) = manifest["main"].as_str() else {
+            continue;
+        };
+        let emitted = emitted_file(&nativeboat_bundler::resolve::normalize(&package.join(main)));
+        match source_of_emitted(&package, &emitted) {
+            Some(source) if !entries.iter().any(|entry: &Entry| entry.source == source) => {
+                let path = crate::relative(root, &emitted);
+                let mut runtime_paths = vec![path.clone()];
+                if let Some(stem) = path.strip_suffix(".js") {
+                    runtime_paths.push(stem.to_owned());
                 }
-                Some(_) => {}
-                None => warnings.push(format!(
-                    "the plugin package {} names \"{main}\" as its main module, which has no file and no TypeScript source its tsconfig.json emits it from",
-                    crate::relative(root, &package)
-                )),
+                entries.push(Entry {
+                    source,
+                    runtime_paths,
+                });
             }
+            Some(_) => {}
+            None => warnings.push(format!(
+                "the plugin package {} names \"{main}\" as its main module, which has no file and no TypeScript source its tsconfig.json emits it from",
+                crate::relative(root, &package)
+            )),
         }
     }
     (entries, warnings)

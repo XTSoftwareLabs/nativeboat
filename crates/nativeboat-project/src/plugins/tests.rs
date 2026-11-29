@@ -234,3 +234,35 @@ fn named_scripts_are_found_from_their_sources() {
     );
     assert_eq!(warnings.len(), 1, "{warnings:?}");
 }
+
+/// Files a manifest contributes by relative path that are missing are the
+/// ones its own build makes; existing files, globs, absolute paths and
+/// scripts emitted from TypeScript sources are not.
+#[test]
+fn missing_contributions_are_files_the_package_build_makes() {
+    let fixture = Fixture::new(&[
+        (
+            "plugins/math/package.json",
+            r#"{"name": "math", "contributes": {
+                "markdown.previewStyles": ["./notebook-out/katex.min.css", "./preview-styles/index.css"],
+                "notebookRenderer": [{"entrypoint": {"path": "./notebook-out/katex.js"}}],
+                "grammars": [{"path": "./syntaxes/*.json"}],
+                "renderer": "./out/renderer.js",
+                "icon": "https://example.com/icon.png"
+            }}"#,
+        ),
+        ("plugins/math/preview-styles/index.css", "p {}"),
+        (
+            "plugins/math/tsconfig.json",
+            r#"{"compilerOptions": {"rootDir": "./src", "outDir": "./out"}}"#,
+        ),
+        ("plugins/math/src/renderer.ts", "export {};"),
+    ]);
+    let root = fixture.root();
+    let packages = packages(&root, &["plugins/*".to_owned()]);
+    assert_eq!(packages, [root.join("plugins").join("math")]);
+    assert_eq!(
+        missing_contributions(&packages[0]),
+        ["./notebook-out/katex.js", "./notebook-out/katex.min.css"]
+    );
+}
