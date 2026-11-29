@@ -627,7 +627,7 @@ pub fn node(module: &str) -> Feature {
         ),
         "worker_threads" => (
             Partial,
-            "the main thread's identity and message ports within the process are available; worker threads are not",
+            "message ports, and Worker, which runs a module the build compiled for forking in a child process; workers that evaluate code are not available",
         ),
         _ => (Unsupported, "not available in the native runtime"),
     };

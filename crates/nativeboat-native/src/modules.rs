@@ -161,18 +161,20 @@ fn worker_threads(realm: &mut Realm) -> Object {
     exports.define(Key::name("threadId"), Property::data(Value::Number(0.0)));
     exports.define(Key::name("parentPort"), Property::data(Value::Null));
     exports.define(Key::name("workerData"), Property::data(Value::Null));
-    for name in [
-        "BroadcastChannel",
-        "MessageChannel",
-        "MessagePort",
-        "receiveMessageOnPort",
+    for (name, library) in [
+        ("BroadcastChannel", "node:internal/worker/io"),
+        ("MessageChannel", "node:internal/worker/io"),
+        ("MessagePort", "node:internal/worker/io"),
+        ("receiveMessageOnPort", "node:internal/worker/io"),
+        // Workers run their module in a child process of the program.
+        ("Worker", "node:internal/worker/threads"),
     ] {
         let target = exports.downgrade();
         let get = realm.function("get", 0, false, move |realm, _, _| {
             if realm.node_library.is_none() {
                 return Ok(Value::Undefined);
             }
-            let library = load(realm, "node:internal/worker/io")?;
+            let library = load(realm, library)?;
             let value = ops::get(realm, &library, &Key::name(name))?;
             if let Some(target) = target.upgrade() {
                 target.define(Key::name(name), Property::data(value.clone()));

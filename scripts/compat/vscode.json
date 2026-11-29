@@ -22,6 +22,7 @@
   ],
   "forks": [
     "extensions/markdown-language-features/node_modules/vscode-markdown-languageserver/dist/node/workerMain",
-    "extensions/node_modules/typescript/lib/tsserver.js"
+    "extensions/node_modules/typescript/lib/tsserver.js",
+    "extensions/ipynb/out/notebookSerializerWorker.js"
   ]
 }

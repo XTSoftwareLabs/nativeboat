@@ -271,7 +271,7 @@ class MessagePortMain extends EventEmitter {
       this._flushing = false;
       while (this._started && !this._closed && this._queue.length > 0) {
         const { encoded, ports } = this._queue.shift();
-        this.emit('message', { data: decode(encoded), ports });
+        this.emit('message', this._plain ? decode(encoded) : { data: decode(encoded), ports });
       }
     });
   }
@@ -620,8 +620,11 @@ const utilityProcess = {
 // the environment, then forgets the connection's variables so the child's
 // own children do not inherit them.
 class ParentPort extends EventEmitter {
-  constructor() {
+  // `plain`: messages are their data, as a worker's `parentPort` gives
+  // them, rather than events with `data` and `ports`.
+  constructor(plain = false) {
     super();
+    this._plain = plain;
     this._started = false;
     this._queue = [];
     this._link = new Link('c', (encoded, ports) => {
@@ -857,6 +860,26 @@ function connectNodeParent(link, advanced) {
   };
 }
 
+// A child that runs a `worker_threads.Worker`'s module: `worker_threads`
+// is a worker's, with the parent's port and the data the parent gave.
+function connectWorker(socket) {
+  const parentPort = new ParentPort(true);
+  parentPort._link.attach(socket);
+  const workerData = decode(JSON.parse(process.env.NATIVEBOAT_WORKER_DATA || '{"$":"u"}'));
+  const threadId = Number(process.env.NATIVEBOAT_WORKER_ID) || 1;
+  delete process.env.NATIVEBOAT_WORKER_DATA;
+  delete process.env.NATIVEBOAT_WORKER_ID;
+  const threads = require('worker_threads');
+  for (const [name, value] of [
+    ['isMainThread', false],
+    ['parentPort', parentPort],
+    ['workerData', workerData],
+    ['threadId', threadId],
+  ]) {
+    Object.defineProperty(threads, name, { value, writable: true, configurable: true, enumerable: true });
+  }
+}
+
 // Connects a forked child to its parent, as the environment names it, and
 // forgets the connection's variables so the child's own children do not
 // inherit them. A utility process gets `process.parentPort`; a Node child
@@ -882,6 +905,10 @@ function connectParent() {
     link.attach(socket);
     return;
   }
+  if (kind === 'worker') {
+    connectWorker(socket);
+    return;
+  }
   const parentPort = new ParentPort();
   parentPort._link.attach(socket);
   Object.defineProperty(process, 'parentPort', {
@@ -894,6 +921,7 @@ function connectParent() {
 
 module.exports = {
   utilityProcess,
+  UtilityProcess,
   MessageChannelMain,
   MessagePortMain,
   fork,
