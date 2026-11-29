@@ -550,6 +550,7 @@ fn property_values() {
     let plain = ComputedStyle::default();
     assert_eq!(plain.property_value("overflow").unwrap(), "visible");
     assert_eq!(plain.property_value("gap").unwrap(), "0px");
+    assert_eq!(plain.property_value("zoom").unwrap(), "1");
     assert_eq!(
         sides(["a".into(), "b".into(), "c".into(), "d".into()]),
         "a b c d"
