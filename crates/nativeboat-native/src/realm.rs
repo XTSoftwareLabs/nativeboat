@@ -195,6 +195,10 @@ pub struct Realm {
     electron_ipc_registry: RefCell<Option<crate::electron_ipc::StateHandle>>,
     /// Preload paths attached to native Electron windows created by this realm.
     electron_window_preloads: Vec<(usize, String)>,
+    /// Each window's preload, which runs again for each page it loads.
+    electron_window_preload_paths: Vec<(usize, String)>,
+    /// The windows that have loaded a page.
+    electron_loaded_windows: Vec<usize>,
     /// Page targets passed to BrowserWindow.loadFile/loadURL.
     electron_window_loads: Vec<(usize, String)>,
     /// Whether the generated host runs this realm's windows' pages, so that
@@ -379,6 +383,7 @@ impl Drop for Realm {
         }
         #[cfg(feature = "dom")]
         crate::service_worker::forget(self as *const Realm as usize);
+        crate::realm_ports::forget(self);
     }
 }
 
@@ -521,6 +526,11 @@ impl Realm {
     }
 
     /// Takes the preload scripts requested by windows in this main realm.
+    /// The pages windows are about to load, still queued.
+    pub fn peek_electron_window_loads(&self) -> Vec<(usize, String)> {
+        self.electron_window_loads.clone()
+    }
+
     pub fn take_electron_window_preloads(&mut self) -> Vec<(usize, String)> {
         core::mem::take(&mut self.electron_window_preloads)
     }
@@ -570,10 +580,29 @@ impl Realm {
     }
 
     pub(crate) fn register_electron_window_preload(&mut self, window: usize, path: String) {
+        self.electron_window_preload_paths
+            .retain(|(known, _)| *known != window);
+        self.electron_window_preload_paths
+            .push((window, path.clone()));
         self.electron_window_preloads.push((window, path));
     }
 
+    /// Queues a page for a window. A window that showed a page already
+    /// navigates: as in Electron, its preload runs again for the new page.
     pub(crate) fn register_electron_window_load(&mut self, window: usize, target: String) {
+        if !self.electron_loaded_windows.contains(&window) {
+            self.electron_loaded_windows.push(window);
+        } else if let Some((_, path)) = self
+            .electron_window_preload_paths
+            .iter()
+            .find(|(known, _)| *known == window)
+            && !self
+                .electron_window_preloads
+                .iter()
+                .any(|(known, _)| *known == window)
+        {
+            self.electron_window_preloads.push((window, path.clone()));
+        }
         self.electron_window_loads.push((window, target));
     }
 
@@ -866,6 +895,8 @@ impl Realm {
             next_notify_id: 0,
             electron_ipc_registry: RefCell::new(None),
             electron_window_preloads: Vec::new(),
+            electron_window_preload_paths: Vec::new(),
+            electron_loaded_windows: Vec::new(),
             electron_window_loads: Vec::new(),
             electron_hosts_pages: false,
             electron_load_waiters: Vec::new(),

@@ -703,6 +703,72 @@ fn windows_opened_later_get_their_preloads_and_pages() {
     );
 }
 
+/// Loading another page into a window that shows one navigates, as in
+/// Electron (VS Code's Reload Window loads its page again): the window
+/// shows the new page, which gets a new run of its preload, and the old
+/// page's listeners are gone.
+#[test]
+fn windows_load_another_page_with_a_new_preload_run() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-navigate-test","type":"module","main":"main.ts","devDependencies":{"electron":"44"}}"#,
+        ),
+        (
+            "main.ts",
+            "import { app, BrowserWindow, ipcMain } from 'electron';\n\
+             const window = new BrowserWindow({ show: false, webPreferences: { preload: './preload.ts' } });\n\
+             window.webContents.on('did-finish-load', () => window.webContents.send('name', 'hello'));\n\
+             let loads = 0;\n\
+             ipcMain.on('preload', (_event, run) => console.log('preload', run));\n\
+             ipcMain.on('named', (_event, page, name) => {\n\
+               console.log(page, name);\n\
+               if (++loads === 1) window.loadFile('second.html'); else if (loads === 2) window.loadFile('index.html'); else app.quit();\n\
+             });\n\
+             setTimeout(() => { console.log('lost'); app.quit(); }, 5000);\n\
+             window.loadFile('index.html');",
+        ),
+        (
+            "index.html",
+            "<!doctype html><html><body><script type=module src='/first.ts'></script></body></html>",
+        ),
+        (
+            "second.html",
+            "<!doctype html><html><body><script type=module src='/second.ts'></script></body></html>",
+        ),
+        (
+            "preload.ts",
+            "import { contextBridge, ipcRenderer } from 'electron';\n\
+             globalThis.runs = (globalThis.runs ?? 0) + 1;\n\
+             ipcRenderer.send('preload', globalThis.runs);\n\
+             contextBridge.exposeInMainWorld('api', {\n\
+               on: (channel, listener) => ipcRenderer.on(channel, (_event, value) => listener(value)),\n\
+               send: (...values) => ipcRenderer.send(...values),\n\
+             });",
+        ),
+        (
+            "first.ts",
+            "api.on('name', (name) => api.send('named', 'first', name));",
+        ),
+        (
+            "second.ts",
+            "api.on('name', (name) => api.send('named', 'second', name));",
+        ),
+    ]);
+    let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let executed = Command::new(fixture.path("native-output/native-navigate-test.exe"))
+        .output()
+        .unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "preload 1\nfirst hello\npreload 1\nsecond hello\npreload 1\nfirst hello\n",
+        "{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+}
+
 #[test]
 fn page_scripts_end_in_checkpoints_that_settle_earlier_ipc() {
     // As ytDownloader's deferred i18n script awaits the locale from an

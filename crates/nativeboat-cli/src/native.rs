@@ -5106,7 +5106,7 @@ fn preload_host_source(
         return (declarations, String::new());
     }
     let mut source = String::from(
-        "if status == 0 {\n    for (window, requested) in realm.take_electron_window_preloads() {\n        let requested = requested.replace('\\\\', \"/\").to_ascii_lowercase();\n        let mut matched = false;\n",
+        "if status == 0 {\n    for (window, requested) in realm.take_electron_window_preloads() {\n        // A window loading another page runs its preload again, in a new realm.\n        _nativeboat_preload_realms.retain(|(attached, _)| *attached != window);\n        let requested = requested.replace('\\\\', \"/\").to_ascii_lowercase();\n        let mut matched = false;\n",
     );
     for (index, context) in compilation.preloads.iter().enumerate() {
         let entry = project
@@ -5211,6 +5211,17 @@ unsafe fn _nativeboat_print(context: *mut ::core::ffi::c_void, window: usize, re
     }
     let declarations = source;
     let mut source = String::new();
+    // A window loading another page navigates: its page, the page's realm
+    // and the realms it started (frames, workers) end first.
+    let page_end = if has_renderer_layout {
+        "_nativeboat_page_handler.remove(window); _nativeboat_page_windows.retain(|(attached, _)| *attached != window); _nativeboat_native_pages.retain(|(attached, _, _)| *attached != window); "
+    } else {
+        ""
+    };
+    let _ = writeln!(
+        source,
+        "if status == 0 {{\n    for (window, _) in realm.peek_electron_window_loads() {{\n        if _nativeboat_renderer_realms.iter().any(|renderer| renderer.0 == window) {{ {page_end}_nativeboat_loading.retain(|(loading, _)| *loading != window); _nativeboat_renderer_realms.retain(|renderer| renderer.0 != window); }}\n    }}\n}}"
+    );
     source.push_str(
         "if status == 0 {\n    for (window, requested) in realm.take_electron_window_loads() {\n        let requested_url = requested;\n        let requested = requested_url.split(['?', '#']).next().unwrap_or_default().replace('\\\\', \"/\").to_ascii_lowercase();\n        let mut matched = false;\n",
     );
