@@ -1319,6 +1319,9 @@ impl ComputedStyle {
                 self.flex_wrap.to_css()
             ),
             "text-decoration" => self.text_decoration_line.to_css(),
+            // Layout does not scale boxes by `zoom`, so their zoom is 1;
+            // pages multiply the zoom of an element's ancestors.
+            "zoom" => "1".into(),
             "white-space" => self.white_space.to_css(),
             // Chromium leaves out what is initial.
             "text-wrap" => match (self.white_space.wrap, self.text_wrap_style) {
