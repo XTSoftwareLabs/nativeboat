@@ -1126,3 +1126,23 @@ fn bitmaps_round_trip_through_png_as_premultiplied_pixels() {
         ]
     );
 }
+
+#[test]
+fn captured_windows_are_cut_to_their_area_and_opaque() {
+    // A 3x2 picture whose pixels are numbered, with no alpha.
+    let all: Vec<u8> = (0u8..6)
+        .flat_map(|index| [index, index, index, 0])
+        .collect();
+    let whole = windows::crop_for_tests(&all, 3, 2, None);
+    assert_eq!((whole.0, whole.1), (3, 2));
+    assert!(whole.2.chunks_exact(4).all(|pixel| pixel[3] == 255));
+    let part = windows::crop_for_tests(&all, 3, 2, Some([1, 1, 5, 5]));
+    assert_eq!(part, (2, 1, vec![4, 4, 4, 255, 5, 5, 5, 255]));
+    let outside = windows::crop_for_tests(&all, 3, 2, Some([4, 0, 2, 2]));
+    assert_eq!((outside.0, outside.1, outside.2.len()), (0, 2, 0));
+}
+
+#[test]
+fn capturing_no_window_gives_an_empty_image() {
+    assert!(windows::capture_window(0, None).is_none());
+}

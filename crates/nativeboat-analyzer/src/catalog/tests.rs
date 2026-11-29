@@ -690,9 +690,13 @@ fn members_of_window_contents() {
         )
     );
     assert!(script.note.contains("without running"));
-    let capture = web_contents_member("capturePage");
     assert_eq!(
-        (capture.id.as_str(), capture.support),
-        ("electron:webContents.capturePage", Unsupported)
+        web_contents_member("capturePage"),
+        electron("BrowserWindow")
+    );
+    let debugger = web_contents_member("debugger");
+    assert_eq!(
+        (debugger.id.as_str(), debugger.support),
+        ("electron:webContents.debugger", Unsupported)
     );
 }
