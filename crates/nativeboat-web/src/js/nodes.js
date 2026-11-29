@@ -29,11 +29,12 @@ const documentTypes = new WeakMap(), implementations = new WeakMap();
 // before another script runs, as AMD loaders that take the `define` call a
 // script made when it loads expect. A classic script with text runs when it
 // is inserted, as the script template its text was made from compiled it.
-// Scripts parsed from markup do not run, as in browsers.
+// Scripts parsed from markup do not run, as in browsers, nor do scripts of
+// documents without a window, such as those DOMParser makes.
 const startedScripts = new WeakSet();
 const scriptTypes = /^(?:(?:text|application)\/(?:java|ecma)script|module)$/i;
 const startScripts = (node) => {
-  if (!node || !node.isConnected) return;
+  if (!node || !node.isConnected || node.ownerDocument !== document) return;
   const scripts = node.localName === 'script' ? [node] : typeof node.querySelectorAll === 'function' ? Array.from(node.querySelectorAll('script')) : [];
   for (const script of scripts) {
     const src = script.getAttribute('src');
