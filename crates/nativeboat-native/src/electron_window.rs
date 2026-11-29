@@ -1436,10 +1436,30 @@ pub(crate) fn page_open(
     let electron = crate::modules::load(realm, "electron")?;
     let constructor = ops::get_named(realm, &electron, "BrowserWindow")?;
     let options = match options {
-        Value::Object(_) => options,
-        _ => Value::Object(realm.object()),
+        Value::Object(options) => options,
+        _ => realm.object(),
     };
-    let created = ops::construct(realm, &constructor, &[options])?;
+    // As in Electron, the window runs its opener's preload unless the
+    // handler gave it another.
+    let preferences =
+        match ops::get_named(realm, &Value::Object(options.clone()), "webPreferences")? {
+            Value::Object(preferences) => preferences,
+            _ => {
+                let preferences = realm.object();
+                options.define(
+                    Key::name("webPreferences"),
+                    Property::data(Value::Object(preferences.clone())),
+                );
+                preferences
+            }
+        };
+    let preload = ops::get_named(realm, &Value::Object(preferences.clone()), "preload")?;
+    if matches!(preload, Value::Undefined)
+        && let Some(path) = realm.electron_window_preload(window)
+    {
+        preferences.define(Key::name("preload"), Property::data(Value::str(&path)));
+    }
+    let created = ops::construct(realm, &constructor, &[Value::Object(options)])?;
     let load = ops::get_named(realm, &created, "loadURL")?;
     ops::call(realm, &load, created.clone(), &[Value::str(url)])?;
     emit(

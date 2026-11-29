@@ -587,6 +587,15 @@ impl Realm {
         self.electron_window_preloads.push((window, path));
     }
 
+    /// The preload a window runs for its pages.
+    #[cfg(feature = "dom")]
+    pub(crate) fn electron_window_preload(&self, window: usize) -> Option<String> {
+        self.electron_window_preload_paths
+            .iter()
+            .find(|(known, _)| *known == window)
+            .map(|(_, path)| path.clone())
+    }
+
     /// Queues a page for a window. A window that showed a page already
     /// navigates: as in Electron, its preload runs again for the new page.
     pub(crate) fn register_electron_window_load(&mut self, window: usize, target: String) {
