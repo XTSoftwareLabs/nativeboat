@@ -914,6 +914,67 @@ fn builds_native_child_process_exec_callbacks() {
     }));
 }
 
+/// Child processes are Node's: pipes are the library's streams (they pipe
+/// and close), start failures are libuv's errors, and exec and execFile
+/// buffer, limit, fail and promisify as Node's do.
+#[test]
+fn child_processes_behave_as_node() {
+    let fixture = app(
+        r#"import { spawn, exec, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { Writable } from 'node:stream';
+const once = (emitter, name) => new Promise((resolve) => emitter.once(name, (...args) => resolve(args)));
+async function main() {
+  const facts = [];
+  const child = spawn('where.exe', ['cmd.exe']);
+  let piped = '';
+  child.stdout.pipe(new Writable({ write(chunk, encoding, done) { piped += chunk; done(); } }));
+  const streamClosed = once(child.stdout, 'close');
+  const [code] = await once(child, 'close');
+  await streamClosed;
+  facts.push(`close ${code} ${child.exitCode} ${piped.toLowerCase().includes('cmd.exe')}`);
+  const missing = spawn('nativeboat-missing-command.exe');
+  const failed = once(missing, 'error');
+  const ended = once(missing, 'close');
+  const [error] = await failed;
+  facts.push(`${error.code} ${error.errno} ${error.syscall}`);
+  facts.push(`missing ${(await ended)[0]}`);
+  const { stdout } = await promisify(execFile)('where.exe', ['cmd.exe']);
+  facts.push(typeof stdout);
+  try {
+    await promisify(exec)('exit 3');
+  } catch (failure) {
+    facts.push(`exec ${failure.code} ${typeof failure.stdout} ${failure.cmd}`);
+  }
+  const limited = await new Promise((resolve) => execFile('where.exe', ['cmd.exe'], { maxBuffer: 4 }, resolve));
+  facts.push(limited.code);
+  const sleeper = spawn('ping.exe', ['-n', '5', '127.0.0.1']);
+  sleeper.kill();
+  const [exitCode, signal] = await once(sleeper, 'exit');
+  facts.push(`killed ${exitCode} ${signal} ${sleeper.killed}`);
+  console.log(facts.join('\n'));
+}
+main();
+"#,
+    );
+    let (code, out, err) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let executable = fixture.path("native-output/native-test.exe");
+    let executed = Command::new(&executable).output().unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "close 0 0 true
+ENOENT -4058 spawn nativeboat-missing-command.exe
+missing -4058
+string
+exec 3 string exit 3
+ERR_CHILD_PROCESS_STDIO_MAXBUFFER
+killed null SIGTERM true
+"
+    );
+}
+
 #[test]
 fn streams_child_output_before_process_exit() {
     let fixture = app("import { spawn } from 'node:child_process';\n\

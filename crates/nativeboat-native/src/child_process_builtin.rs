@@ -208,22 +208,54 @@ pub fn module(realm: &Realm) -> Object {
     );
     let spawn = realm.function("spawn", 3, false, spawn);
     let spawn_value = Value::Object(spawn.clone());
-    exports.define(Key::name("spawn"), Property::data(Value::Object(spawn)));
     let exec = realm.function("exec", 3, false, {
         let spawn = spawn_value.clone();
         move |realm, _, args| exec_async(realm, &spawn, args, false)
     });
     promisified(realm, &exec, &spawn_value, false);
-    exports.define(Key::name("exec"), Property::data(Value::Object(exec)));
     let exec_file = realm.function("execFile", 4, false, {
         let spawn = spawn_value.clone();
         move |realm, _, args| exec_async(realm, &spawn, args, true)
     });
     promisified(realm, &exec_file, &spawn_value, true);
-    exports.define(
-        Key::name("execFile"),
-        Property::data(Value::Object(exec_file)),
-    );
+    // The Node library's ChildProcess, whose pipes are its streams, runs
+    // these when the program links it; these run without it.
+    let linked = Rc::new(Cell::new(None));
+    for (name, length, own) in [
+        ("spawn", 3, spawn),
+        ("exec", 3, exec),
+        ("execFile", 4, exec_file),
+    ] {
+        let function = realm.function(name, length, false, {
+            let (own, linked) = (own.clone(), linked.clone());
+            move |realm, this, args| match library(realm, &linked) {
+                Some(module) => {
+                    let function = ops::get_named(realm, &module, name)?;
+                    ops::call(realm, &function, this, args)
+                }
+                None => ops::call(realm, &Value::Object(own.clone()), this, args),
+            }
+        });
+        if name != "spawn" {
+            let custom = realm.function("promisified", 0, false, {
+                let (own, linked) = (own.clone(), linked.clone());
+                move |realm, this, args| {
+                    let target = match library(realm, &linked) {
+                        Some(module) => ops::get_named(realm, &module, name)?,
+                        None => Value::Object(own.clone()),
+                    };
+                    let key = promisify_key(realm);
+                    let custom = ops::get(realm, &target, &key)?;
+                    ops::call(realm, &custom, this, args)
+                }
+            });
+            function.define(
+                promisify_key(realm),
+                Property::hidden(Value::Object(custom)),
+            );
+        }
+        exports.define(Key::name(name), Property::data(Value::Object(function)));
+    }
     // fork(modulePath[, args][, options]): the program's own executable,
     // running the module as the compiler linked it, with Node's IPC
     // channel. The Node library's utility process module implements it;
@@ -235,6 +267,37 @@ pub fn module(realm: &Realm) -> Object {
     });
     exports.define(Key::name("fork"), Property::data(Value::Object(fork)));
     exports
+}
+
+/// The Node library's `internal/child_process`, when the program links it;
+/// whether it does is learned once.
+fn library(realm: &mut Realm, linked: &Cell<Option<bool>>) -> Option<Value> {
+    if linked.get() == Some(false) || realm.node_library.is_none() {
+        return None;
+    }
+    // A library without the module gives undefined.
+    let module = crate::modules::load(realm, "node:internal/child_process")
+        .ok()
+        .filter(|module| matches!(module, Value::Object(_)));
+    linked.set(Some(module.is_some()));
+    module
+}
+
+/// `util.promisify.custom`.
+fn promisify_key(realm: &Realm) -> Key {
+    Key::Symbol(crate::symbol_builtin::intern(
+        realm,
+        "nodejs.util.promisify.custom".into(),
+    ))
+}
+
+/// `internalBinding('child_process')`: the process start the library's
+/// ChildProcess wraps.
+pub(crate) fn binding(realm: &mut Realm) -> Object {
+    let binding = realm.object();
+    let spawn = realm.function("spawn", 3, false, spawn);
+    binding.define(Key::name("spawn"), Property::data(Value::Object(spawn)));
+    binding
 }
 
 /// `util.promisify` of `exec` and `execFile`, as Node defines it: a promise
@@ -264,11 +327,10 @@ fn promisified(realm: &Realm, function: &Object, spawn: &Value, exec_file: bool)
         }
         Ok(promise)
     });
-    let key = Key::Symbol(crate::symbol_builtin::intern(
-        realm,
-        "nodejs.util.promisify.custom".into(),
-    ));
-    function.define(key, Property::hidden(Value::Object(custom)));
+    function.define(
+        promisify_key(realm),
+        Property::hidden(Value::Object(custom)),
+    );
 }
 
 fn exec_async(realm: &mut Realm, spawn: &Value, args: &[Value], exec_file: bool) -> Completion {

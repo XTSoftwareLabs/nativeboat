@@ -67,6 +67,10 @@ const FILES: &[(&str, crate::Text)] = &[
         nativeboat_conceal::text!("../node/lib/internal/electron/utility_process.js"),
     ),
     (
+        "internal/child_process",
+        nativeboat_conceal::text!("../node/lib/internal/child_process.js"),
+    ),
+    (
         "internal/electron/media",
         nativeboat_conceal::text!("../node/lib/internal/electron/media.js"),
     ),
@@ -605,6 +609,9 @@ pub(crate) fn selected<'a>(
             } else if name == "worker_threads" {
                 // Its message port classes are the library's.
                 selected.insert("internal/worker/io".to_owned());
+            } else if name == "child_process" {
+                // Its ChildProcess, whose pipes are the library's streams.
+                selected.insert("internal/child_process".to_owned());
             }
         }
     }
