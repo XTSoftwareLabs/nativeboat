@@ -259,7 +259,7 @@ fn missing_contributions_are_files_the_package_build_makes() {
         ("plugins/math/src/renderer.ts", "export {};"),
     ]);
     let root = fixture.root();
-    let packages = packages(&root, &["plugins/*".to_owned()]);
+    let packages = packages(root, &["plugins/*".to_owned()]);
     assert_eq!(packages, [root.join("plugins").join("math")]);
     assert_eq!(
         missing_contributions(&packages[0]),
