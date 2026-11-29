@@ -1143,16 +1143,22 @@ const transferList = (transfer, sender) => {
   if (transfer === undefined || transfer === null) return [];
   const list = Array.isArray(transfer) ? transfer : transfer.transfer;
   if (list === undefined || list === null) return [];
-  const ports = [...list];
-  ports.forEach((port, index) => {
+  const items = [...list];
+  items.forEach((port, index) => {
+    // Array buffers are transferable too; the message carries a copy, and
+    // the sender's buffer stays usable.
+    if (port instanceof ArrayBuffer) {
+      if (items.indexOf(port) !== index) throw dataCloneError(`ArrayBuffer at index ${index} is a duplicate of an earlier ArrayBuffer.`);
+      return;
+    }
     if (port === null || typeof port !== 'object' || !port[PORT]) {
       throw dataCloneError(`Value at index ${index} does not have a transferable type.`);
     }
-    if (port === sender || ports.indexOf(port) !== index || port[PORT].closed) {
+    if (port === sender || items.indexOf(port) !== index || port[PORT].closed) {
       throw dataCloneError(`Message port at index ${index} is a duplicate of an earlier port, closed, or the port posting the message.`);
     }
   });
-  return ports;
+  return items.filter((item) => !(item instanceof ArrayBuffer));
 };
 
 class MessagePort extends EventTarget {
