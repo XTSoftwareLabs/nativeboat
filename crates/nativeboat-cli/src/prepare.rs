@@ -244,13 +244,15 @@ pub(crate) fn install_plugin_dependencies(
 /// `nativeboat_project::plugins::missing_contributions`), as the
 /// application's own build makes them, after its dependencies are
 /// installed. A failed script is reported and the build goes on without
-/// those files.
+/// those files. Returns whether any ran, so the project is read again: its
+/// settings may name the files they made.
 pub(crate) fn build_plugin_contributions(
     project: &nativeboat_project::Project,
     shell: &Path,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
-) {
+) -> bool {
+    let mut ran = false;
     for package in &project.plugin_packages {
         let missing = nativeboat_project::plugins::missing_contributions(package);
         if missing.is_empty() {
@@ -268,6 +270,7 @@ pub(crate) fn build_plugin_contributions(
             package.display(),
             missing.join(", ")
         );
+        ran = true;
         let _ = steps::run_with(
             package,
             &asset_steps,
@@ -278,6 +281,7 @@ pub(crate) fn build_plugin_contributions(
             stderr,
         );
     }
+    ran
 }
 
 /// The name of the mirror of `source`: its folder name, made unique by a
