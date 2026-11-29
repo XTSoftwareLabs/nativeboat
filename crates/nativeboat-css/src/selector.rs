@@ -621,25 +621,70 @@ pub struct SelectorList(pub Vec<Selector>);
 impl Selector {
     /// Whether the selector looks at descendants with `:has()`.
     pub fn is_relational(&self) -> bool {
-        self.compounds.iter().any(|compound| {
-            compound.simple.iter().any(|simple| match simple {
-                SimpleSelector::PseudoClass(PseudoClass::Has(_))
-                | SimpleSelector::PartState(PseudoClass::Has(_)) => true,
-                SimpleSelector::PseudoClass(
-                    PseudoClass::Not(list)
-                    | PseudoClass::Is(list)
-                    | PseudoClass::Where(list)
-                    | PseudoClass::NthChildOf(_, list)
-                    | PseudoClass::NthLastChildOf(_, list),
-                )
-                | SimpleSelector::PartState(
-                    PseudoClass::Not(list)
-                    | PseudoClass::Is(list)
-                    | PseudoClass::Where(list)
-                    | PseudoClass::NthChildOf(_, list)
-                    | PseudoClass::NthLastChildOf(_, list),
-                ) => list.is_relational(),
-                _ => false,
+        self.compounds.iter().any(Compound::is_relational)
+    }
+
+    /// Whether the selector's `:has()` lies in its subject compound alone,
+    /// directly or in lists of single compounds: whether an element
+    /// matches then depends on the element, its siblings and ancestors, and
+    /// the subtree of its parent, not on its ancestors' other descendants.
+    pub fn is_subject_relational(&self) -> bool {
+        let Some((subject, others)) = self.compounds.split_last() else {
+            return false;
+        };
+        subject.is_relational()
+            && subject.is_locally_relational()
+            && !others.iter().any(Compound::is_relational)
+    }
+}
+
+/// The selector lists a pseudo-class holds, if any.
+fn nested_list(simple: &SimpleSelector) -> Option<&SelectorList> {
+    match simple {
+        SimpleSelector::PseudoClass(
+            PseudoClass::Not(list)
+            | PseudoClass::Is(list)
+            | PseudoClass::Where(list)
+            | PseudoClass::NthChildOf(_, list)
+            | PseudoClass::NthLastChildOf(_, list),
+        )
+        | SimpleSelector::PartState(
+            PseudoClass::Not(list)
+            | PseudoClass::Is(list)
+            | PseudoClass::Where(list)
+            | PseudoClass::NthChildOf(_, list)
+            | PseudoClass::NthLastChildOf(_, list),
+        ) => Some(list),
+        _ => None,
+    }
+}
+
+fn is_has(simple: &SimpleSelector) -> bool {
+    matches!(
+        simple,
+        SimpleSelector::PseudoClass(PseudoClass::Has(_))
+            | SimpleSelector::PartState(PseudoClass::Has(_))
+    )
+}
+
+impl Compound {
+    /// Whether the compound looks at descendants with `:has()`.
+    fn is_relational(&self) -> bool {
+        self.simple.iter().any(|simple| {
+            is_has(simple) || nested_list(simple).is_some_and(SelectorList::is_relational)
+        })
+    }
+
+    /// Whether every `:has()` of the compound tests the element it matches:
+    /// written in it, or in a nested list's single compounds.
+    fn is_locally_relational(&self) -> bool {
+        self.simple.iter().all(|simple| {
+            nested_list(simple).is_none_or(|list| {
+                list.0.iter().all(|selector| {
+                    !selector.is_relational()
+                        || (selector.compounds.len() == 1
+                            && selector.compounds[0].is_locally_relational())
+                })
             })
         })
     }

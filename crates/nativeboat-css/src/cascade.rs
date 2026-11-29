@@ -167,6 +167,10 @@ pub struct RuleMap<'a> {
     /// apart, so that the others can be matched once per selector context.
     relational_elements: Buckets<'a>,
     relational_pseudo_elements: Buckets<'a>,
+    /// Selectors whose `:has()` is in their subject compound alone, which
+    /// depend on an element's context and its parent's subtree.
+    subject_relational_elements: Buckets<'a>,
+    subject_relational_pseudo_elements: Buckets<'a>,
     /// Selectors of rules in `@container` rules, which depend on the sizes
     /// of elements' query containers.
     conditional_elements: Buckets<'a>,
@@ -245,6 +249,8 @@ impl<'a> RuleMap<'a> {
             pseudo_elements: Buckets::default(),
             relational_elements: Buckets::default(),
             relational_pseudo_elements: Buckets::default(),
+            subject_relational_elements: Buckets::default(),
+            subject_relational_pseudo_elements: Buckets::default(),
             conditional_elements: Buckets::default(),
             conditional_pseudo_elements: Buckets::default(),
             parsed: RefCell::default(),
@@ -319,6 +325,12 @@ impl<'a> RuleMap<'a> {
                             _ if !containers.is_empty() => &mut self.conditional_elements,
                             (true, false) => &mut self.pseudo_elements,
                             (false, false) => &mut self.elements,
+                            (true, true) if selector.is_subject_relational() => {
+                                &mut self.subject_relational_pseudo_elements
+                            }
+                            (false, true) if selector.is_subject_relational() => {
+                                &mut self.subject_relational_elements
+                            }
                             (true, true) => &mut self.relational_pseudo_elements,
                             (false, true) => &mut self.relational_elements,
                         };
@@ -385,7 +397,10 @@ impl<'a> RuleMap<'a> {
 
     /// Whether a rule's selector looks at descendants with `:has()`.
     pub fn is_relational(&self) -> bool {
-        self.relational_elements.is_some() || self.relational_pseudo_elements.is_some()
+        self.relational_elements.is_some()
+            || self.relational_pseudo_elements.is_some()
+            || self.subject_relational_elements.is_some()
+            || self.subject_relational_pseudo_elements.is_some()
     }
 
     /// Whether any rule is in an `@container` rule.
@@ -431,6 +446,7 @@ impl<'a> RuleMap<'a> {
             || !self.pseudo_elements.classes.is_empty()
             || !self.pseudo_elements.tags.is_empty()
             || self.relational_pseudo_elements.is_some()
+            || self.subject_relational_pseudo_elements.is_some()
     }
 
     /// The rules matching an element, or one of its pseudo-elements, with
@@ -491,6 +507,36 @@ impl<'a> RuleMap<'a> {
 
     /// The rules with `:has()` that match, as [`RuleMap::matching`].
     pub fn matching_relational<E: Element>(
+        &self,
+        element: &E,
+        pseudo: Option<(&PseudoElement, u32)>,
+    ) -> Vec<(usize, Specificity)> {
+        merge_matches(
+            &self.matching_ancestral(element, pseudo),
+            &self.matching_subject_relational(element, pseudo),
+        )
+    }
+
+    /// The matching rules whose `:has()` is in their subject compound alone
+    /// (see [`Selector::is_subject_relational`]).
+    pub fn matching_subject_relational<E: Element>(
+        &self,
+        element: &E,
+        pseudo: Option<(&PseudoElement, u32)>,
+    ) -> Vec<(usize, Specificity)> {
+        let buckets = match pseudo {
+            Some(_) => &self.subject_relational_pseudo_elements,
+            None => &self.subject_relational_elements,
+        };
+        if !buckets.is_some() {
+            return Vec::new();
+        }
+        self.matching_in(buckets, element, pseudo)
+    }
+
+    /// The matching rules with `:has()` in a compound before their subject,
+    /// which depend on an ancestor's other descendants.
+    pub fn matching_ancestral<E: Element>(
         &self,
         element: &E,
         pseudo: Option<(&PseudoElement, u32)>,
