@@ -56,6 +56,8 @@ pub struct CallProfile {
     /// The time the profiled calls in progress spent in profiled calls
     /// they made, innermost last.
     nested: Vec<f64>,
+    /// The sites of the profiled calls in progress, innermost last.
+    open: Vec<String>,
     reported: f64,
 }
 
@@ -69,15 +71,30 @@ struct Site {
 }
 
 impl CallProfile {
-    /// Starts timing a call.
-    pub fn enter(&mut self) {
+    /// Starts timing a call of `site`.
+    pub fn enter(&mut self, site: &str) {
         self.nested.push(0.0);
+        self.open.push(site.to_owned());
+    }
+
+    /// The sites of the calls in progress, innermost first, at most
+    /// `count` of them, as `a < b < c`.
+    pub fn calls_in_progress(&self, count: usize) -> String {
+        let sites: Vec<&str> = self
+            .open
+            .iter()
+            .rev()
+            .take(count)
+            .map(String::as_str)
+            .collect();
+        sites.join(" < ")
     }
 
     /// Counts a call of `site` that took `elapsed` milliseconds, the call
     /// [`CallProfile::enter`] last started.
     pub fn record(&mut self, site: &str, elapsed: f64) {
         let inner = self.nested.pop().unwrap_or(0.0);
+        self.open.pop();
         if let Some(outer) = self.nested.last_mut() {
             *outer += elapsed;
         }

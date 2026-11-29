@@ -59,12 +59,15 @@ fn call_profiles_count_and_rank_call_sites_by_time() {
     let fast = "fast";
     let slow = "this.slow";
     // `slow` calls `fast` three times: its own time leaves them out.
-    profile.enter();
+    profile.enter(slow);
     for _ in 0..3 {
-        profile.enter();
+        profile.enter(fast);
+        assert_eq!(profile.calls_in_progress(5), "fast < this.slow");
         profile.record(fast, 1.0);
     }
+    assert_eq!(profile.calls_in_progress(5), "this.slow");
     profile.record(slow, 10.0);
+    assert_eq!(profile.calls_in_progress(5), "");
     let report = profile.report(5);
     let lines: Vec<&str> = report.lines().collect();
     assert_eq!(

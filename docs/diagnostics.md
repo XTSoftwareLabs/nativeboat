@@ -11,7 +11,7 @@ read when the program starts.
 | Variable | Reports |
 | --- | --- |
 | `NATIVEBOAT_TRACE_EXIT` | Each reason the program may end: an explicit exit or quit, an uncaught exception, the host loop's end. |
-| `NATIVEBOAT_TRACE_THROWS` | Every exception thrown, caught or not (an error's `name` and `message`), and the callees of calls made near the call depth limit, which show what recursed when a `RangeError: Maximum call stack size exceeded` follows. |
+| `NATIVEBOAT_TRACE_THROWS` | Every exception thrown, caught or not (an error's `name` and `message`), and the callees of calls made near the call depth limit, which show what recursed when a `RangeError: Maximum call stack size exceeded` follows. With `NATIVEBOAT_PROFILE_CALLS` also set, an error a built-in throws is followed by the call sites it was thrown in, innermost first. |
 | `NATIVEBOAT_TRACE_MODULE_EVALUATION` | Each module as it is evaluated, for startup order and failures. |
 | `NATIVEBOAT_TRACE_IPC` | Listeners pages add, and messages sent between processes and windows. |
 | `NATIVEBOAT_PROFILE_CALLS` | Calls compiled code makes, by call site (the callee as the source writes it): count, time by themselves (without the profiled calls they make) and time including what they call. Every five seconds the sites that took longest by themselves so far are listed. |
