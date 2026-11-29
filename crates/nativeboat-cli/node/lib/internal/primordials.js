@@ -6,8 +6,9 @@
 // methods and getters uncurried.
 // They are captured when this module is first required, where Node captures
 // them at startup. The Safe collections are the intrinsic Map, Set,
-// WeakMap, WeakSet, WeakRef and FinalizationRegistry. Native errors have no
-// stacks, so ErrorCaptureStackTrace does nothing. Array buffers are never
+// WeakMap, WeakSet, WeakRef and FinalizationRegistry. ErrorCaptureStackTrace
+// gives an object the runtime's lazy `stack`, which holds only its header
+// line, so errors such as DOMException are like errors. Array buffers are never
 // detached, so ArrayBufferPrototypeTransfer copies where the runtime has no
 // ArrayBuffer.prototype.transfer.
 
@@ -97,7 +98,7 @@ module.exports = {
   DateNow: Date.now,
   DatePrototypeGetTime: uncurryThis(Date.prototype.getTime),
   Error,
-  ErrorCaptureStackTrace: function captureStackTrace() {},
+  ErrorCaptureStackTrace: Error.captureStackTrace,
   ErrorPrototype: Error.prototype,
   Float32Array,
   Float64Array,

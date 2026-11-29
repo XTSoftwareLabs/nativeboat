@@ -8118,6 +8118,31 @@ B:true:hello
     );
 }
 
+/// Node's DOMException captures a stack, as Node's errors do, so it reads
+/// as an error: its own `stack` starts with its name and message.
+#[test]
+fn node_dom_exceptions_have_stacks() {
+    let fixture = app(r#"const error = new DOMException('stopped', 'AbortError');
+const plain = {};
+Error.captureStackTrace(plain);
+console.log([
+  Object.prototype.hasOwnProperty.call(error, 'stack'),
+  error.stack.split('\n')[0],
+  error instanceof Error,
+  typeof plain.stack,
+].join('|'));
+"#);
+    let (code, out, err) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let executable = fixture.path("native-output/native-test.exe");
+    let executed = Command::new(&executable).env("PATH", "").output().unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "true|AbortError: stopped|true|string\n"
+    );
+}
+
 /// A failed job stops new jobs, unless the build keeps going: then jobs
 /// independent of the failure still run, its dependents are skipped, and
 /// every error is reported.
