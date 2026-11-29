@@ -663,6 +663,26 @@ pub(crate) fn web_contents(
         Property::data(Value::Null),
     );
     navigation_history(realm, &contents);
+    // What the window shows, or the part of it in a rectangle, as a
+    // NativeImage.
+    define(realm, &contents, "capturePage", 1, move |realm, _, args| {
+        let (promise, resolve, _) = crate::promise_builtin::capability(realm);
+        let rect = arg(args, 0);
+        let area = match rect {
+            Value::Object(_) => {
+                let mut values = [0.0; 4];
+                for (value, key) in values.iter_mut().zip(["x", "y", "width", "height"]) {
+                    *value = ops::to_number(realm, &ops::get_named(realm, &rect, key)?)?;
+                }
+                // An empty rectangle captures the whole page, as in Electron.
+                (values[2] > 0.0 && values[3] > 0.0).then_some(values)
+            }
+            _ => None,
+        };
+        let image = crate::electron_native_image::window_image(realm, window.raw(), area);
+        ops::call(realm, &resolve, Value::Undefined, &[Value::Object(image)])?;
+        Ok(promise)
+    });
     define(realm, &contents, "printToPDF", 1, move |realm, _, args| {
         let (promise, resolve, reject) = crate::promise_builtin::capability(realm);
         let options = arg(args, 0);

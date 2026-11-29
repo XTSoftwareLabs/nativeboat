@@ -242,6 +242,99 @@ unsafe extern "system" {
     ) -> i32;
     fn GetDC(window: *mut c_void) -> *mut c_void;
     fn ReleaseDC(window: *mut c_void, dc: *mut c_void) -> i32;
+    fn GetClientRect(window: *mut c_void, rect: *mut [i32; 4]) -> i32;
+    fn GetDpiForWindow(window: *mut c_void) -> u32;
+    fn PrintWindow(window: *mut c_void, dc: *mut c_void, flags: u32) -> i32;
+}
+
+/// `PrintWindow` flags: the client area only, as the desktop window
+/// manager composes it, so that every window's content is drawn.
+const PW_CLIENTONLY: u32 = 1;
+const PW_RENDERFULLCONTENT: u32 = 2;
+
+/// The scale of a window's pixels to device-independent pixels.
+pub(crate) fn window_scale(window: usize) -> f32 {
+    // SAFETY: any window handle; an invalid one gives 0.
+    let dpi = unsafe { GetDpiForWindow(window as *mut c_void) };
+    if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
+}
+
+/// What a window's client area shows, as the desktop window manager
+/// composes it, cut to `area` (left, top, width and height in its pixels)
+/// when given: opaque BGRA pixels.
+pub(crate) fn capture_window(window: usize, area: Option<[i32; 4]>) -> Option<Pixels> {
+    let window = window as *mut c_void;
+    let mut client = [0; 4];
+    // SAFETY: the rectangle is writable; the surface and its context are
+    // released before returning.
+    unsafe {
+        if GetClientRect(window, &mut client) == 0 {
+            return None;
+        }
+        let (width, height) = (client[2] - client[0], client[3] - client[1]);
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        let header = BitmapHeader {
+            size: size_of::<BitmapHeader>() as u32,
+            width,
+            height: -height,
+            planes: 1,
+            bit_count: 32,
+            compression: BI_BITFIELDS,
+            red_mask: 0x00ff_0000,
+            green_mask: 0x0000_ff00,
+            blue_mask: 0x0000_00ff,
+            alpha_mask: 0xff00_0000,
+            ..BitmapHeader::default()
+        };
+        let screen = GetDC(null_mut());
+        let mut bits = null_mut();
+        let surface = CreateDIBSection(screen, &header, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        let context = CreateCompatibleDC(screen);
+        ReleaseDC(null_mut(), screen);
+        let mut pixels = None;
+        if !surface.is_null() && !context.is_null() {
+            let previous = SelectObject(context, surface);
+            if PrintWindow(window, context, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0 {
+                let all = core::slice::from_raw_parts(
+                    bits.cast::<u8>(),
+                    width as usize * height as usize * 4,
+                );
+                pixels = Some(crop(all, width, height, area));
+            }
+            SelectObject(context, previous);
+        }
+        if !surface.is_null() {
+            DeleteObject(surface);
+        }
+        if !context.is_null() {
+            DeleteDC(context);
+        }
+        pixels
+    }
+}
+
+/// The part of a `width` by `height` picture inside `area`, made opaque.
+fn crop(all: &[u8], width: i32, height: i32, area: Option<[i32; 4]>) -> Pixels {
+    let [left, top, right, bottom] = match area {
+        Some([x, y, w, h]) => [
+            x.clamp(0, width),
+            y.clamp(0, height),
+            (x + w).clamp(0, width),
+            (y + h).clamp(0, height),
+        ],
+        None => [0, 0, width, height],
+    };
+    let (columns, rows) = ((right - left).max(0), (bottom - top).max(0));
+    let mut pixels = Vec::with_capacity(columns as usize * rows as usize * 4);
+    for row in top..top + rows {
+        let start = (row as usize * width as usize + left as usize) * 4;
+        for pixel in all[start..start + columns as usize * 4].chunks_exact(4) {
+            pixels.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    (columns as u32, rows as u32, pixels)
 }
 
 #[link(name = "gdi32", kind = "raw-dylib")]
@@ -622,6 +715,16 @@ pub(crate) fn thumbnail(path: &str, size: u32) -> Result<Pixels, &'static str> {
             Ok(pixels.unwrap_or((0, 0, Vec::new())))
         }
     })
+}
+
+#[cfg(test)]
+pub(crate) fn crop_for_tests(
+    all: &[u8],
+    width: i32,
+    height: i32,
+    area: Option<[i32; 4]>,
+) -> Pixels {
+    crop(all, width, height, area)
 }
 
 /// An icon's pixels as Chromium's `IconUtil::CreateSkBitmapFromHICON`

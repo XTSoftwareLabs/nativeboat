@@ -446,6 +446,8 @@ const WEB_CONTENTS: &[&str] = &[
     "isDevToolsOpened",
     "printToPDF",
     "print",
+    // What the window shows, as the desktop window manager composes it.
+    "capturePage",
     "setIgnoreMenuShortcuts",
     "getOSProcessId",
     "getProcessId",

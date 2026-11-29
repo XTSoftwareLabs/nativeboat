@@ -984,6 +984,18 @@ pub(crate) fn clipboard_image(
     image_object(realm, reps)
 }
 
+/// A `NativeImage` of what a window shows, as `webContents.capturePage`
+/// gives it: `area` is in device-independent pixels, and the picture is in
+/// the window's pixels at its scale factor; empty when nothing was captured.
+pub(crate) fn window_image(realm: &mut Realm, window: usize, area: Option<[f64; 4]>) -> Object {
+    let scale = windows::window_scale(window);
+    let area = area.map(|area| area.map(|value| libm::round(value * f64::from(scale)) as i32));
+    let reps = windows::capture_window(window, area)
+        .filter(|(width, height, _)| *width > 0 && *height > 0)
+        .map(|pixels| vec![Rep::from_pixels(scale, pixels, true)]);
+    image_object(realm, reps)
+}
+
 /// The straight RGBA pixels of an image argument, as icons take them: a
 /// `NativeImage`, or the path of an image file. Its picture nearest scale
 /// factor 1.
