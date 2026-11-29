@@ -42,8 +42,10 @@ if ($process.HasExited) {
     "window '$($process.MainWindowTitle)' ${width}x${height} working set $([int]($process.WorkingSet64 / 1MB)) MB"
     $report = foreach ($running in Get-Process | Where-Object { $_.Path -eq $process.Path }) {
         $command = (Get-CimInstance Win32_Process -Filter "ProcessId=$($running.Id)").CommandLine
-        '{0} cpu {1:n1} s, {2} MB, {3} threads: {4}' -f $running.Id, $running.TotalProcessorTime.TotalSeconds,
-            [int]($running.WorkingSet64 / 1MB), $running.Threads.Count, $command
+        # Working set, then private bytes: what the process holds, which
+        # Windows does not trim.
+        '{0} cpu {1:n1} s, {2} MB, private {3} MB, {4} threads: {5}' -f $running.Id, $running.TotalProcessorTime.TotalSeconds,
+            [int]($running.WorkingSet64 / 1MB), [int]($running.PrivateMemorySize64 / 1MB), $running.Threads.Count, $command
         $running.Threads | Sort-Object TotalProcessorTime -Descending | Select-Object -First 5 |
             ForEach-Object { '  thread {0} cpu {1:n1} s' -f $_.Id, $_.TotalProcessorTime.TotalSeconds }
     }
