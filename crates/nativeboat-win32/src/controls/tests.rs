@@ -1454,6 +1454,15 @@ fn keyboard_and_focus() {
     assert_eq!(send(text, WM_CHAR, 13, 0), 0);
     send(get(id, 4), WM_CHAR, 13, 0);
     assert_eq!(window_text(get(id, 4)), "\r\na\r\nb");
+    // A press the page cancels types nothing until the key is released.
+    events.cancel.set(true);
+    send(get(id, 4), WM_KEYDOWN, usize::from(VK_SPACE), 0);
+    events.cancel.set(false);
+    assert_eq!(send(get(id, 4), WM_CHAR, ' ' as usize, 0), 0);
+    assert_eq!(window_text(get(id, 4)), "\r\na\r\nb");
+    send(get(id, 4), WM_KEYUP, usize::from(VK_SPACE), 0);
+    send(get(id, 4), WM_CHAR, 'c' as usize, 0);
+    assert!(window_text(get(id, 4)).contains('c'));
     send(text, WM_CHAR, 'x' as usize, 0);
     focus_control(id, 2);
     destroy(id);
