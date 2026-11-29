@@ -7590,6 +7590,7 @@ fn worker_threads_run_compiled_modules() {
              const worker = new Worker(fileURLToPath(new URL('./worker.js', import.meta.url)), { workerData: { greeting: 'hi' } });\n\
              worker.on('message', (value) => { console.log('message', value.reply, value.bytes.length); worker.postMessage('stop'); });\n\
              worker.on('exit', (code) => console.log('exit', code));\n\
+             setTimeout(() => { console.log('lost'); process.exit(0); }, 15000).unref();\n\
              worker.postMessage({ name: 'native' });",
         ),
         (
