@@ -94,6 +94,40 @@ fn plain_electron_projects() {
     assert_eq!(project.output_directory, "dist");
 }
 
+/// Pages a page opens (`window.open`, `location.href`) by an HTML path its
+/// scripts name are pages too, relative to the page that opens them.
+#[test]
+fn pages_that_pages_open_are_pages() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"main": "main.js", "dependencies": {"electron": "1"}}"#,
+        ),
+        (
+            "main.js",
+            "const { BrowserWindow } = require('electron'); new BrowserWindow().loadFile('pages/index.html');",
+        ),
+        (
+            "pages/index.html",
+            "<script type=module src='./opener.js'></script>",
+        ),
+        ("pages/opener.js", "window.open('./other.html');"),
+        (
+            "pages/other.html",
+            "<script src='/shared/last.js'></script>",
+        ),
+        ("shared/last.js", "location.href = 'pages/index.html';"),
+    ]);
+    let project = load(fixture.root()).unwrap();
+    assert_eq!(
+        paths(&project.pages, fixture.root()),
+        owned(&[
+            ("pages/index.html", &["pages/index.html"]),
+            ("pages/other.html", &["pages/other.html"]),
+        ])
+    );
+}
+
 #[test]
 fn plain_projects_fall_back_to_index_html() {
     let fixture = Fixture::new(&[
