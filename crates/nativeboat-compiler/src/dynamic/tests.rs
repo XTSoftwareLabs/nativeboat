@@ -6277,6 +6277,52 @@ fn package_scripts_named_by_folder_templates_are_lazy_entries() {
     );
 }
 
+/// A computed require of a file in a package's folder, as a bundle loads
+/// its chunks (`require('./' + id + '.js')`), makes the scripts there that
+/// the request can name lazy entries, keyed by their path from
+/// node_modules, which the require finds when the program runs.
+#[test]
+fn computed_requires_of_a_folder_compile_its_scripts() {
+    let files = [
+        (
+            "main.ts",
+            "import detect from 'detector'; export const value = detect;",
+        ),
+        (
+            "node_modules/detector/package.json",
+            r#"{"name":"detector","main":"lib/index.js"}"#,
+        ),
+        (
+            "node_modules/detector/lib/index.js",
+            "module.exports = (id) => require('./' + id + '.js');",
+        ),
+        ("node_modules/detector/lib/979.js", "module.exports = 979;"),
+        ("node_modules/detector/lib/readme.md", "not a script"),
+    ];
+    let mut requested = Vec::new();
+    let module = mixed_with(
+        "main.ts",
+        &files,
+        &CompileOptions::default(),
+        &mut requested,
+    )
+    .unwrap();
+    assert!(
+        module
+            .scripts()
+            .iter()
+            .any(|(key, _)| key == "node_modules/detector/lib/979.js"),
+        "{:?}",
+        module.scripts()
+    );
+    assert!(
+        !module
+            .scripts()
+            .iter()
+            .any(|(key, _)| key.ends_with("readme.md"))
+    );
+}
+
 /// In a graph that constructs workers, string literals given to calls and
 /// constructors that are paths of scripts make the scripts they name lazy
 /// entries, keyed by those paths; a graph without workers looks none up.
