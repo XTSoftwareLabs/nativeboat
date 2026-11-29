@@ -3,8 +3,9 @@
 # writes processes.txt: the CPU time of each process the executable runs
 # as and of its busiest threads, with its command line.
 #
-# -Steps drives the window after the wait, by posting messages to it (no
-# global input): `wait:SECONDS`, `key:NAME` (Enter, Escape, Tab, F1-F12,
+# -Steps drives the window after the wait, by posting messages to its
+# focused control or itself, where the keyboard sends them (no global
+# input): `wait:SECONDS`, `key:NAME` (Enter, Escape, Tab, F1-F12,
 # arrows, a letter or digit...), `chord:ctrl+shift+P` (modifiers are set in
 # the application thread's keyboard state while the key is posted),
 # `type:TEXT` (characters) and `shot:NAME` (saves shot-NAME.png).
@@ -30,7 +31,22 @@ public static class Snapshot {
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
     [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] state);
     [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
     public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
+        public int Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public RECT CaretRect;
+    }
+
+    // Where the keyboard sends input: the application thread's focused
+    // window (a native control the page focused), else the window.
+    public static IntPtr Focused(IntPtr window) {
+        var info = new GUITHREADINFO();
+        info.Size = Marshal.SizeOf(info);
+        uint thread = GetWindowThreadProcessId(window, IntPtr.Zero);
+        return GetGUIThreadInfo(thread, ref info) && info.Focus != IntPtr.Zero ? info.Focus : window;
+    }
 
     // Waits until the window's thread has handled what was posted before.
     static void Drain(IntPtr target) {
@@ -39,7 +55,8 @@ public static class Snapshot {
     }
 
     // Posts one key press; `modifiers` are virtual keys held meanwhile.
-    public static void Key(IntPtr target, int vk, int[] modifiers) {
+    public static void Key(IntPtr window, int vk, int[] modifiers) {
+        IntPtr target = Focused(window);
         uint scan = MapVirtualKeyW((uint)vk, 0);
         uint thread = GetWindowThreadProcessId(target, IntPtr.Zero);
         uint self = GetCurrentThreadId();
@@ -69,7 +86,8 @@ public static class Snapshot {
     }
 
     // Posts characters, one at a time.
-    public static void Type(IntPtr target, string text) {
+    public static void Type(IntPtr window, string text) {
+        IntPtr target = Focused(window);
         foreach (char c in text) {
             PostMessage(target, 0x0102, (IntPtr)c, (IntPtr)1);
             Drain(target);
