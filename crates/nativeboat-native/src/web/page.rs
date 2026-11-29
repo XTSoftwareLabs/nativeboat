@@ -129,6 +129,13 @@ pub trait Page {
     fn load_storage(&self) -> Option<String>;
     /// Saves the `localStorage` contents.
     fn save_storage(&self, data: &str);
+    /// The saved contents of an IndexedDB database file, by its key: the
+    /// page's origin and the database's name.
+    fn load_database(&self, _key: &str) -> Option<String> {
+        None
+    }
+    /// Saves an IndexedDB database file; empty contents remove it.
+    fn save_database(&self, _key: &str, _data: &str) {}
     /// The rules inserted into the style sheet of a `<style>` element through
     /// the CSSOM, which add to its text.
     fn sheet_rules(&self, owner: NodeId, rules: &str);
@@ -559,6 +566,16 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
     ("saveStorage", |page, realm, args| {
         let data = text(realm, args, 0)?;
         page.save_storage(&data);
+        unit()
+    }),
+    ("loadDatabase", |page, realm, args| {
+        let key = text(realm, args, 0)?;
+        Ok(optional_string(page.load_database(&key).as_deref()))
+    }),
+    ("saveDatabase", |page, realm, args| {
+        let key = text(realm, args, 0)?;
+        let data = text(realm, args, 1)?;
+        page.save_database(&key, &data);
         unit()
     }),
     ("sheetRules", |page, realm, args| {

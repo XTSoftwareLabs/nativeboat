@@ -12,6 +12,8 @@ mod ranges;
 struct FakePage {
     calls: RefCell<Vec<String>>,
     storage: RefCell<Option<String>>,
+    /// Saved IndexedDB database files, by key.
+    databases: RefCell<std::collections::HashMap<String, String>>,
     dark: Cell<bool>,
     /// Selections of elements shown as text controls, by node id.
     selections: RefCell<std::collections::HashMap<u32, (u32, u32)>>,
@@ -142,6 +144,20 @@ impl Page for FakePage {
 
     fn save_storage(&self, data: &str) {
         *self.storage.borrow_mut() = Some(data.to_owned());
+    }
+
+    fn load_database(&self, key: &str) -> Option<String> {
+        self.databases
+            .borrow()
+            .get(key)
+            .filter(|data| !data.is_empty())
+            .cloned()
+    }
+
+    fn save_database(&self, key: &str, data: &str) {
+        self.databases
+            .borrow_mut()
+            .insert(key.to_owned(), data.to_owned());
     }
 
     fn sheet_rules(&self, owner: NodeId, rules: &str) {
@@ -342,6 +358,20 @@ impl Fixture {
         }
     }
 
+    /// Runs tasks until the page sets `done`, as a chain of IndexedDB
+    /// requests does at its end.
+    fn settle_until_done(&mut self) {
+        for _ in 0..400 {
+            self.host.run_microtasks();
+            if self.eval("globalThis.done === true") == "true" {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            self.host.run_timers();
+        }
+        panic!("not done: {}", self.eval("JSON.stringify(globalThis.log)"));
+    }
+
     fn printed(&self) -> Vec<String> {
         self.output
             .borrow_mut()
@@ -360,6 +390,7 @@ mod custom_elements;
 mod editing;
 mod events;
 mod forms;
+mod indexeddb;
 mod input;
 mod shadow;
 mod styles;

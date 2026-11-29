@@ -937,6 +937,16 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
         page.save_storage(&data);
         unit()
     }),
+    ("loadDatabase", |page, args, context| {
+        let key = text(args, 0, context)?;
+        Ok(optional_string(page.load_database(&key).as_deref()))
+    }),
+    ("saveDatabase", |page, args, context| {
+        let key = text(args, 0, context)?;
+        let data = text(args, 1, context)?;
+        page.save_database(&key, &data);
+        unit()
+    }),
     ("sheetRules", |page, args, context| {
         let owner = number(args, 0, context)? as u32;
         let rules = text(args, 1, context)?;

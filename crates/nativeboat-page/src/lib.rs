@@ -288,6 +288,20 @@ impl DocumentPage {
         *self.storage.borrow_mut() = Some(path);
     }
 
+    /// The file of an IndexedDB database: beside the `localStorage` file,
+    /// named by a hash of its key.
+    fn database_file(&self, key: &str) -> Option<String> {
+        let storage = self.storage.borrow().clone()?;
+        let directory = storage
+            .rsplit_once(['\\', '/'])
+            .map_or("", |(directory, _)| directory);
+        // FNV-1a.
+        let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        Some(alloc::format!("{directory}\\idb-{hash:016x}.json"))
+    }
+
     /// The text selections scripts made in text controls since the last
     /// call, to apply once the controls show their text.
     pub fn take_selections(&self) -> Vec<(NodeId, (u32, u32))> {
@@ -2025,6 +2039,17 @@ impl Page for DocumentPage {
     fn save_storage(&self, data: &str) {
         if let Some(path) = self.storage.borrow().as_deref() {
             nativeboat_native::platform::write_file(path, data.as_bytes());
+        }
+    }
+    fn load_database(&self, key: &str) -> Option<String> {
+        let path = self.database_file(key)?;
+        String::from_utf8(nativeboat_native::platform::read_file(&path)?)
+            .ok()
+            .filter(|text| !text.is_empty())
+    }
+    fn save_database(&self, key: &str, data: &str) {
+        if let Some(path) = self.database_file(key) {
+            nativeboat_native::platform::write_file(&path, data.as_bytes());
         }
     }
     // A composition the input method holds ends in the window's control.

@@ -427,6 +427,7 @@ const removeListener = (target, type, callback, options) => {
 const parentOf = (target, event, origin) => {
   if (target === global) return null;
   if (target === document) return event.type === 'load' ? null : global;
+  if (eventParents.has(target)) return eventParents.get(target);
   if (!isNode(target)) return null;
   const id = idOf(target);
   if (shadowRootIds.length) {
@@ -439,6 +440,13 @@ const parentOf = (target, event, origin) => {
   }
   return wrap(native.parent(id));
 };
+
+// The parents of targets that are not nodes, such as an IndexedDB request's
+// transaction, which events bubble to.
+const eventParents = new WeakMap();
+// How many listeners threw, which IndexedDB transactions abort on.
+let thrownByListeners = 0;
+const listenerErrors = () => thrownByListeners;
 
 const invoke = (target, event, phase, capture) => {
   const state = event[STATE];
@@ -455,6 +463,7 @@ const invoke = (target, event, phase, capture) => {
       if (typeof entry.callback === 'function') entry.callback.call(target, event);
       else if (entry.callback && typeof entry.callback.handleEvent === 'function') entry.callback.handleEvent(event);
     } catch (error) {
+      thrownByListeners++;
       host.report(error, false);
     }
     state.passive = false;

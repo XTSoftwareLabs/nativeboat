@@ -108,6 +108,13 @@ pub trait Page {
     fn load_storage(&self) -> Option<String>;
     /// Saves the `localStorage` contents.
     fn save_storage(&self, data: &str);
+    /// The saved contents of an IndexedDB database file, by its key: the
+    /// page's origin and the database's name.
+    fn load_database(&self, _key: &str) -> Option<String> {
+        None
+    }
+    /// Saves an IndexedDB database file; empty contents remove it.
+    fn save_database(&self, _key: &str, _data: &str) {}
     /// The rules inserted into the style sheet of a `<style>` element
     /// through the CSSOM, which add to its text.
     fn sheet_rules(&self, owner: NodeId, rules: &str);
@@ -158,6 +165,7 @@ const SCRIPT: &str = concat!(
     include_str!("js/canvas.js"),
     include_str!("js/xhr.js"),
     include_str!("js/window.js"),
+    include_str!("js/indexeddb.js"),
     include_str!("js/frames.js"),
     include_str!("js/editing.js"),
     include_str!("js/composition.js"),

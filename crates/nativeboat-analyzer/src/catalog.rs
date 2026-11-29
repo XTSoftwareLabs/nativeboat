@@ -841,8 +841,8 @@ pub fn web(api: &str) -> Option<Feature> {
         "xhr" => ("XMLHttpRequest", Partial, "asynchronous requests only"),
         "indexeddb" => (
             "IndexedDB",
-            Unsupported,
-            "use localStorage or the file system",
+            Partial,
+            "databases, object stores, indexes, key ranges, cursors and transactions in pages, kept in memory and saved whole after each transaction that changes them; not in workers",
         ),
         "web-audio" => ("Web Audio", Unsupported, "no audio stack"),
         "media-devices" => (
