@@ -90,6 +90,11 @@ const {
 const querystring = require('querystring');
 
 const bindingUrl = internalBinding('url');
+let protocolBinding;
+const isStandardScheme = (scheme) => {
+  protocolBinding ??= internalBinding('protocol');
+  return typeof protocolBinding.isStandard === 'function' && protocolBinding.isStandard(scheme);
+};
 
 const FORWARD_SLASH = /\//g;
 
@@ -965,6 +970,12 @@ class URL {
       if (this.#context.scheme_type === 6) {
         return 'null';
       }
+      return `${protocol}//${this.host}`;
+    }
+
+    // nativeboat: in pages, schemes Electron registered as standard have
+    // the origin of their scheme and host, as in Chromium.
+    if (this.host !== '' && isStandardScheme(StringPrototypeSlice(protocol, 0, -1))) {
       return `${protocol}//${this.host}`;
     }
 
