@@ -17,11 +17,14 @@ on:
         description: Seconds to run before the snapshot
         default: '120'
       sample_seconds:
-        description: Seconds to sample the main process's stacks for (0 for none), into stacks.txt
+        description: Seconds to sample stacks for (0 for none), into stacks.txt
         default: '0'
       sample_delay:
         description: Seconds after the start before sampling
         default: '20'
+      sample_process:
+        description: The process to sample, 'main' or 'busiest' (the child that used the most CPU) or text of its command line
+        default: 'main'
       settings:
         description: JSON object of more VS Code settings
         default: ''
@@ -57,20 +60,32 @@ jobs:
           WAIT: ${{ inputs.wait_seconds }}
           SAMPLE: ${{ inputs.sample_seconds }}
           DELAY: ${{ inputs.sample_delay }}
+          SAMPLED: ${{ inputs.sample_process }}
           VSCODE_SETTINGS: ${{ inputs.settings }}
           STEPS: ${{ inputs.steps }}
         run: |
-          # Stack samples of the main process, while VS Code runs.
+          # Stack samples of a process (the main one by default), while VS
+          # Code runs.
           $sampler = $null
           if ([int]$env:SAMPLE -gt 0) {
             New-Item -ItemType Directory -Force "$env:ROOT\result" | Out-Null
-            $sampler = Start-Job -ArgumentList $env:ROOT, $env:GITHUB_WORKSPACE, ([int]$env:DELAY), ([int]$env:SAMPLE) -ScriptBlock {
-              param($root, $repository, $delay, $seconds)
+            $sampler = Start-Job -ArgumentList $env:ROOT, $env:GITHUB_WORKSPACE, ([int]$env:DELAY), ([int]$env:SAMPLE), $env:SAMPLED -ScriptBlock {
+              param($root, $repository, $delay, $seconds, $sampled)
               Start-Sleep $delay
-              $main = Get-CimInstance Win32_Process |
-                Where-Object { $_.CommandLine -like '*--user-data-dir*' -and $_.ExecutablePath -like "$root\out\*" } |
-                Select-Object -First 1
-              python "$repository\scripts\sample-stacks.py" --pid $main.ProcessId --map "$root\out\native.map" `
+              $processes = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$root\out\*" })
+              $main = $processes | Where-Object { $_.CommandLine -like '*--user-data-dir*' } | Select-Object -First 1
+              $target = switch ($sampled) {
+                { -not $_ -or $_ -eq 'main' } { $main; break }
+                'busiest' {
+                  $processes | Where-Object { $_.ProcessId -ne $main.ProcessId } |
+                    Sort-Object { (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).TotalProcessorTime } -Descending |
+                    Select-Object -First 1
+                  break
+                }
+                default { $processes | Where-Object { $_.CommandLine -like "*$sampled*" } | Select-Object -First 1 }
+              }
+              "sampling $($target.ProcessId): $($target.CommandLine)"
+              python "$repository\scripts\sample-stacks.py" --pid $target.ProcessId --map "$root\out\native.map" `
                 --out "$root\result\stacks.txt" --seconds $seconds 2>&1
             }
           }
