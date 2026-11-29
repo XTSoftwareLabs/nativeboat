@@ -878,7 +878,7 @@ pub fn web(api: &str) -> Option<Feature> {
         "clipboard-api" => (
             "Clipboard API",
             Partial,
-            "only readText and writeText are available",
+            "text and HTML are read and written (readText, writeText, read, write and ClipboardItem); images and other formats are not",
         ),
         "clipboard-text" => ("Clipboard API text", Supported, ""),
         "web-notifications" => (

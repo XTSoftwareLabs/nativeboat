@@ -41,6 +41,41 @@ fn the_clipboard_api_reads_and_writes_text() {
 }
 
 #[test]
+fn the_clipboard_api_reads_and_writes_items() {
+    let mut page = fixture_with(
+        PAGE,
+        FakePage {
+            clipboard: RefCell::new(Some("start".to_owned())),
+            ..FakePage::default()
+        },
+    );
+    page.check(
+        r#"
+        globalThis.log = [];
+        const item = new ClipboardItem({ 'text/plain': 'plain', 'text/html': Promise.resolve(new Blob(['<b>x</b>'], { type: 'text/html' })) });
+        eq([item.types, item.presentationStyle, ClipboardItem.supports('text/html'), ClipboardItem.supports('image/bmp')],
+          [['text/plain', 'text/html'], 'unspecified', true, false], 'item');
+        try { new ClipboardItem({}); } catch (error) { log.push(error.name); }
+        item.getType('image/png').catch((error) => log.push(error.name));
+        navigator.clipboard.write([item]).then(() => navigator.clipboard.read()).then(async ([read]) => {
+          log.push(read.types.join(), await (await read.getType('text/html')).text(), (await read.getType('text/plain')).type);
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob() })]).catch((error) => log.push(error.name));
+          await navigator.clipboard.write([item, item]).catch((error) => log.push(error.name));
+        });
+        "#,
+    );
+    page.settle();
+    page.check(
+        "eq(log, ['TypeError', 'NotFoundError', 'text/plain,text/html', '<b>x</b>', 'text/plain', 'NotAllowedError', 'NotAllowedError'], 'log');",
+    );
+    assert_eq!(clipboard(&page).as_deref(), Some("plain"));
+    assert_eq!(
+        page.page.clipboard_html.borrow().as_deref(),
+        Some("<b>x</b>")
+    );
+}
+
+#[test]
 fn editing_commands_change_text_controls_like_typing() {
     let mut page = fixture_with(
         PAGE,
