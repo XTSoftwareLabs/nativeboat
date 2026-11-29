@@ -1283,7 +1283,7 @@ pub fn call_site(
         crate::platform::write_stderr(&format!("nativeboat: deep call {site}\n"));
     }
     if let Some(profile) = realm.call_profile.as_mut() {
-        profile.enter();
+        profile.enter(site);
         let started = crate::platform::now();
         let result = realm.enter(&code, this, args);
         let elapsed = crate::platform::now() - started;

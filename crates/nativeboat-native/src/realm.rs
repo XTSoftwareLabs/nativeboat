@@ -1241,6 +1241,15 @@ impl Realm {
     pub fn throw(&self, kind: ErrorKind, message: &str) -> Thrown {
         let error = Value::Object(self.error(kind, message));
         crate::trace::thrown(&error);
+        // With calls profiled, the calls the error was thrown in show where.
+        if let Some(profile) = &self.call_profile
+            && crate::trace::throws_traced()
+        {
+            crate::platform::write_stderr(&format!(
+                "nativeboat:   in {}\n",
+                profile.calls_in_progress(8)
+            ));
+        }
         Thrown(error)
     }
 
