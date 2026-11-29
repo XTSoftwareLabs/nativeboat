@@ -1433,7 +1433,7 @@ pub(crate) fn page_open(
         let _ = crate::electron_shell::execute(url, None, None);
         return Ok(());
     }
-    let electron = crate::modules::load(realm, "electron")?;
+    let electron = Value::Object(crate::electron_builtin::module(realm));
     let constructor = ops::get_named(realm, &electron, "BrowserWindow")?;
     let options = match options {
         Value::Object(options) => options,
