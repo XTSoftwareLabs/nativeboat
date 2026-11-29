@@ -502,7 +502,7 @@ fn members_of_window_contents_are_judged_one_by_one() {
         found(
             "win.webContents.send('ready');\n\
              this.window?.webContents.executeJavaScript('1');\n\
-             win.webContents.capturePage().then(save);\n"
+             win.webContents.getOrCreateDevToolsTargetId();\n"
         ),
         vec![
             ("electron:BrowserWindow".to_owned(), Support::Supported),
@@ -511,7 +511,7 @@ fn members_of_window_contents_are_judged_one_by_one() {
                 Support::Partial
             ),
             (
-                "electron:webContents.capturePage".to_owned(),
+                "electron:webContents.getOrCreateDevToolsTargetId".to_owned(),
                 Support::Unsupported
             ),
         ]
