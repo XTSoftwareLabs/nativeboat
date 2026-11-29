@@ -242,9 +242,19 @@ unsafe extern "system" {
     ) -> i32;
     fn GetDC(window: *mut c_void) -> *mut c_void;
     fn ReleaseDC(window: *mut c_void, dc: *mut c_void) -> i32;
-    fn GetClientRect(window: *mut c_void, rect: *mut [i32; 4]) -> i32;
+    fn GetClientRect(window: *mut c_void, rect: *mut WinRect) -> i32;
     fn GetDpiForWindow(window: *mut c_void) -> u32;
     fn PrintWindow(window: *mut c_void, dc: *mut c_void, flags: u32) -> i32;
+}
+
+/// A window's client rectangle, as `GetClientRect` gives it.
+#[repr(C)]
+#[derive(Default)]
+struct WinRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
 }
 
 /// `PrintWindow` flags: the client area only, as the desktop window
@@ -264,14 +274,14 @@ pub(crate) fn window_scale(window: usize) -> f32 {
 /// when given: opaque BGRA pixels.
 pub(crate) fn capture_window(window: usize, area: Option<[i32; 4]>) -> Option<Pixels> {
     let window = window as *mut c_void;
-    let mut client = [0; 4];
+    let mut client = WinRect::default();
     // SAFETY: the rectangle is writable; the surface and its context are
     // released before returning.
     unsafe {
         if GetClientRect(window, &mut client) == 0 {
             return None;
         }
-        let (width, height) = (client[2] - client[0], client[3] - client[1]);
+        let (width, height) = (client.right - client.left, client.bottom - client.top);
         if width <= 0 || height <= 0 {
             return None;
         }
