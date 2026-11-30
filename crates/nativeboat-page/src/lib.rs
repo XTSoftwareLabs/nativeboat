@@ -1790,7 +1790,7 @@ impl Page for DocumentPage {
     fn add_font_data(&self, url: &str, bytes: &[u8]) {
         self.font_data
             .borrow_mut()
-            .insert(url.trim().to_owned(), bytes.to_vec());
+            .insert(String::from(url.trim()), bytes.to_vec());
     }
     fn add_image(&self, url: &str, bytes: &[u8]) -> bool {
         if nativeboat_win32::add_image(url, bytes).is_none() {
