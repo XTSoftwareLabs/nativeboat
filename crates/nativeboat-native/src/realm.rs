@@ -667,7 +667,6 @@ impl Realm {
     }
 
     /// The package scripts this realm may load, as registered.
-    #[cfg(feature = "dom")]
     pub(crate) fn registered_scripts(&self) -> &'static [(&'static str, usize)] {
         self.scripts
     }
