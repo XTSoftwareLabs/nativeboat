@@ -105,6 +105,9 @@ pub trait Page {
     fn add_image(&self, _url: &str, _bytes: &[u8]) -> bool {
         false
     }
+    /// Keeps the bytes of the font file at a URL that the page got as a
+    /// service worker answered, for the `@font-face` rules that name it.
+    fn add_font_data(&self, _url: &str, _bytes: &[u8]) {}
     /// Where the media at a URL comes from, for a `<video>` or `<audio>`
     /// element to read; `None` when it cannot be read.
     fn media_source(&self, _url: &str) -> Option<MediaSource> {
@@ -571,6 +574,12 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
         } else {
             Value::Object(realm.array(wanted.iter().map(|url| Value::str(url)).collect()))
         })
+    }),
+    ("addFontData", |page, realm, args| {
+        let url = text(realm, args, 0)?;
+        let bytes = crate::typed_array_builtin::view_bytes(arg(args, 1)).unwrap_or_default();
+        page.add_font_data(&url, &bytes);
+        unit()
     }),
     ("addImage", |page, realm, args| {
         let url = text(realm, args, 0)?;

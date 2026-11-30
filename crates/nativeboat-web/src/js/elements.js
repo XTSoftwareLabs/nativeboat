@@ -1559,6 +1559,37 @@ register(HTMLStyleElement, ['style']);
 // A style sheet link reports `load` once its `href` is set, as the page
 // applies the sheet when it next styles; links in the page's markup do when
 // the page is ready.
+// A style sheet's relative `url()`s, made absolute against the sheet's
+// own URL, as browsers resolve them.
+const rebaseSheetURLs = (text, base) =>
+  text.replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/g, (whole, quote, value) => {
+    if (!value || value.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(value)) return whole;
+    try {
+      return `url("${new URL(value, base).href}")`;
+    } catch {
+      return whole;
+    }
+  });
+// The font files a sheet's `@font-face` rules name, from the service worker,
+// for the page to load when it applies the sheet.
+const fetchSheetFonts = (text) => {
+  const urls = new Set();
+  for (const [, block] of text.matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
+    for (const [, , value] of block.matchAll(/url\(\s*(['"]?)([^'")]*)\1\s*\)/g)) {
+      if (/^https?:/i.test(value)) urls.add(value);
+    }
+  }
+  return Promise.all(
+    [...urls].map((url) =>
+      serviceWorkerFetch(new Request(url))
+        .then((response) => (response && response.ok ? response.arrayBuffer() : null))
+        .then((buffer) => {
+          if (buffer) page.addFontData(url, new Uint8Array(buffer));
+        })
+        .catch(() => {}),
+    ),
+  );
+};
 const linkEvents = (link) => {
   const rel = (link.getAttribute('rel') || '').toLowerCase().split(/\s+/);
   if (!rel.includes('stylesheet') || link.getAttribute('href') === null) return;
@@ -1572,7 +1603,9 @@ const linkEvents = (link) => {
           fire(link, Event, 'error');
           return;
         }
-        page.sheetRules(link[ID], await response.text());
+        const text = rebaseSheetURLs(await response.text(), url);
+        await fetchSheetFonts(text);
+        page.sheetRules(link[ID], text);
         fire(link, Event, 'load');
       },
       () => fire(link, Event, 'error'),
