@@ -252,7 +252,12 @@ fn scrolling_controls_and_resizing_update_the_page() {
         .borrow()
         .get_element_by_id(nativeboat_dom::Dom::DOCUMENT, "editor")
         .unwrap();
+    document
+        .borrow_mut()
+        .set_attribute(editor, "tabindex", "0")
+        .unwrap();
     document.borrow_mut().set_focus(Some(editor), false);
+    assert_eq!(document.borrow().focused(), Some(editor));
     assert!(!fixture.window.handle(&blur(u64::from(editor.0))));
     assert!(!fixture.window.handle(&Event::Resized {
         width: 640.0,
