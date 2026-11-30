@@ -953,6 +953,14 @@ function getMaxListeners(emitterOrTarget) {
   } else if (typeof emitterOrTarget?.[kMaxEventTargetListeners] === 'number') {
     return emitterOrTarget[kMaxEventTargetListeners];
   }
+  // nativeboat: the runtime's EventTarget does not set Node's private
+  // kMaxEventTargetListeners when it is made; until setMaxListeners() sets
+  // it, a target has the default, as Node's initEventTarget() gives it.
+  if (isEventTarget === undefined)
+    isEventTarget = require('internal/event_target').isEventTarget;
+  if (isEventTarget(emitterOrTarget)) {
+    return defaultMaxListeners;
+  }
 
   throw new ERR_INVALID_ARG_TYPE('emitter',
                                  ['EventEmitter', 'EventTarget'],
