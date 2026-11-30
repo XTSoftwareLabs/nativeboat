@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::ffi::c_void;
 
-use crate::app_host::{self, Window, WindowEvent, WindowState};
+use crate::app_host::{self, FrameAnswer, FrameRequest, Window, WindowEvent, WindowState};
 #[allow(unused_imports)]
 use crate::prelude::*;
 use crate::{Completion, Key, Object, Property, Realm, Thrown, Value, ops};
@@ -797,7 +797,7 @@ pub(crate) fn web_contents(
         }
     };
     contents.define(Key::name("session"), Property::data(Value::Object(session)));
-    main_frame(realm, &contents);
+    main_frame(realm, &contents, window);
     Ok(contents)
 }
 
@@ -846,9 +846,151 @@ fn navigation_history(realm: &mut Realm, contents: &Object) {
     );
 }
 
-/// `webContents.mainFrame`: the page, which has no frames of its own the
-/// main process sees. It reads the contents' URL and sends through them.
-fn main_frame(realm: &mut Realm, contents: &Object) {
+/// A frame of a window's page as `framesInSubtree` lists it, by the name of
+/// its `<iframe>`: VS Code's patched Electron's `findInFrame(text, options)`
+/// finds text in it and its own frames and reports the matches with a
+/// `found-in-frame` event, after the call returns; `stopFindInFrame(action)`
+/// ends that.
+fn sub_frame(realm: &mut Realm, window: Window, name: &str, top: &Value) -> Object {
+    let frame = realm.object();
+    let process = Value::Number(f64::from(crate::platform::process_id()));
+    for (key, value) in [
+        ("name", Value::str(name)),
+        ("url", Value::str("")),
+        ("detached", Value::Boolean(false)),
+        ("processId", process.clone()),
+        ("osProcessId", process),
+        ("routingId", Value::Number(2.0)),
+        ("parent", top.clone()),
+        ("top", top.clone()),
+    ] {
+        frame.define(Key::name(key), Property::data(value));
+    }
+    for key in ["frames", "framesInSubtree"] {
+        let list = realm.array(Vec::new());
+        frame.define(Key::name(key), Property::data(Value::Object(list)));
+    }
+    define(realm, &frame, "isDestroyed", 0, |_, _, _| {
+        Ok(Value::Boolean(false))
+    });
+    let listeners: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
+    for method in ["on", "addListener", "once"] {
+        let listeners = listeners.clone();
+        define(realm, &frame, method, 2, move |realm, this, args| {
+            let event = ops::to_string(realm, &arg(args, 0))?.to_rust_lossy();
+            listeners.borrow_mut().push((event, arg(args, 1)));
+            Ok(this)
+        });
+    }
+    for method in ["off", "removeListener"] {
+        let listeners = listeners.clone();
+        define(realm, &frame, method, 2, move |realm, this, args| {
+            let event = ops::to_string(realm, &arg(args, 0))?.to_rust_lossy();
+            let listener = arg(args, 1);
+            let mut known = listeners.borrow_mut();
+            if let Some(index) = known
+                .iter()
+                .position(|(name, known)| *name == event && ops::strict_equals(known, &listener))
+            {
+                known.remove(index);
+            }
+            Ok(this)
+        });
+    }
+    let requests = Rc::new(core::cell::Cell::new(0_u32));
+    let owner = name.to_owned();
+    define(realm, &frame, "findInFrame", 2, move |realm, this, args| {
+        let text = ops::to_string(realm, &arg(args, 0))?.to_rust_lossy();
+        let options = arg(args, 1);
+        let flag = |realm: &mut Realm, key: &str, default: bool| -> Result<bool, crate::Thrown> {
+            if !matches!(options, Value::Object(_)) {
+                return Ok(default);
+            }
+            let value = ops::get_named(realm, &options, key)?;
+            Ok(match value {
+                Value::Undefined => default,
+                value => ops::to_boolean(&value),
+            })
+        };
+        let forward = flag(realm, "forward", true)?;
+        let next = flag(realm, "findNext", false)?;
+        let request = FrameRequest::Find {
+            name: &owner,
+            text: &text,
+            forward,
+            next,
+        };
+        let (matches, active) = match app_host::frame_request(window, &request) {
+            FrameAnswer::Found { matches, active } => (matches, active),
+            _ => (0, 0),
+        };
+        requests.set(requests.get() + 1);
+        let id = requests.get();
+        // The result reaches the listeners the caller adds once the call
+        // returns.
+        let listeners = listeners.clone();
+        let frame = this.clone();
+        let report = realm.function("report", 0, false, move |realm, _, _| {
+            let result = realm.object();
+            let area = realm.object();
+            for key in ["x", "y", "width", "height"] {
+                area.define(Key::name(key), Property::data(Value::Number(0.0)));
+            }
+            for (key, value) in [
+                ("requestId", Value::Number(f64::from(id))),
+                ("activeMatchOrdinal", Value::Number(f64::from(active))),
+                ("matches", Value::Number(f64::from(matches))),
+                ("selectionArea", Value::Object(area)),
+                ("finalUpdate", Value::Boolean(true)),
+            ] {
+                result.define(Key::name(key), Property::data(value));
+            }
+            let event = realm.object();
+            define(realm, &event, "preventDefault", 0, |_, _, _| {
+                Ok(Value::Undefined)
+            });
+            let called: Vec<Value> = listeners
+                .borrow()
+                .iter()
+                .filter(|(name, _)| name == "found-in-frame")
+                .map(|(_, listener)| listener.clone())
+                .collect();
+            for listener in called {
+                ops::call(
+                    realm,
+                    &listener,
+                    frame.clone(),
+                    &[Value::Object(event.clone()), Value::Object(result.clone())],
+                )?;
+            }
+            Ok(Value::Undefined)
+        });
+        realm.native_timeout(report, 0.0, Rc::new(core::cell::Cell::new(true)));
+        Ok(Value::Undefined)
+    });
+    let owner = name.to_owned();
+    define(
+        realm,
+        &frame,
+        "stopFindInFrame",
+        1,
+        move |realm, _, args| {
+            let action = ops::to_string(realm, &arg(args, 0))?.to_rust_lossy();
+            let request = FrameRequest::StopFind {
+                name: &owner,
+                keep: action == "keepSelection",
+            };
+            app_host::frame_request(window, &request);
+            Ok(Value::Undefined)
+        },
+    );
+    frame
+}
+
+/// `webContents.mainFrame`: the page, whose frames `framesInSubtree` lists
+/// after it, as the page names them (see [`sub_frame`]). It reads the
+/// contents' URL and sends through them.
+fn main_frame(realm: &mut Realm, contents: &Object, window: Window) {
     let frame = realm.object();
     let source = contents.clone();
     let url = realm.function("get url", 0, false, move |realm, _, _| {
@@ -878,9 +1020,32 @@ fn main_frame(realm: &mut Realm, contents: &Object) {
     ] {
         frame.define(Key::name(name), Property::data(value));
     }
-    for name in ["frames", "framesInSubtree"] {
-        let list = realm.array(Vec::new());
-        frame.define(Key::name(name), Property::data(Value::Object(list)));
+    for (name, with_self) in [("frames", false), ("framesInSubtree", true)] {
+        let get = realm.function(name, 0, false, move |realm, this, _| {
+            let names = match app_host::frame_request(window, &FrameRequest::Names) {
+                FrameAnswer::Names(names) => names,
+                _ => Vec::new(),
+            };
+            let mut list = Vec::with_capacity(names.len() + 1);
+            if with_self {
+                list.push(this.clone());
+            }
+            for name in names {
+                list.push(Value::Object(sub_frame(realm, window, &name, &this)));
+            }
+            Ok(Value::Object(realm.array(list)))
+        });
+        frame.define(
+            Key::name(name),
+            Property {
+                slot: crate::Slot::Accessor {
+                    get: Some(get),
+                    set: None,
+                },
+                enumerable: true,
+                configurable: true,
+            },
+        );
     }
     for name in ["send", "postMessage"] {
         let source = contents.clone();

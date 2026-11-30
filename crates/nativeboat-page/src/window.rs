@@ -4,7 +4,7 @@
 //! page's scene updates the window's surfaces, controls and caret.
 
 use crate::{DocumentPage, RenderState};
-use alloc::{boxed::Box, rc::Rc, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::time::Duration;
@@ -1058,6 +1058,10 @@ impl PageWindows {
             Rc::as_ptr(&self.0).cast_mut().cast(),
             Some(page_text),
         );
+        nativeboat_native::app_host::set_frame_handler(
+            Rc::as_ptr(&self.0).cast_mut().cast(),
+            Some(frame_request),
+        );
     }
 
     /// Removes the page of a native window, by its handle, as the window
@@ -1104,6 +1108,133 @@ unsafe fn page_text(context: *mut c_void, window: usize, method: &str, text: &[u
             &[Value::String(nativeboat_native::JsStr::from_units(text))],
         )
     })
+}
+
+/// Answers a question about the frames of the page shown in a native
+/// window.
+///
+/// # Safety
+/// `context` is the list of a live `PageWindows`, used on its UI thread.
+unsafe fn frame_request(
+    context: *mut c_void,
+    window: usize,
+    request: &nativeboat_native::app_host::FrameRequest<'_>,
+) -> nativeboat_native::app_host::FrameAnswer {
+    use nativeboat_native::app_host::{FrameAnswer, FrameRequest};
+    // SAFETY: guaranteed by the caller.
+    let windows = unsafe { &*context.cast::<RefCell<Vec<Rc<PageWindow>>>>() };
+    let shows = |page: &Rc<PageWindow>| {
+        nativeboat_win32::hwnd(page.window).is_some_and(|hwnd| hwnd as usize == window)
+    };
+    let page = windows
+        .borrow()
+        .iter()
+        .find(|page| shows(page))
+        .cloned()
+        .or_else(|| registered(|page| shows(page)));
+    let Some(page) = page else {
+        return FrameAnswer::None;
+    };
+    match *request {
+        FrameRequest::Names => FrameAnswer::Names(page.frame_names()),
+        FrameRequest::Find {
+            name,
+            text,
+            forward,
+            next,
+        } => page.named_frame(name).map_or(FrameAnswer::None, |frame| {
+            let (matches, active) = frame.find(text, forward, next);
+            FrameAnswer::Found { matches, active }
+        }),
+        FrameRequest::StopFind { name, keep } => {
+            if let Some(frame) = page.named_frame(name) {
+                frame.stop_find(keep);
+            }
+            FrameAnswer::None
+        }
+    }
+}
+
+impl PageWindow {
+    /// The names of this page's frames, as their `<iframe>` elements give
+    /// them.
+    fn frame_names(&self) -> Vec<String> {
+        let Some(document) = self.page.document() else {
+            return Vec::new();
+        };
+        let dom = document.borrow();
+        self.frames
+            .borrow()
+            .iter()
+            .filter_map(|(node, _)| dom.get_attribute(*node, "name").map(String::from))
+            .collect()
+    }
+
+    /// The frame of this page whose `<iframe>` has a name.
+    fn named_frame(&self, name: &str) -> Option<Rc<PageWindow>> {
+        let document = self.page.document()?;
+        let dom = document.borrow();
+        self.frames
+            .borrow()
+            .iter()
+            .find(|(node, _)| dom.get_attribute(*node, "name") == Some(name))
+            .map(|(_, frame)| frame.clone())
+    }
+
+    /// Finds text in this page, or else in its frames, as Electron's
+    /// `findInFrame` does: how many matches there are and which of them,
+    /// from 1, is selected.
+    fn find(&self, text: &str, forward: bool, next: bool) -> (u32, u32) {
+        let found = self.run(|realm| {
+            let answer = realm.web_call(
+                "findInFrame",
+                &[
+                    Value::str(text),
+                    Value::Boolean(forward),
+                    Value::Boolean(next),
+                ],
+            )?;
+            let mut numbers = [0_u32; 2];
+            for (index, number) in numbers.iter_mut().enumerate() {
+                let value = nativeboat_native::ops::get(realm, &answer, &Key::Index(index as u32))?;
+                *number = nativeboat_native::ops::to_number(realm, &value)? as u32;
+            }
+            Ok::<_, nativeboat_native::Thrown>(numbers)
+        });
+        if let Ok([matches, active]) = found
+            && matches > 0
+        {
+            return (matches, active);
+        }
+        let frames: Vec<_> = self
+            .frames
+            .borrow()
+            .iter()
+            .map(|(_, frame)| frame.clone())
+            .collect();
+        for frame in frames {
+            let found = frame.find(text, forward, next);
+            if found.0 > 0 {
+                return found;
+            }
+        }
+        (0, 0)
+    }
+
+    /// Ends finding in this page and its frames, keeping or clearing what
+    /// it selected.
+    fn stop_find(&self, keep: bool) {
+        let _ = self.run(|realm| realm.web_call("stopFindInFrame", &[Value::Boolean(keep)]));
+        let frames: Vec<_> = self
+            .frames
+            .borrow()
+            .iter()
+            .map(|(_, frame)| frame.clone())
+            .collect();
+        for frame in frames {
+            frame.stop_find(keep);
+        }
+    }
 }
 
 impl Handler for PageWindows {
