@@ -328,6 +328,10 @@ const FILES: &[(&str, crate::Text)] = &[
         nativeboat_conceal::text!("../node/lib/process.js"),
     ),
     (
+        "punycode",
+        nativeboat_conceal::text!("../node/lib/punycode.js"),
+    ),
+    (
         "querystring",
         nativeboat_conceal::text!("../node/lib/querystring.js"),
     ),
@@ -469,6 +473,7 @@ fn public(name: &str) -> bool {
             | "path/win32"
             | "perf_hooks"
             | "process"
+            | "punycode"
             | "querystring"
             | "readline"
             | "readline/promises"

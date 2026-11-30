@@ -257,6 +257,7 @@ fn node_modules() {
         "url",
         "process",
         "assert",
+        "punycode",
         "querystring",
         "string_decoder",
         "timers",

@@ -65,7 +65,8 @@ and [V8](https://github.com/v8/v8/blob/main/LICENSE).
 `crates/nativeboat-cli/node` contains Node.js v22.15.0 library modules (MIT,
 Copyright Node.js contributors and Joyent, Inc.), including Node's bundled
 minimatch (ISC, Copyright Isaac Z. Schlueter and Contributors) with
-balanced-match and brace-expansion (MIT, Copyright Julian Gruber). NativeBoat
+balanced-match and brace-expansion (MIT, Copyright Julian Gruber), and its
+punycode.js (MIT, Copyright Mathias Bynens). NativeBoat
 compiles them into applications that use them, and their notices are
 embedded likewise.
 

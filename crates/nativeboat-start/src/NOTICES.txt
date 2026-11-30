@@ -166,6 +166,10 @@ balanced-match and brace-expansion, bundled in Node.js's minimatch
 Copyright (c) 2013 Julian Gruber
 Licensed under the MIT license, reproduced above.
 
+punycode.js, as bundled with Node.js
+Copyright Mathias Bynens <https://mathiasbynens.be/>
+Licensed under the MIT license, reproduced above.
+
 libuv error codes, names and messages, Windows error translation and
 operating-system queries and Windows filesystem operations, as bundled with Node.js
 Copyright (c) 2015-present libuv project contributors.
