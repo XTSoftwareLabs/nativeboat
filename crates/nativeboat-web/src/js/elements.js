@@ -1573,22 +1573,25 @@ const rebaseSheetURLs = (text, base) =>
 // The font files a sheet's `@font-face` rules name, from the service worker,
 // for the page to load when it applies the sheet.
 const fetchSheetFonts = (text) => {
-  const urls = new Set();
-  for (const [, block] of text.matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
-    for (const [, , value] of block.matchAll(/url\(\s*(['"]?)([^'")]*)\1\s*\)/g)) {
-      if (/^https?:/i.test(value)) urls.add(value);
+  // Each rule's sources are tried in order until one loads, as browsers
+  // stop at the first font they can use.
+  const fetchFirst = async (urls) => {
+    for (const url of urls) {
+      try {
+        const response = await serviceWorkerFetch(new Request(url));
+        if (response && response.ok) {
+          page.addFontData(url, new Uint8Array(await response.arrayBuffer()));
+          return;
+        }
+      } catch {}
     }
+  };
+  const rules = [];
+  for (const [, block] of text.matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
+    const urls = [...block.matchAll(/url\(\s*(['"]?)([^'")]*)\1\s*\)/g)].map(([, , value]) => value).filter((value) => /^https?:/i.test(value));
+    if (urls.length) rules.push(fetchFirst(urls));
   }
-  return Promise.all(
-    [...urls].map((url) =>
-      serviceWorkerFetch(new Request(url))
-        .then((response) => (response && response.ok ? response.arrayBuffer() : null))
-        .then((buffer) => {
-          if (buffer) page.addFontData(url, new Uint8Array(buffer));
-        })
-        .catch(() => {}),
-    ),
-  );
+  return Promise.all(rules);
 };
 const linkEvents = (link) => {
   const rel = (link.getAttribute('rel') || '').toLowerCase().split(/\s+/);
