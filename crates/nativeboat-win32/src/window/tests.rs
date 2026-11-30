@@ -2180,6 +2180,17 @@ fn child_windows_leave_holes_for_what_covers_them() {
     set_child_holes(child, &[]);
     assert_eq!(inside(15.0, 15.0).0, ERROR);
     set_child_holes(child, &[]);
+    // Shown only at some rectangles, less its holes.
+    set_child_region(
+        child,
+        Some(&[(0.0, 0.0, 40.0, 40.0)]),
+        &[(10.0, 10.0, 10.0, 10.0)],
+    );
+    assert!(inside(5.0, 5.0).1);
+    assert!(!inside(15.0, 15.0).1);
+    assert!(!inside(60.0, 20.0).1);
+    set_child_region(child, None, &[]);
+    assert_eq!(inside(60.0, 20.0).0, ERROR);
     destroy(child);
     destroy(parent);
 }

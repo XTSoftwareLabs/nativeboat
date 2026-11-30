@@ -388,9 +388,29 @@ impl PageWindow {
                 // Where the page paints above the frame, its window leaves
                 // a hole the page shows through and takes the input of; a
                 // frame's page paints over what shows behind its element.
-                nativeboat_win32::set_child_holes(frame.window, &self.page.frame_covers(node));
                 frame.page.set_base(Some(self.page.frame_backdrop(node)));
                 frame.render();
+                // A frame whose document paints no background shows only
+                // where it paints, and where its own frames are.
+                let shown = frame.page.painted_areas().map(|mut areas| {
+                    let inner: Vec<_> = frame
+                        .frames
+                        .borrow()
+                        .iter()
+                        .map(|(inner, _)| *inner)
+                        .collect();
+                    areas.extend(
+                        inner
+                            .into_iter()
+                            .filter_map(|inner| frame.page.frame_rect(inner)),
+                    );
+                    areas
+                });
+                nativeboat_win32::set_child_region(
+                    frame.window,
+                    shown.as_deref(),
+                    &self.page.frame_covers(node),
+                );
             }
         }
     }

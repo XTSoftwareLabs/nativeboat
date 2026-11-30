@@ -3801,3 +3801,30 @@ fn frame_covers_are_what_paints_after_the_frame_over_it() {
         .frame_covers(frame, Rect::new(30.0, 0.0, 100.0, 40.0));
     assert_eq!(covers, [Rect::new(30.0, 20.0, 30.0, 20.0)]);
 }
+
+/// A document without a background paints only its boxes, which alone a
+/// frame shows; the boxes on one row that touch are one; one with a
+/// background paints all of it.
+#[test]
+fn painted_areas_are_what_a_transparent_document_paints() {
+    let page = render(
+        "<div id=a></div><div id=b></div><div id=c></div>",
+        "body{margin:0} div{position:absolute;height:10px} #a{left:0;top:0;width:20px;background:red} #b{left:20px;top:0;width:20px;background:red} #c{left:5px;top:50px;width:10px;height:10px;border:1px solid red}",
+    );
+    let areas = page
+        .scene
+        .painted_areas(Rect::new(0.0, 0.0, 200.0, 100.0))
+        .unwrap();
+    assert_eq!(
+        areas,
+        [
+            Rect::new(0.0, 0.0, 40.0, 10.0),
+            Rect::new(5.0, 50.0, 12.0, 12.0)
+        ]
+    );
+    let page = render("<div></div>", "body{margin:0;background:white}");
+    assert_eq!(
+        page.scene.painted_areas(Rect::new(0.0, 0.0, 200.0, 100.0)),
+        None
+    );
+}
