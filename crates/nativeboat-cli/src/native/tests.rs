@@ -6649,6 +6649,10 @@ setMaxListeners(1, c);
 c.on('ready', () => {});
 c.removeAllListeners('ready');
 out.push(c.listenerCount('ready'));
+const signal = new AbortController().signal;
+out.push(getMaxListeners(signal));
+setMaxListeners(3, signal);
+out.push(getMaxListeners(signal));
 const nl = [];
 e.on('newListener', (name) => nl.push(String(name)));
 e.on('removeListener', (name) => nl.push(`-${String(name)}`));
@@ -6706,6 +6710,8 @@ ready custom true
 10
 1
 0
+10
+3
 removeListener,z,-z
 1,2
 once rejected rejected
