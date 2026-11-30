@@ -476,3 +476,20 @@ fn grayscale_glyphs_are_smoothed_as_skia_has_directwrite_smooth_them() {
         DeleteDC(dc);
     }
 }
+
+/// The system's fonts list each face once, by family, full name and
+/// style, without vertical faces.
+#[test]
+fn local_fonts_list_installed_faces() {
+    let fonts = local_fonts();
+    assert!(
+        fonts.iter().any(|font| font.family == "Arial"
+            && font.full_name == "Arial"
+            && font.style == "Regular"),
+        "{fonts:?}"
+    );
+    assert!(fonts.iter().all(|font| !font.family.starts_with('@')));
+    let mut unique = fonts.clone();
+    unique.dedup();
+    assert_eq!(unique.len(), fonts.len());
+}

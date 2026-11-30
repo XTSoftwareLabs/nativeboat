@@ -482,6 +482,73 @@ unsafe extern "system" fn found(
     0
 }
 
+/// A font installed on the system: its family, full name and style.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LocalFont {
+    /// The family, as `font-family` names it.
+    pub family: String,
+    /// The face's full name, as "Segoe UI Bold".
+    pub full_name: String,
+    /// The style within the family, as "Bold".
+    pub style: String,
+}
+
+unsafe extern "system" fn listed(
+    font: *const LOGFONTW,
+    _: *const TEXTMETRICW,
+    _: u32,
+    list: LPARAM,
+) -> i32 {
+    let text = |units: &[u16]| {
+        let end = units
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(units.len());
+        String::from_utf16_lossy(&units[..end])
+    };
+    // SAFETY: EnumFontFamiliesExW passes an ENUMLOGFONTEXW for each face,
+    // and `local_fonts` a pointer to a live list.
+    unsafe {
+        let face = &*font.cast::<ENUMLOGFONTEXW>();
+        let family = text(&face.elfLogFont.lfFaceName);
+        // Vertical faces, named `@Family`, are not families of their own.
+        if !family.is_empty() && !family.starts_with('@') {
+            (*(list as *mut Vec<LocalFont>)).push(LocalFont {
+                family,
+                full_name: text(&face.elfFullName),
+                style: text(&face.elfStyle),
+            });
+        }
+    }
+    1
+}
+
+/// The fonts installed on the system, each face once, as
+/// `window.queryLocalFonts()` lists them.
+pub fn local_fonts() -> Vec<LocalFont> {
+    let logfont = LOGFONTW {
+        lfCharSet: DEFAULT_CHARSET,
+        ..LOGFONTW::default()
+    };
+    let mut fonts: Vec<LocalFont> = Vec::new();
+    // SAFETY: the screen DC is released before returning; the callback
+    // only pushes onto `fonts`, which outlives the call.
+    unsafe {
+        let dc = GetDC(core::ptr::null_mut());
+        EnumFontFamiliesExW(
+            dc,
+            &logfont,
+            Some(listed),
+            &mut fonts as *mut Vec<LocalFont> as LPARAM,
+            0,
+        );
+        ReleaseDC(core::ptr::null_mut(), dc);
+    }
+    fonts.sort();
+    fonts.dedup();
+    fonts
+}
+
 /// Whether a font family is installed.
 fn installed(family: &str) -> bool {
     if let Some(known) = INSTALLED.with_borrow(|cache| cache.get(family).copied()) {

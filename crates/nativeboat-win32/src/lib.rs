@@ -98,7 +98,10 @@ pub use dwrite::unpack_font;
 pub use event_loop::{
     Waker, dispatch, quit, register_hotkey, run, set_handler, take_handler, unregister_hotkey,
 };
-pub use fonts::{GdiMeasurer, follow_chromium, follow_locale, register_font, register_font_face};
+pub use fonts::{
+    GdiMeasurer, LocalFont, follow_chromium, follow_locale, local_fonts, register_font,
+    register_font_face,
+};
 pub use menu::{
     Accelerator, MenuItem, MenuKind, edit_command, menu_modifiers, popup_menu,
     set_ignore_menu_shortcuts, set_menu,

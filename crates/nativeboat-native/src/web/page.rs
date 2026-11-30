@@ -108,6 +108,11 @@ pub trait Page {
     /// Keeps the bytes of the font file at a URL that the page got as a
     /// service worker answered, for the `@font-face` rules that name it.
     fn add_font_data(&self, _url: &str, _bytes: &[u8]) {}
+    /// The fonts installed on the system, as `(family, full name, style)`,
+    /// for `window.queryLocalFonts()`.
+    fn local_fonts(&self) -> Vec<(String, String, String)> {
+        Vec::new()
+    }
     /// Where the media at a URL comes from, for a `<video>` or `<audio>`
     /// element to read; `None` when it cannot be read.
     fn media_source(&self, _url: &str) -> Option<MediaSource> {
@@ -574,6 +579,17 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
         } else {
             Value::Object(realm.array(wanted.iter().map(|url| Value::str(url)).collect()))
         })
+    }),
+    ("localFonts", |page, realm, _| {
+        let fonts = page
+            .local_fonts()
+            .into_iter()
+            .map(|(family, full_name, style)| {
+                let entry = [family, full_name, style].map(|text| Value::str(&text));
+                Value::Object(realm.array(entry.into()))
+            })
+            .collect();
+        Ok(Value::Object(realm.array(fonts)))
     }),
     ("addFontData", |page, realm, args| {
         let url = text(realm, args, 0)?;
