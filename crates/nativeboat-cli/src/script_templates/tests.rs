@@ -106,7 +106,8 @@ fn functions_run_from_their_source_compile_as_themselves() {
     scanning(false);
     assert_eq!(count(), before + 1);
     let (_, path) = named_scripts(root).pop().unwrap();
-    assert_eq!(path.extension().unwrap(), "mts");
+    // As the source's own extension: `.ts` allows `<T>() => {}`.
+    assert_eq!(path.extension().unwrap(), "ts");
     let module = source(&path).unwrap();
     assert!(
         module

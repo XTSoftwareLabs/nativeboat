@@ -883,7 +883,8 @@ fn inline_module_scripts_run_functions_from_their_source() {
         (
             "preloads.ts",
             "function report(data: { value: string }): void {\n\
-               api.send('ran', data.value + ' ' + typeof __import);\n\
+               const same = <T>(value: T): T => value;\n\
+               api.send('ran', same(data.value) + ' ' + typeof __import);\n\
              }\n\
              export const preloadScript = (value: string) => `\n\
                const __import = (x) => import(x);\n\

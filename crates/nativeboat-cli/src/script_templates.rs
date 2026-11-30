@@ -37,8 +37,10 @@ struct Template {
     quasis: Vec<String>,
     /// The script, with each substitution read from `__nbHoles`.
     body: String,
-    /// Whether the script holds a TypeScript source's functions.
-    typescript: bool,
+    /// The extension of its module: a TypeScript source's own when it holds
+    /// that source's functions, whose syntax depends on it (`<T>() => {}`
+    /// is reserved in `.mts` files).
+    extension: &'static str,
 }
 
 thread_local! {
@@ -90,7 +92,7 @@ pub(crate) fn scan(path: &Path, text: &str) {
     let mut finder = Finder {
         text,
         functions: functions.found,
-        typescript: source_type.is_typescript(),
+        extension: typescript_extension(path),
         only_functions: !makes_scripts,
         found: Vec::new(),
     };
@@ -143,10 +145,22 @@ impl<'a> Visit<'a> for Functions<'_> {
     }
 }
 
+/// The module extension for functions from a TypeScript source, if it is
+/// one.
+fn typescript_extension(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()? {
+        "ts" | "cts" => Some("ts"),
+        "mts" => Some("mts"),
+        "tsx" => Some("tsx"),
+        _ => None,
+    }
+}
+
 struct Finder<'s> {
     text: &'s str,
     functions: HashMap<String, String>,
-    typescript: bool,
+    /// [`typescript_extension`] of the source.
+    extension: Option<&'static str>,
     /// Whether only templates that run functions count: the source makes
     /// no script elements.
     only_functions: bool,
@@ -196,7 +210,10 @@ impl<'a> Visit<'a> for Finder<'_> {
             self.found.push(Template {
                 quasis,
                 body,
-                typescript: runs && self.typescript,
+                extension: match self.extension {
+                    Some(extension) if runs => extension,
+                    _ => "mjs",
+                },
             });
         }
         walk::walk_template_literal(self, literal);
@@ -356,12 +373,11 @@ fn module_text(template: &Template) -> String {
 /// The virtual path of template `index` in a project: a TypeScript module
 /// when it holds a TypeScript source's functions.
 fn path(root: &Path, index: usize) -> PathBuf {
-    let typescript = TEMPLATES.with_borrow(|templates| {
+    let extension = TEMPLATES.with_borrow(|templates| {
         templates
             .get(index)
-            .is_some_and(|template| template.typescript)
+            .map_or("mjs", |template| template.extension)
     });
-    let extension = if typescript { "mts" } else { "mjs" };
     root.join(format!(
         ".nativeboat/generated/script-template-{index}.{extension}"
     ))
@@ -383,12 +399,11 @@ pub(crate) fn named_scripts(root: &Path) -> Vec<(String, PathBuf)> {
 /// The module source of a template's virtual path.
 pub(crate) fn source(path: &Path) -> Option<ModuleSource> {
     let name = path.file_name()?.to_str()?;
-    let stem = name.strip_prefix("script-template-")?;
-    let index: usize = stem
-        .strip_suffix(".mjs")
-        .or_else(|| stem.strip_suffix(".mts"))?
-        .parse()
-        .ok()?;
+    let (stem, extension) = name.strip_prefix("script-template-")?.split_once('.')?;
+    if !["mjs", "ts", "mts", "tsx"].contains(&extension) {
+        return None;
+    }
+    let index: usize = stem.parse().ok()?;
     if !path.parent()?.ends_with(".nativeboat/generated") {
         return None;
     }
