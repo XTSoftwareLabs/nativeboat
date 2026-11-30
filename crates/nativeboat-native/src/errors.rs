@@ -80,7 +80,9 @@ fn constructor(realm: &Realm, name: &str, length: u32, prototype: &Object, form:
 /// V8's stack trace interface: errors get a lazy `stack` accessor, and
 /// `Error.captureStackTrace` gives one to any object. Compiled code has no
 /// source positions, so a stack holds only its header line, `name: message`
-/// as the error reads when the stack is first read.
+/// as the error reads when the stack is first read; with calls profiled
+/// (`NATIVEBOAT_PROFILE_CALLS`), the sites of the calls in progress when the
+/// error was made follow it as frames.
 fn install_stack(realm: &mut Realm, base: &Object) {
     let get = realm.function("get stack", 0, false, |realm, this, _| {
         let Value::Object(object) = &this else {
@@ -112,6 +114,35 @@ fn install_stack(realm: &mut Realm, base: &Object) {
 
 /// Gives an object V8's lazy `stack` accessor.
 pub(crate) fn capture_stack(realm: &Realm, object: &Object) {
+    let frames = realm
+        .call_profile
+        .as_ref()
+        .map(|profile| profile.frames(10))
+        .filter(|frames| !frames.is_empty());
+    if let (Some(frames), Some((_, set))) = (frames, &realm.error_stack) {
+        let get = realm.function("get stack", 0, false, move |realm, this, _| {
+            let Value::Object(object) = &this else {
+                return Ok(Value::Undefined);
+            };
+            let header = crate::builtins::error_to_string(realm, this.clone(), &[])?;
+            let header = ops::to_string(realm, &header)?.to_rust_lossy();
+            let stack = Value::str(&format!("{header}{frames}"));
+            object.define(Key::name("stack"), Property::hidden(stack.clone()));
+            Ok(stack)
+        });
+        object.define(
+            Key::name("stack"),
+            Property {
+                slot: Slot::Accessor {
+                    get: Some(get),
+                    set: Some(set.clone()),
+                },
+                enumerable: false,
+                configurable: true,
+            },
+        );
+        return;
+    }
     if let Some((get, set)) = &realm.error_stack {
         object.define(
             Key::name("stack"),

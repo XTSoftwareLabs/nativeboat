@@ -77,6 +77,17 @@ impl CallProfile {
         self.open.push(site.to_owned());
     }
 
+    /// The sites of the calls in progress as stack frames, innermost
+    /// first, at most `count` of them: V8's `\n    at site` lines.
+    pub fn frames(&self, count: usize) -> String {
+        self.open
+            .iter()
+            .rev()
+            .take(count)
+            .map(|site| format!("\n    at {site}"))
+            .collect()
+    }
+
     /// The sites of the calls in progress, innermost first, at most
     /// `count` of them, as `a < b < c`.
     pub fn calls_in_progress(&self, count: usize) -> String {
