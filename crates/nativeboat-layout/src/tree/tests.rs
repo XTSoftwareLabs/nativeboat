@@ -1175,6 +1175,7 @@ fn generated_content_needs_items() {
         fixed_table: false,
         text_line: None,
         compressed: None,
+        intrinsic_limits: [None, None],
     });
     tree.cache_clear(taffy::NodeId::from(0usize));
 }
