@@ -2121,6 +2121,19 @@ const globals = {
   matchMedia,
   getComputedStyle,
   getSelection: () => selection,
+  // The Local Font Access API: the system's fonts, as FontData, sorted by
+  // their PostScript names as Chromium sorts them.
+  queryLocalFonts: () =>
+    Promise.resolve(
+      page
+        .localFonts()
+        .map(([family, fullName, style]) => {
+          const postscriptName = fullName.replace(/[^\x21-\x7e]/g, '').replace(/[[\](){}<>/%]/g, '');
+          const blob = () => Promise.reject(new DOMException('Font data cannot be read.', 'NotSupportedError'));
+          return Object.freeze({ family, fullName, postscriptName, style, blob });
+        })
+        .sort((a, b) => (a.postscriptName < b.postscriptName ? -1 : a.postscriptName > b.postscriptName ? 1 : 0)),
+    ),
   find: (string, caseSensitive = false, backwards = false, wrapAround = false, wholeWord = false) =>
     findText(string, !!caseSensitive, !!backwards, !!wrapAround, !!wholeWord),
   reportError: (error) => host.report(error, false),

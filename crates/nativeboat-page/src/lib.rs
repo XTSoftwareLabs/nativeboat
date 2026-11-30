@@ -1842,6 +1842,12 @@ impl Page for DocumentPage {
     fn image_size(&self, url: &str) -> Option<(f32, f32)> {
         self.image_size_of(url)
     }
+    fn local_fonts(&self) -> Vec<(String, String, String)> {
+        nativeboat_win32::local_fonts()
+            .into_iter()
+            .map(|font| (font.family, font.full_name, font.style))
+            .collect()
+    }
     fn add_font_data(&self, url: &str, bytes: &[u8]) {
         self.font_data
             .borrow_mut()
