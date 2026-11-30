@@ -1,5 +1,9 @@
 {
   "publish": null,
+  "steps": [
+    "npm run download-builtin-extensions",
+    "node -e \"const fs = require('fs'); const from = '.build/builtInExtensions'; for (const name of fs.readdirSync(from)) fs.cpSync(from + '/' + name, 'extensions/' + name, { recursive: true });\""
+  ],
   "plugins": [
     "extensions/*",
     "!extensions/vscode-api-tests",
@@ -23,6 +27,8 @@
   "forks": [
     "extensions/markdown-language-features/node_modules/vscode-markdown-languageserver/dist/node/workerMain",
     "extensions/node_modules/typescript/lib/tsserver.js",
-    "extensions/ipynb/out/notebookSerializerWorker.js"
+    "extensions/ipynb/out/notebookSerializerWorker.js",
+    "extensions/ms-vscode.js-debug/src/hash.js",
+    "extensions/ms-vscode.js-debug/src/renameWorker.js"
   ]
 }
