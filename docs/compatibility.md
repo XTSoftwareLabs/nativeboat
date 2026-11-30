@@ -88,7 +88,7 @@ It does not build for macOS or Linux.
 | Module | Support | Notes |
 | --- | --- | --- |
 | `fs`, `path`, `os`, `events`, `buffer`, `util`, `url` | Supported | |
-| `process`, `assert`, `querystring`, `string_decoder` | Supported | |
+| `process`, `assert`, `querystring`, `string_decoder`, `punycode` | Supported | |
 | `timers`, `stream`, `stream/web`, `readline` | Supported | |
 | `http`, `console`, `diagnostics_channel` | Supported | |
 | `original-fs` | Supported | the same as `fs`, as compiled applications have no ASAR archives |
@@ -154,6 +154,7 @@ implemented natively, so they work without their addon:
 | Clipboard API | Partial | `readText`, `writeText`, `read`, `write` and `ClipboardItem` work as in Chromium for text and HTML; images and other formats are not read or written |
 | Web notifications | Partial | shown as notification area balloons, which Windows shows as banners, with their icons; `show`, `click`, `close` and `error` events fire; actions are not available |
 | `document.execCommand` | Partial | `copy`, `cut`, `paste`, `undo`, `redo`, `selectAll`, `insertText`, `insertParagraph`, `insertLineBreak`, `delete` and `forwardDelete` are supported; other commands are not available |
+| `window.find` | Supported | finds and selects text as Chromium does, scrolling it into view |
 | WebGL | Not supported | |
 | Service Workers | Partial | registered workers install and activate at once; their `fetch` event answers the `fetch()` calls, images and linked style sheets of the pages they control, not their scripts, fonts or navigations; caches live in memory |
 | IndexedDB | Partial | databases, object stores, indexes, key ranges, cursors and transactions in pages, saved in the application's data folder after each transaction that changes them; not available in workers |
