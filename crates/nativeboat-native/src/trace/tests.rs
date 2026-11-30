@@ -37,7 +37,11 @@ fn thrown_values_are_described_without_running_scripts() {
             configurable: true,
         },
     );
-    assert_eq!(describe_thrown(&crate::Value::Object(object)), ": ");
+    // Without a name or message, its constructor and keys show what it is.
+    assert_eq!(
+        describe_thrown(&crate::Value::Object(object)),
+        "Object object {message}"
+    );
     // Tracing is off unless asked for; the result is read once.
     // SAFETY: no other test reads or writes this variable.
     unsafe { std::env::remove_var("NATIVEBOAT_TRACE_THROWS") };

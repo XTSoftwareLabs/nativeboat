@@ -161,7 +161,28 @@ pub(crate) fn describe_thrown(value: &crate::Value) -> String {
                 }
                 None
             };
-            format!("{}: {}", text(lookup("name")), text(lookup("message")))
+            let (name, message) = (text(lookup("name")), text(lookup("message")));
+            if !name.is_empty() || !message.is_empty() {
+                return format!("{name}: {message}");
+            }
+            let constructor = match lookup("constructor").map(|property| property.slot) {
+                Some(crate::object::Slot::Data {
+                    value: crate::Value::Object(constructor),
+                    ..
+                }) => text(constructor.own_property(&crate::Key::name("name"))),
+                _ => String::new(),
+            };
+            let keys: Vec<String> = object
+                .own_keys()
+                .into_iter()
+                .filter_map(|key| match key {
+                    crate::Key::Index(index) => Some(index.to_string()),
+                    crate::Key::String(name) => Some(name.to_rust_lossy()),
+                    _ => None,
+                })
+                .take(8)
+                .collect();
+            format!("{constructor} object {{{}}}", keys.join(", "))
         }
         crate::Value::String(text) => format!("string {:?}", text.to_rust_lossy()),
         other => format!("{other:?}"),
