@@ -902,16 +902,17 @@ fn sub_frame(realm: &mut Realm, window: Window, name: &str, top: &Value) -> Obje
     define(realm, &frame, "findInFrame", 2, move |realm, this, args| {
         let text = ops::to_string(realm, &arg(args, 0))?.to_rust_lossy();
         let options = arg(args, 1);
-        let flag = |realm: &mut Realm, key: &str, default: bool| -> Result<bool, crate::Thrown> {
-            if !matches!(options, Value::Object(_)) {
-                return Ok(default);
-            }
-            let value = ops::get_named(realm, &options, key)?;
-            Ok(match value {
-                Value::Undefined => default,
-                value => ops::to_boolean(&value),
-            })
-        };
+        let flag =
+            |realm: &mut Realm, key: &'static str, default: bool| -> Result<bool, crate::Thrown> {
+                if !matches!(options, Value::Object(_)) {
+                    return Ok(default);
+                }
+                let value = ops::get_named(realm, &options, key)?;
+                Ok(match value {
+                    Value::Undefined => default,
+                    value => ops::to_boolean(&value),
+                })
+            };
         let forward = flag(realm, "forward", true)?;
         let next = flag(realm, "findNext", false)?;
         let request = FrameRequest::Find {
