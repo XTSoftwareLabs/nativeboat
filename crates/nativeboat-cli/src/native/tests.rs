@@ -2314,6 +2314,36 @@ fn builds_native_url_search_params_from_node_source() {
     }));
 }
 
+/// Node's deprecated but present `punycode` built-in, which packages such
+/// as VS Code's language detection still require.
+#[test]
+fn builds_node_punycode_from_nodes_own_library_source() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-punycode","main":"main.cjs","devDependencies":{"electron":"42"}}"#,
+        ),
+        (
+            "main.cjs",
+            "'use strict';\n\
+             const punycode = require('punycode');\n\
+             console.log([punycode.version, punycode.encode('ma\u{f1}ana'), punycode.decode('maana-pta'),\n\
+               punycode.toASCII('ma\u{f1}ana.com'), punycode.toUnicode('xn--maana-pta.com'),\n\
+               punycode.ucs2.decode('\u{2603}').join(), require('node:punycode') === punycode].join('|'));",
+        ),
+    ]);
+    let (code, out, err) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let executed = Command::new(fixture.path("native-output/native-punycode.exe"))
+        .output()
+        .unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8(executed.stdout).unwrap(),
+        "2.1.0|maana-pta|ma\u{f1}ana|xn--maana-pta.com|ma\u{f1}ana.com|9731|true\n"
+    );
+}
+
 #[test]
 fn builds_node_querystring_from_nodes_own_library_source() {
     let fixture = Fixture::new(&[

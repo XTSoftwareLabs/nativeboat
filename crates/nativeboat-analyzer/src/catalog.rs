@@ -565,6 +565,7 @@ pub fn node(module: &str) -> Feature {
         | "url"
         | "process"
         | "assert"
+        | "punycode"
         | "querystring"
         | "string_decoder"
         | "timers"
