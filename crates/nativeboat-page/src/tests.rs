@@ -812,14 +812,13 @@ fn container_pages_restyle_pseudo_elements_from_their_rules() {
         "<style>body { margin: 0 } #box { container-type: inline-size; width: 100px }         #box::before { content: ''; display: block; height: 5px }         #box.tall::before { height: 15px }         @container (max-width: 150px) { #box::before { width: 10px } }</style>         <div id='box'><div id='after'>x</div></div>",
     );
     let id = |name| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let boxed = id("box");
     assert_eq!(page.rect(id("after")).unwrap().y, 5.0);
     dom.borrow_mut()
-        .set_attribute(id("box"), "class", "tall")
+        .set_attribute(boxed, "class", "tall")
         .unwrap();
     assert_eq!(page.rect(id("after")).unwrap().y, 15.0);
-    dom.borrow_mut()
-        .set_attribute(id("box"), "class", "")
-        .unwrap();
+    dom.borrow_mut().set_attribute(boxed, "class", "").unwrap();
     assert_eq!(page.rect(id("after")).unwrap().y, 5.0);
 }
 
