@@ -6325,6 +6325,24 @@ fn native_arguments_follow_windows_launch_quoting_without_an_entry_script() {
     }
 }
 
+/// Without an `electron` package, as in VS Code, which downloads Electron
+/// itself, the version is the one `.npmrc` builds native modules for.
+#[test]
+fn electron_versions_come_from_the_package_or_npmrc() {
+    let fixture = Fixture::new(&[(
+        ".npmrc",
+        "disturl=\"https://electronjs.org/headers\"\ntarget=\"43.8.3\"\nruntime=\"electron\"\n",
+    )]);
+    assert_eq!(electron_version(fixture.root()).as_deref(), Some("43.8.3"));
+    fixture.write(
+        "node_modules/electron/package.json",
+        br#"{"name":"electron","version":"42.1.0"}"#,
+    );
+    assert_eq!(electron_version(fixture.root()).as_deref(), Some("42.1.0"));
+    let node = Fixture::new(&[(".npmrc", "target=22.0.0\nruntime=node\n")]);
+    assert_eq!(electron_version(node.root()), None);
+}
+
 #[test]
 fn native_process_exit_codes_streams_warnings_and_electron_metadata() {
     let fixture = app(r#"process.stdout.write('out:');
@@ -6332,7 +6350,7 @@ process.stdout.write('\u00e9', 'latin1');
 process.stdout.write(new Uint8Array([10]));
 process.stderr.write('err\n');
 const directory = process.execPath.slice(0, process.execPath.lastIndexOf('\\') + 1);
-console.log(process.versions.electron, process.type, process.resourcesPath === directory + 'resources');
+console.log(process.versions.electron, process.versions.chrome, process.versions.v8, process.type, process.resourcesPath === directory + 'resources');
 process.emitWarning('careful', { code: 'W1', detail: 'more' });
 process.emitWarning('again');
 process.exitCode = 3;
@@ -6368,7 +6386,7 @@ setTimeout(() => {
         assert_eq!(executed.status.code(), Some(status), "{executed:?}");
         assert_eq!(
             executed.stdout,
-            b"out:\xe9\n42.1.0 browser true\ntimer\n".to_vec()
+            b"out:\xe9\n42.1.0 148.0.0.0 14.8.0.0-electron.0 browser true\ntimer\n".to_vec()
         );
         assert_eq!(String::from_utf8(executed.stderr).unwrap(), warnings(pid));
     }
