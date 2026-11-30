@@ -728,9 +728,9 @@ impl Styles {
         )];
         // The DOM does not change while it is styled: each element's
         // `:has()` answers serve every rule and descendant that asks.
-        let relational = nativeboat_dom::RelationalCache::default();
+        let answers = nativeboat_dom::RelationalCache::default();
         while let Some((node, parent, shown, context, lineage)) = pending.pop() {
-            let element = ElementRef::new(dom, node).remembering(&relational);
+            let element = ElementRef::new(dom, node).remembering(&answers);
             let fields = matches!(dom.local_name(node), Some("input" | "textarea"));
             // List items and summaries show markers that `::marker` styles.
             let marked = matches!(dom.local_name(node), Some("li" | "summary"));
