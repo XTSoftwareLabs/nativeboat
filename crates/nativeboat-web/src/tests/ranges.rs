@@ -267,3 +267,26 @@ fn the_document_tracks_the_selected_range() {
     page.check("getSelection().removeAllRanges();");
     assert_eq!(page.dom.borrow().selection(), None);
 }
+
+/// `window.find` selects the next occurrence of the text after the
+/// selection, across text nodes, case-insensitively unless asked, wrapping
+/// around when asked, and backwards; scripts' text is left out.
+#[test]
+fn window_find_selects_occurrences() {
+    let mut page = fixture(
+        "<p id=a>Hello world</p><script>var world = 1;</script><p id=b>new <b>Wor</b>ld order</p>",
+    );
+    page.check(
+        r#"
+        const found = (...args) => [find(...args), getSelection().toString()];
+        eq(found('world'), [true, 'world'], 'first');
+        eq(found('world'), [true, 'World'], 'across nodes');
+        eq(found('world'), [false, 'World'], 'no more');
+        eq(found('world', false, false, true), [true, 'world'], 'wrapped');
+        eq(found('WORLD', true), [false, 'world'], 'case sensitive');
+        eq(found('world', false, true, true), [true, 'World'], 'backwards wraps');
+        eq(found('or', false, false, true, true), [false, 'World'], 'whole word');
+        eq(found(''), [false, 'World'], 'empty');
+        "#,
+    );
+}
