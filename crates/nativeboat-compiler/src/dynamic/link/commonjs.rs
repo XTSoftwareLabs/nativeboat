@@ -851,7 +851,11 @@ impl<'a> Visit<'a> for Requests<'_> {
         {
             self.allowed.insert(identifier.span);
         }
-        self.note_require_operation(&member.object);
+        // `require.apply(this, arguments)`, as esbuild's require shim calls
+        // it, and `call` and `bind` use the function as a value.
+        if !matches!(member.property.name.as_str(), "apply" | "call" | "bind") {
+            self.note_require_operation(&member.object);
+        }
         if let Expression::Identifier(identifier) = member.object.without_parentheses()
             && self.is(identifier, self.require)
             && member.property.name == "main"

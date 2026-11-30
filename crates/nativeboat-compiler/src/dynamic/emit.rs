@@ -748,7 +748,6 @@ const UNSUPPORTED_PROCESS_MEMBERS: &[&str] = &[
     "mainModule",
     "moduleLoadList",
     "openStdin",
-    "reallyExit",
     "ref",
     "setSourceMapsEnabled",
     "setUncaughtExceptionCaptureCallback",
