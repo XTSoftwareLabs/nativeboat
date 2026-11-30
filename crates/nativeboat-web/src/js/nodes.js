@@ -80,14 +80,25 @@ const startScripts = (node) => {
     }
     for (const [script, url] of modules) {
       let loading;
+      let missing = false;
       try {
         loading = page.loadScript(url);
       } catch (error) {
         loading = Promise.reject(error);
+        missing = true;
       }
+      // A script that is not there fires `error`; one that throws as it
+      // runs reports its error, as uncaught, and still loads.
       Promise.resolve(loading).then(
         () => script.dispatchEvent(new Event('load')),
-        () => script.dispatchEvent(new Event('error')),
+        (error) => {
+          if (missing || (error && error.code === 'ERR_MODULE_NOT_FOUND')) {
+            script.dispatchEvent(new Event('error'));
+            return;
+          }
+          host.report(error, false);
+          script.dispatchEvent(new Event('load'));
+        },
       );
     }
   }, 0);
