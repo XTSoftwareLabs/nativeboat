@@ -1123,7 +1123,7 @@ unsafe fn frame_request(
     use nativeboat_native::app_host::{FrameAnswer, FrameRequest};
     // SAFETY: guaranteed by the caller.
     let windows = unsafe { &*context.cast::<RefCell<Vec<Rc<PageWindow>>>>() };
-    let shows = |page: &Rc<PageWindow>| {
+    let shows = |page: &PageWindow| {
         nativeboat_win32::hwnd(page.window).is_some_and(|hwnd| hwnd as usize == window)
     };
     let page = windows
