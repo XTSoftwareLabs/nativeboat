@@ -237,10 +237,28 @@ fn scrolling_controls_and_resizing_update_the_page() {
         ControlEvent::Select(vec![1, 2]),
         ControlEvent::Value(0.5),
         ControlEvent::Focus,
-        ControlEvent::Blur,
     ] {
         assert!(!fixture.window.handle(&Event::Control { id: 3, event }));
     }
+    // A control that lost the system's focus because the page moved its
+    // focus elsewhere leaves that focus; one still focused loses it.
+    let blur = |id| Event::Control {
+        id,
+        event: ControlEvent::Blur,
+    };
+    assert!(!fixture.window.handle(&blur(3)));
+    let document = fixture.window.page().document().unwrap();
+    let editor = document
+        .borrow()
+        .get_element_by_id(nativeboat_dom::Dom::DOCUMENT, "editor")
+        .unwrap();
+    document
+        .borrow_mut()
+        .set_attribute(editor, "tabindex", "0")
+        .unwrap();
+    document.borrow_mut().set_focus(Some(editor), false);
+    assert_eq!(document.borrow().focused(), Some(editor));
+    assert!(!fixture.window.handle(&blur(u64::from(editor.0))));
     assert!(!fixture.window.handle(&Event::Resized {
         width: 640.0,
         height: 480.0,
