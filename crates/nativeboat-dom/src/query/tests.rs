@@ -369,11 +369,25 @@ fn relational_answers_are_remembered_for_a_pass() {
     assert!(ask(&plain, 1));
     assert!(ask(&plain, 1));
     assert_eq!(asked, 5);
-    assert_eq!(cache.borrow().len(), 3);
+    assert_eq!(cache.answers(), 3);
     // Selectors with `:has()` match as before.
     let list = SelectorList::parse("div:has(> .mark)").unwrap();
     assert!(list.matches(&a));
     assert!(list.matches(&a));
     let other = ElementRef::new(&dom, by_id(&dom, "c")).remembering(&cache);
     assert!(!list.matches(&other));
+    // Ancestor filters come from the parents' filters, as built without one.
+    let deep = by_id(&dom, "b");
+    assert_eq!(
+        ElementRef::new(&dom, deep)
+            .remembering(&cache)
+            .ancestor_filter(),
+        ElementRef::new(&dom, deep).ancestor_filter()
+    );
+    assert_eq!(
+        ElementRef::new(&dom, deep)
+            .remembering(&cache)
+            .ancestor_filter(),
+        ElementRef::new(&dom, deep).ancestor_filter()
+    );
 }
