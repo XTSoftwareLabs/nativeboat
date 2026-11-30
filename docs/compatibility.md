@@ -155,7 +155,7 @@ implemented natively, so they work without their addon:
 | Web notifications | Partial | shown as notification area balloons, which Windows shows as banners, with their icons; `show`, `click`, `close` and `error` events fire; actions are not available |
 | `document.execCommand` | Partial | `copy`, `cut`, `paste`, `undo`, `redo`, `selectAll`, `insertText`, `insertParagraph`, `insertLineBreak`, `delete` and `forwardDelete` are supported; other commands are not available |
 | WebGL | Not supported | |
-| Service Workers | Partial | registered workers install and activate at once; their `fetch` event answers the `fetch()` calls, images and linked style sheets of the pages they control, not their scripts, fonts or navigations; caches live in memory |
+| Service Workers | Partial | registered workers install and activate at once; their `fetch` event answers the `fetch()` calls, images, linked style sheets and those sheets' fonts of the pages they control, not their scripts or navigations; caches live in memory |
 | IndexedDB | Partial | databases, object stores, indexes, key ranges, cursors and transactions in pages, saved in the application's data folder after each transaction that changes them; not available in workers |
 | Web Audio, media devices (camera, microphone) | Not supported | |
 
