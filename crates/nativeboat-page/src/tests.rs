@@ -939,7 +939,9 @@ fn frames_show_behind_and_under_what_their_pages_paint() {
         page.frame_backdrop(frame),
         nativeboat_css::Color::rgb(30, 30, 30)
     );
-    assert_eq!(page.frame_covers(frame), [(10.0, 20.0, 40.0, 10.0)]);
+    // The frame's top margin collapses through its parent, which moves the
+    // cell down with it.
+    assert_eq!(page.frame_covers(frame), [(10.0, 25.0, 40.0, 10.0)]);
     assert!(page.frame_covers(id("cell")).is_empty());
     // Without an ancestor that paints, the page's own base shows.
     let (bare, bare_dom) = super::tests::page("<iframe id=frame></iframe>");
