@@ -186,12 +186,14 @@ fn create(realm: &mut Realm) -> Result<Object, Thrown> {
         },
     );
     let exit = realm.function("exit", 1, false, exit);
+    let really_exit = realm.function("reallyExit", 1, false, really_exit);
     let chdir = realm.function("chdir", 1, false, chdir);
     let binding = realm.function("binding", 1, false, process_binding);
     let emit_warning = realm.function("emitWarning", 4, false, emit_warning);
     let next_tick = realm.function("nextTick", 1, false, next_tick);
     for (name, function) in [
         ("exit", exit),
+        ("reallyExit", really_exit),
         ("chdir", chdir),
         ("binding", binding),
         ("emitWarning", emit_warning),
@@ -428,6 +430,22 @@ fn set_exit_code(realm: &mut Realm, value: &Value) -> Result<(), Thrown> {
 
 /// `process.exit(code)`: records the code, emits `exit`, then ends the
 /// process at once.
+/// `process.reallyExit(code)`: Node's own end of `process.exit()`, which
+/// libraries such as signal-exit wrap: it ends the process at once, without
+/// the `exit` event.
+fn really_exit(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
+    let code = args.first().cloned().unwrap_or_default();
+    if !matches!(code, Value::Undefined) {
+        set_exit_code(realm, &code)?;
+    }
+    crate::trace::exit(&format!(
+        "process.reallyExit({}) called",
+        realm.exit_status()
+    ));
+    platform::exit_process(realm.exit_status() as u32);
+    Ok(Value::Undefined)
+}
+
 fn exit(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
     let code = args.first().cloned().unwrap_or_default();
     if !matches!(code, Value::Undefined) {

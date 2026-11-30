@@ -6343,6 +6343,41 @@ fn electron_versions_come_from_the_package_or_npmrc() {
     assert_eq!(electron_version(node.root()), None);
 }
 
+/// esbuild's require shim calls `require.apply(this, arguments)`, which
+/// loads modules as `require` does, and libraries such as signal-exit wrap
+/// `process.reallyExit`, which ends the process without the `exit` event.
+#[test]
+fn require_shims_and_really_exit_run() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-shim","main":"main.js","devDependencies":{"electron":"44"}}"#,
+        ),
+        (
+            "main.js",
+            "'use strict';\n\
+             const path = require('path');\n\
+             const load = function (name) { return require.apply(this, arguments); };\n\
+             console.log(load('path') === path);\n\
+             const original = process.reallyExit;\n\
+             process.reallyExit = function (code) { console.log('really', code); return original.call(process, code); };\n\
+             process.on('exit', () => console.log('exit event'));\n\
+             process.reallyExit(4);\n\
+             console.log('unreachable');\n",
+        ),
+    ]);
+    let (code, out, err) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let executed = Command::new(fixture.path("native-output/native-shim.exe"))
+        .output()
+        .unwrap();
+    assert_eq!(executed.status.code(), Some(4), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "true\nreally 4\n"
+    );
+}
+
 #[test]
 fn native_process_exit_codes_streams_warnings_and_electron_metadata() {
     let fixture = app(r#"process.stdout.write('out:');

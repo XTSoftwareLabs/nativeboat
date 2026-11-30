@@ -3426,6 +3426,22 @@ fn commonjs_require_passed_as_a_value_loads_named_modules() {
             "{source}: {errors:#?}"
         );
     }
+    // `apply`, `call` and `bind` use it as a value, as esbuild's require
+    // shim calls `require.apply(this, arguments)`.
+    for source in [
+        "'use strict'; module.exports = function () { return require.apply(this, arguments); };",
+        "'use strict'; module.exports = require.call(null, 'x') && require.bind(null);",
+    ] {
+        let module = mixed("entry.cjs", &[("entry.cjs", source)])
+            .unwrap_or_else(|errors| panic!("{source}: {errors:#?}"));
+        assert!(
+            module
+                .warnings()
+                .iter()
+                .any(|warning| warning.message.contains("require is used as a value")),
+            "{source}"
+        );
+    }
 }
 
 #[test]
