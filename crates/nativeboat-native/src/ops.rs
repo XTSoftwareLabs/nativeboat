@@ -600,6 +600,17 @@ pub fn thrown(value: Value) -> Thrown {
     Thrown(value)
 }
 
+/// The exception of a `throw` statement in compiled code, reported when
+/// `NATIVEBOAT_TRACE_THROWS` is set as [`thrown`] does; an object without a
+/// name or message of its own is named as `Error.prototype.toString` reads
+/// it, and with calls profiled the calls in progress follow.
+pub fn thrown_in(realm: &mut Realm, value: Value) -> Thrown {
+    if crate::trace::throws_traced() {
+        crate::trace::thrown_in(realm, &value);
+    }
+    Thrown(value)
+}
+
 /// The first own property for `key` from `start` up its prototype chain,
 /// stopping at a proxy, which answers for itself and its prototypes.
 fn find_through(start: &Object, key: &Key) -> Found {

@@ -1236,7 +1236,9 @@ impl Emitter<'_> {
             }
             Statement::ThrowStatement(statement) => {
                 let value = self.expression(&statement.argument);
-                self.throw(&format!("::nativeboat_native::ops::thrown({value})"))
+                self.throw(&format!(
+                    "{{ let __thrown = {value}; ::nativeboat_native::ops::thrown_in(realm, __thrown) }}"
+                ))
             }
             Statement::WhileStatement(statement) => {
                 let labels = std::mem::take(&mut self.frame().labels);

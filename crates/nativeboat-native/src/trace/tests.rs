@@ -88,3 +88,31 @@ fn call_profiles_count_and_rank_call_sites_by_time() {
     );
     assert_eq!(profile.report(1).lines().count(), 2);
 }
+
+/// A thrown object whose name and message are getters, as Node's
+/// DOMException has them, is also named as `Error.prototype.toString`
+/// reads it.
+#[test]
+fn thrown_objects_are_named_through_their_getters() {
+    let mut realm = crate::Realm::new();
+    let prototype = realm.object();
+    for (key, text) in [("name", "DOMException"), ("message", "gone")] {
+        let get = realm.function(key, 0, false, move |_, _, _| Ok(crate::Value::str(text)));
+        prototype.define(
+            crate::Key::name(key),
+            crate::Property {
+                slot: crate::object::Slot::Accessor {
+                    get: Some(get),
+                    set: None,
+                },
+                enumerable: false,
+                configurable: true,
+            },
+        );
+    }
+    let thrown = crate::Object::new(Some(prototype), crate::object::Kind::Ordinary);
+    let line = thrown_line(&mut realm, &crate::Value::Object(thrown));
+    assert!(line.ends_with("(DOMException: gone)"), "{line}");
+    let error = realm.throw(crate::ErrorKind::Type, "plain").0;
+    assert_eq!(thrown_line(&mut realm, &error), "TypeError: plain");
+}

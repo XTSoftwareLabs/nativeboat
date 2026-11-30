@@ -150,6 +150,37 @@ pub fn thrown(value: &crate::Value) {
     }
 }
 
+/// Reports a thrown value as [`thrown`] does, with what a realm can read of
+/// it: an object without a name or message of its own, as a DOMException
+/// whose getters read them, by `Error.prototype.toString`, and the calls in
+/// progress when calls are profiled.
+pub(crate) fn thrown_in(realm: &mut crate::Realm, value: &crate::Value) {
+    let line = thrown_line(realm, value);
+    platform::write_stderr(&format!(
+        "nativeboat: thrown {line}
+"
+    ));
+    if let Some(profile) = &realm.call_profile {
+        platform::write_stderr(&format!(
+            "nativeboat:   in {}
+",
+            profile.calls_in_progress(8)
+        ));
+    }
+}
+
+/// What [`thrown_in`] reports of a thrown value.
+fn thrown_line(realm: &mut crate::Realm, value: &crate::Value) -> String {
+    let line = describe_thrown(value);
+    if line.contains(" object {")
+        && let Ok(text) = crate::builtins::error_to_string(realm, value.clone(), &[])
+        && let Ok(text) = crate::ops::to_string(realm, &text)
+    {
+        return format!("{line} ({})", text.to_rust_lossy());
+    }
+    line
+}
+
 /// A thrown value as [`thrown`] reports it.
 pub(crate) fn describe_thrown(value: &crate::Value) -> String {
     let text = |value: Option<crate::Property>| match value.map(|property| property.slot) {
