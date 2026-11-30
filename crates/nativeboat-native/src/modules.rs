@@ -1610,14 +1610,20 @@ fn range(realm: &mut Realm, args: &[Value]) -> Result<Thrown, Thrown> {
 }
 
 /// `require(request)` for a request the build did not resolve: a computed
-/// path, or a name only the running program can serve. As Node routes every
+/// path, or a name only the running program can serve. A path that names a
+/// module the build compiled loads it. Otherwise, as Node routes every
 /// `require` through `Module._load`, a program that links the `module`
 /// library has its `Module._load` called with a parent module whose
 /// `filename` is `parent`, so a loader the program installs there serves
-/// the request; the library's own `_load` loads compiled entries by path.
-/// Without the library, compiled entries are loaded directly.
+/// the request (as VS Code's extension host serves `vscode`).
 pub fn require_unlinked(realm: &mut Realm, request: &Value, parent: &Value) -> Completion {
     let request = Value::String(ops::to_string(realm, request)?);
+    // A module the build compiled for the path comes first: it has no file
+    // for `Module._load` to find, as a bundle's chunks the build compiled
+    // for its computed requires have none.
+    if let Some(exports) = load_compiled(realm, &request, parent)? {
+        return Ok(exports);
+    }
     let module = match realm.node_library {
         Some(require) => require(realm, "module")?,
         None => Value::Undefined,
@@ -1638,10 +1644,7 @@ pub fn require_unlinked(realm: &mut Realm, request: &Value, parent: &Value) -> C
             &[request, Value::Object(parent_module), Value::Boolean(false)],
         );
     }
-    match load_compiled(realm, &request, parent)? {
-        Some(exports) => Ok(exports),
-        None => Err(module_not_found(realm, &request)),
-    }
+    Err(module_not_found(realm, &request))
 }
 
 /// The `require` of a module's `createRequire(import.meta.url)` that the
