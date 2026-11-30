@@ -6372,7 +6372,10 @@ fn require_shims_and_really_exit_run() {
         .output()
         .unwrap();
     assert_eq!(executed.status.code(), Some(4), "{executed:?}");
-    assert_eq!(String::from_utf8_lossy(&executed.stdout), "true\nreally 4\n");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "true\nreally 4\n"
+    );
 }
 
 #[test]
