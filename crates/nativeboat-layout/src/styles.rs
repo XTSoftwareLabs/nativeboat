@@ -885,13 +885,14 @@ impl Styles {
                     }
                 }
             };
-            styles.retained.insert(node, Rc::new(key));
+            let key = Rc::new(key);
+            styles.retained.insert(node, key.clone());
             if node == root {
                 environment.root_font_size = style.font_size.0;
                 styles.environment = environment;
             }
             if with_pseudo {
-                for pseudo in parts {
+                for (index, pseudo) in parts.into_iter().enumerate() {
                     let computed = if conditional {
                         // A pseudo-element's query container may be its own
                         // element, whose size can change while its style
@@ -916,8 +917,20 @@ impl Styles {
                             Self::query_container(dom, &styles.elements, node, name)
                         };
                         let part = Some((&pseudo, 0));
+                        // The rules outside `@container` rules the element
+                        // matched for it hold; only those in them are matched
+                        // again.
+                        let local = key
+                            .matched
+                            .pseudo
+                            .iter()
+                            .find(|(known, _)| *known == pseudo_key(&pseudo))
+                            .map(|(_, matched)| matched.clone())
+                            .unwrap_or_else(|| rules.matching_local(&element, part));
+                        let relational =
+                            key.relational.get(index + 1).map_or(&[][..], Vec::as_slice);
                         let matched = merge_matches(
-                            &rules.matching(&element, part),
+                            &merge_matches(&local, relational),
                             &rules.matching_conditional(&element, part, &container),
                         );
                         rules

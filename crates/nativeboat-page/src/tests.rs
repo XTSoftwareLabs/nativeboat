@@ -804,6 +804,25 @@ fn container_rules_style_pseudo_elements_of_their_containers() {
     assert_eq!(page.rect(id("after")).unwrap().y, 25.0);
 }
 
+/// A pseudo-element of a page with container rules keeps the rules outside
+/// them its element matched, and follows them as the element changes.
+#[test]
+fn container_pages_restyle_pseudo_elements_from_their_rules() {
+    let (page, dom) = page(
+        "<style>body { margin: 0 } #box { container-type: inline-size; width: 100px }         #box::before { content: ''; display: block; height: 5px }         #box.tall::before { height: 15px }         @container (max-width: 150px) { #box::before { width: 10px } }</style>         <div id='box'><div id='after'>x</div></div>",
+    );
+    let id = |name| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    assert_eq!(page.rect(id("after")).unwrap().y, 5.0);
+    dom.borrow_mut()
+        .set_attribute(id("box"), "class", "tall")
+        .unwrap();
+    assert_eq!(page.rect(id("after")).unwrap().y, 15.0);
+    dom.borrow_mut()
+        .set_attribute(id("box"), "class", "")
+        .unwrap();
+    assert_eq!(page.rect(id("after")).unwrap().y, 5.0);
+}
+
 /// Grid items placed by area name go where `grid-template-areas` names
 /// them; a single name in `grid-area` gives all four lines.
 #[test]
