@@ -57,6 +57,10 @@ jobs:
         shell: pwsh
         env:
           EXTRA: ${{ inputs.extra }}
+          # VS Code's packaging downloads built-in extensions from GitHub
+          # releases (vscode.json's steps); authenticated, its API calls are
+          # not rate-limited.
+          GITHUB_TOKEN: ${{ github.token }}
         run: >
           ./scripts/compat/vscode-build.ps1 -Nativeboat "$env:ROOT\nativeboat\nativeboat.exe"
           -Repository "$env:ROOT\vscode" -Work "$env:ROOT\work" -Out "$env:ROOT\out"
