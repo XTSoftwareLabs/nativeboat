@@ -675,7 +675,15 @@ impl PageWindow {
                         self.call("value", &[target, Value::Number(*value)])
                     }
                     ControlEvent::Focus => self.call("focus", &[target]),
-                    ControlEvent::Blur => self.call("focus", &[Value::Null]),
+                    // A control loses the system's focus also when the page
+                    // moved its focus to another element, as a click does:
+                    // only a focus still on the control is taken away.
+                    ControlEvent::Blur => {
+                        let focused = self.page.document().is_some_and(|document| {
+                            document.borrow().focused() == Some(NodeId(*id as u32))
+                        });
+                        focused && self.call("focus", &[Value::Null])
+                    }
                 };
                 false
             }
