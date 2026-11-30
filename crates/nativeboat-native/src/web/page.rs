@@ -352,15 +352,32 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
     // made from compiled it: whether one did.
     ("runTemplate", |_, realm, args| {
         let text = text(realm, args, 0)?;
-        Ok(Value::Boolean(crate::web::run_script_template(
-            realm, &text,
-        )?))
+        let ran = crate::web::run_script_template(realm, &text)?;
+        if crate::frame::traced() {
+            let start: String = text.trim_start().chars().take(60).collect();
+            crate::platform::write_stderr(&alloc::format!(
+                "nativeboat: inline script {start:?} {}\n",
+                if ran { "ran" } else { "matches no template" }
+            ));
+        }
+        Ok(Value::Boolean(ran))
     }),
     // A classic script the page inserts, by URL, run now: whether one was
     // compiled for it.
     ("runScript", |_, realm, args| {
         let url = text(realm, args, 0)?;
-        let Some(entry) = realm.script_entry(&url) else {
+        let entry = realm.script_entry(&url);
+        if crate::frame::traced() {
+            crate::platform::write_stderr(&alloc::format!(
+                "nativeboat: script {url} {}\n",
+                if entry.is_some() {
+                    "runs"
+                } else {
+                    "was not compiled"
+                }
+            ));
+        }
+        let Some(entry) = entry else {
             return Ok(Value::Boolean(false));
         };
         realm.load_entry_now(entry)?;
