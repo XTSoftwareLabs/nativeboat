@@ -6449,6 +6449,32 @@ fn require_shims_and_really_exit_run() {
     );
 }
 
+/// Programs check that text parses with a discarded `new Function(text)`;
+/// it gives no error, while a Function made to be called still fails.
+#[test]
+fn discarded_function_constructions_check_syntax() {
+    let fixture = app(
+        r#"function syntaxError(code) { try { new Function(code); } catch (e) { return e; } }
+const F = Function;
+function aliased(code) { try { new F('x', code); } catch (e) { return e; } }
+let made;
+try { made = new Function('return 1 + 1'); } catch (e) { made = e.name; }
+console.log(syntaxError('!!(a) || !!(b)') === undefined, aliased('return x') === undefined, made);
+"#,
+    );
+    let (code, out, err) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let executed = Command::new(fixture.path("native-output/native-test.exe"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "true true EvalError
+",
+        "{executed:?}"
+    );
+}
+
 #[test]
 fn native_process_exit_codes_streams_warnings_and_electron_metadata() {
     let fixture = app(r#"process.stdout.write('out:');

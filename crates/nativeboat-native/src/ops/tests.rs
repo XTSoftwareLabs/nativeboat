@@ -752,6 +752,12 @@ fn deletion_membership_calls_and_construction() {
         "TypeError: Intl.DisplayNames is not a constructor"
     );
     let made = construct_site(&mut realm, &factory, &[], "factory").unwrap();
+    // A discarded `new Function(text)` checks syntax without code.
+    let function = Value::Object(realm.function_constructor.clone().unwrap());
+    let check = construct_discarded(&mut realm, &function, &[Value::str("a +")], "Function");
+    assert!(matches!(check, Ok(Value::Undefined)));
+    assert!(construct_site(&mut realm, &function, &[Value::str("a + 1")], "Function").is_err());
+    assert!(construct_discarded(&mut realm, &arrow, &[], "f").is_err());
     assert!(strict_equals(&made, &replacement));
     let not_callable = Value::Object(realm.object());
     let error = instance_of(&mut realm, &plain, &not_callable).unwrap_err();

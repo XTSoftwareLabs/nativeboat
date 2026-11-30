@@ -70,6 +70,8 @@ pub struct Realm {
     pub promise_prototype: Object,
     /// The intrinsic `Promise` constructor, once installed.
     pub(crate) promise_constructor: Option<Object>,
+    /// The intrinsic `Function` constructor, once installed.
+    pub(crate) function_constructor: Option<Object>,
     /// The prototypes of timer (`Timeout`) and immediate handles.
     pub(crate) timeout_prototype: Object,
     pub(crate) immediate_prototype: Object,
@@ -840,6 +842,7 @@ impl Realm {
             patterns: crate::regexp_builtin::Patterns::default(),
             promise_prototype: ordinary(),
             promise_constructor: None,
+            function_constructor: None,
             timeout_prototype: ordinary(),
             immediate_prototype: ordinary(),
             event_loop: crate::event_loop::EventLoop::default(),

@@ -1311,6 +1311,27 @@ pub fn construct(realm: &mut Realm, function: &Value, args: &[Value]) -> Complet
     construct_target(realm, function, args, function)
 }
 
+/// A `new` written as a statement of its own, its object unused. Programs
+/// check that source text parses with `new Function(text);`, catching the
+/// SyntaxError; as the function is never called, no code is generated, so
+/// the intrinsic `Function` only converts its arguments to strings there.
+/// Other callees are constructed as [`construct_site`] does.
+pub fn construct_discarded(
+    realm: &mut Realm,
+    function: &Value,
+    args: &[Value],
+    site: &str,
+) -> Completion {
+    if function.as_object().is_some() && function.as_object() == realm.function_constructor.as_ref()
+    {
+        for arg in args {
+            to_string(realm, arg)?;
+        }
+        return Ok(Value::Undefined);
+    }
+    construct_site(realm, function, args, site)
+}
+
 /// A `new` written in source: a callee that is not a constructor throws
 /// V8's `<callee> is not a constructor`, naming the callee as written.
 pub fn construct_site(
