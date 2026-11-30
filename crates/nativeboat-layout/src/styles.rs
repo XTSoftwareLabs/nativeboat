@@ -248,6 +248,10 @@ pub struct Styles {
     /// Each styled element's selector context: its inputs and what
     /// selectors test of its siblings and ancestors.
     contexts: HashMap<NodeId, u64>,
+    /// The rules with `:has()` in their subject compound that each element
+    /// and its pseudo-elements matched, with the state they depend on: the
+    /// element's context and its parent's subtree.
+    subject_relational: HashMap<NodeId, (u64, Vec<MatchedRules>)>,
     /// How the last computation went: elements styled, those whose
     /// matched rules were reused and those whose computed style was.
     stats: [u32; 3],
@@ -297,6 +301,38 @@ fn element_state(dom: &Dom, node: NodeId) -> u64 {
     hash.word(u64::from(element.state()))
         .word(u64::from(element.is_empty()))
         .0
+}
+
+/// A hash of the selector inputs of each element's subtree: its own state
+/// and its child elements' subtrees, in order.
+fn subtree_states(dom: &Dom, root: NodeId) -> HashMap<NodeId, u64> {
+    let mut states = HashMap::new();
+    // Parents come before their children, so the reverse order has every
+    // child before its parent.
+    let mut order = Vec::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        order.push(node);
+        let mut child = dom.first_child(node);
+        while let Some(current) = child {
+            if dom.is_element(current) {
+                stack.push(current);
+            }
+            child = dom.next_sibling(current);
+        }
+    }
+    for node in order.into_iter().rev() {
+        let mut hash = Fnv::new().word(element_state(dom, node));
+        let mut child = dom.first_child(node);
+        while let Some(current) = child {
+            if let Some(state) = states.get(&current) {
+                hash = hash.word(u64::from(current.0)).word(*state);
+            }
+            child = dom.next_sibling(current);
+        }
+        states.insert(node, hash.0);
+    }
+    states
 }
 
 fn namespace_code(dom: &Dom, node: NodeId) -> u64 {
@@ -663,6 +699,15 @@ impl Styles {
         // Rules in `@container` rules depend on query containers' sizes,
         // so they too are matched every time.
         let conditional = rules.has_container_queries();
+        // What the relative selectors of a `:has()` in a rule's subject
+        // compound test lies in the element's parent's subtree: an element
+        // whose context and parent subtree are unchanged matches the same of
+        // those rules.
+        let subtrees = if relational {
+            subtree_states(dom, root)
+        } else {
+            HashMap::new()
+        };
         let (targets, paths) = shown_by_use(dom);
         let mut environment = *environment;
         // Elements with their parent's style, whether they are inside an
@@ -721,11 +766,47 @@ impl Styles {
             let relational = if relational || conditional {
                 let container =
                     |name: Option<&str>| Self::query_container(dom, &styles.elements, node, name);
-                core::iter::once(None)
+                let places: Vec<Option<&PseudoElement>> = core::iter::once(None)
                     .chain(parts.iter().map(Some))
-                    .map(|part| {
+                    .collect();
+                // Elements of shadow trees, which the subtrees leave out,
+                // match every time.
+                let around = dom.parent_element(node).unwrap_or(node);
+                let key = subtrees
+                    .get(&around)
+                    .map(|subtree| Fnv::new().word(context).word(*subtree).0);
+                let subject: Vec<MatchedRules> = key
+                    .and_then(|key| {
+                        previous
+                            .and_then(|previous| previous.subject_relational.get(&node))
+                            .filter(|(known, matched)| {
+                                *known == key && matched.len() == places.len()
+                            })
+                            .map(|(_, matched)| matched.clone())
+                    })
+                    .unwrap_or_else(|| {
+                        places
+                            .iter()
+                            .map(|part| {
+                                rules.matching_subject_relational(
+                                    &element,
+                                    part.map(|part| (part, 0)),
+                                )
+                            })
+                            .collect()
+                    });
+                if let Some(key) = key {
+                    styles
+                        .subject_relational
+                        .insert(node, (key, subject.clone()));
+                }
+                subject
+                    .iter()
+                    .zip(places)
+                    .map(|(subject, part)| {
                         let pseudo = part.map(|part| (part, 0));
-                        let relational = rules.matching_relational(&element, pseudo);
+                        let relational =
+                            merge_matches(&rules.matching_ancestral(&element, pseudo), subject);
                         // Pseudo-elements query their element too, once its
                         // style is known, below.
                         if !conditional || part.is_some() {

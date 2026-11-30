@@ -446,6 +446,22 @@ fn only_selectors_with_has_are_relational() {
     );
 }
 
+/// A selector's `:has()` in its subject compound alone, directly or in
+/// lists of single compounds, depends on the subject's surroundings only;
+/// one in an earlier compound, or in a nested complex selector, depends on
+/// an ancestor's other descendants.
+#[test]
+fn subject_relational_selectors_have_has_in_the_subject() {
+    let subject = |text: &str| SelectorList::parse(text).unwrap().0[0].is_subject_relational();
+    assert!(subject(".row .item:has(> .icon)"));
+    assert!(subject("li:not(:has(+ li))"));
+    assert!(subject("div:is(.a:has(b), .c)"));
+    assert!(!subject(".row:has(.x) .actions"));
+    assert!(!subject(".row:where(:has(.x)) > .item"));
+    assert!(!subject("div:is(.a:has(b) span)"));
+    assert!(!subject(".row .item"));
+}
+
 #[test]
 fn relations_name_what_compounds_left_of_combinators_test() {
     fn names(set: &alloc::collections::BTreeSet<String>) -> Vec<&str> {
