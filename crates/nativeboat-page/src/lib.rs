@@ -192,6 +192,8 @@ pub struct DocumentPage {
     /// The `@font-face` sources loaded or tried: family, weight, style and
     /// URL.
     fonts: RefCell<alloc::collections::BTreeSet<(String, u16, bool, String)>>,
+    /// Font files a service worker gave the page, by URL.
+    font_data: RefCell<BTreeMap<String, Vec<u8>>>,
     /// The device pixels per CSS pixel the page is measured for.
     scale: Cell<f32>,
     /// Text nodes last spell checked: their text and its misspelled ranges.
@@ -264,6 +266,7 @@ impl DocumentPage {
             missing: RefCell::new(alloc::collections::BTreeSet::new()),
             wanted: RefCell::new(Vec::new()),
             fonts: RefCell::new(alloc::collections::BTreeSet::new()),
+            font_data: RefCell::new(BTreeMap::new()),
             focus_request: Cell::new(None),
             spelling: RefCell::new(BTreeMap::new()),
             spelling_due: Cell::new(None),
@@ -672,7 +675,9 @@ impl DocumentPage {
                 if !self.fonts.borrow_mut().insert(key) {
                     break;
                 }
-                let loaded = assets::fetch(&page, url)
+                let given = self.font_data.borrow().get(url.trim()).cloned();
+                let loaded = given
+                    .or_else(|| assets::fetch(&page, url))
                     .and_then(|file| {
                         // WOFF2 needs Brotli and table transforms, which
                         // DirectWrite undoes.
@@ -1781,6 +1786,11 @@ impl Page for DocumentPage {
     }
     fn image_size(&self, url: &str) -> Option<(f32, f32)> {
         self.image_size_of(url)
+    }
+    fn add_font_data(&self, url: &str, bytes: &[u8]) {
+        self.font_data
+            .borrow_mut()
+            .insert(String::from(url.trim()), bytes.to_vec());
     }
     fn add_image(&self, url: &str, bytes: &[u8]) -> bool {
         if nativeboat_win32::add_image(url, bytes).is_none() {

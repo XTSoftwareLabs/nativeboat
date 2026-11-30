@@ -9212,8 +9212,9 @@ frame.contentWindow.addEventListener('DOMContentLoaded', () => {
 }
 
 /// A page registers a service worker, which installs, activates and claims
-/// it: the page's `fetch()` calls reach the worker's `fetch` event, and the
-/// two exchange messages, the worker seeing the page among its clients.
+/// it: the page's `fetch()` calls reach the worker's `fetch` event, as do its
+/// linked style sheet and the fonts the sheet names relative to itself, and
+/// the two exchange messages, the worker seeing the page among its clients.
 #[test]
 #[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
 fn page_service_workers_answer_the_requests_of_the_pages_they_control() {
@@ -9277,14 +9278,18 @@ container.addEventListener('message', (event) => log(`message ${event.data} ${ev
             "sw.js",
             r#"self.addEventListener('install', (event) => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+const fonts = [];
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (url.pathname === '/style.css') event.respondWith(new Response('body { margin-left: 13px }', { headers: { 'content-type': 'text/css' } }));
-  else if (url.hostname === 'example.test') event.respondWith(new Response(`from worker ${url.pathname}`, { status: 201 }));
+  if (url.pathname === '/style.css') event.respondWith(new Response('body { margin-left: 13px } @font-face { font-family: Probe; src: url("fonts/probe.ttf") format("truetype") }', { headers: { 'content-type': 'text/css' } }));
+  else if (url.pathname.startsWith('/fonts/')) {
+    fonts.push(url.pathname);
+    event.respondWith(new Response(new Uint8Array([0, 1, 0, 0])));
+  } else if (url.hostname === 'example.test') event.respondWith(new Response(`from worker ${url.pathname}`, { status: 201 }));
 });
 self.addEventListener('message', async (event) => {
   const clients = await self.clients.matchAll({ includeUncontrolled: true });
-  event.source.postMessage(`pong ${event.data} ${clients.length}`);
+  event.source.postMessage(`pong ${event.data} ${clients.length} ${fonts.join()}`);
 });"#,
         ),
     ]);
@@ -9306,7 +9311,7 @@ self.addEventListener('message', async (event) => {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "registered true true\nfetched 201 from worker /hello activated\nstyled 13px\nmessage pong ping 1 true\n"
+        "registered true true\nfetched 201 from worker /hello activated\nstyled 13px\nmessage pong ping 1 /fonts/probe.ttf true\n"
     );
 }
 
