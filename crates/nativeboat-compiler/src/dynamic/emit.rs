@@ -3689,6 +3689,16 @@ impl Emitter<'_> {
                 }
                 format!("let _ = {};\n", self.expression(expression))
             }
+            // Its object unused, `new Function(text)` checks that text parses.
+            Expression::NewExpression(new) => {
+                let callee = self.expression(&new.callee);
+                let arguments = self.arguments(&new.arguments);
+                let site = rust_str(&call_site_text(&new.callee));
+                let construct = self.fail(&format!(
+                    "ops::construct_discarded(realm, &__callee, &__arguments, {site})"
+                ));
+                format!("let _ = {{ let __callee = {callee}; {arguments}{construct} }};\n")
+            }
             other => format!("let _ = {};\n", self.expression(other)),
         }
     }

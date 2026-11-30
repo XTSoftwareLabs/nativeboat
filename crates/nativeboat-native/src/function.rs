@@ -12,7 +12,7 @@ use alloc::rc::Rc;
 // reads. This is not the language's ToLength bound (2^53 - 1).
 const MAX_CALL_ARGUMENTS: usize = 1 << 16;
 
-pub(crate) fn install(realm: &Realm) {
+pub(crate) fn install(realm: &mut Realm) {
     realm.method(&realm.function_prototype, "apply", 2, apply);
     realm.method(&realm.function_prototype, "bind", 1, bind);
     realm.method(&realm.function_prototype, "toString", 0, to_string);
@@ -65,7 +65,7 @@ pub(crate) fn install(realm: &Realm) {
 /// disallowed. Two sources need no code generation and are supported: no
 /// parameters and an empty body, and the `Function('return this')` idiom
 /// for the global object.
-fn install_constructor(realm: &Realm) {
+fn install_constructor(realm: &mut Realm) {
     let constructor = realm.function("Function", 1, true, |realm, _, args| {
         let mut parts = Vec::new();
         for value in args {
@@ -102,6 +102,7 @@ fn install_constructor(realm: &Realm) {
         Key::name("constructor"),
         Property::hidden(Value::Object(constructor.clone())),
     );
+    realm.function_constructor = Some(constructor.clone());
     realm.set_global("Function", Value::Object(constructor));
 }
 
