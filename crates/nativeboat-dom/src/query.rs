@@ -22,7 +22,14 @@ pub struct ElementRef<'d> {
     filter: Cell<Option<nativeboat_css::selector::AncestorFilter>>,
     /// Whether this is a shadow host as its own shadow tree's rules see it.
     featureless: bool,
+    /// The `:has()` answers of the elements of one pass over an unchanging
+    /// DOM, by element and relative selector.
+    relational: Option<&'d RelationalCache>,
 }
+
+/// `:has()` answers by element and relative selector, for one pass over a
+/// DOM that does not change meanwhile (see [`ElementRef::remembering`]).
+pub type RelationalCache = core::cell::RefCell<alloc::collections::BTreeMap<(NodeId, usize), bool>>;
 
 impl<'d> ElementRef<'d> {
     /// Wraps an element.
@@ -39,11 +46,24 @@ impl<'d> ElementRef<'d> {
             scope,
             filter: Cell::new(None),
             featureless: false,
+            relational: None,
+        }
+    }
+
+    /// This element, remembering `:has()` answers in `cache`, which must
+    /// only serve while the DOM does not change.
+    pub fn remembering(self, cache: &'d RelationalCache) -> Self {
+        ElementRef {
+            relational: Some(cache),
+            ..self
         }
     }
 
     fn with(&self, id: NodeId) -> Self {
-        ElementRef::scoped(self.dom, id, self.scope)
+        ElementRef {
+            relational: self.relational,
+            ..ElementRef::scoped(self.dom, id, self.scope)
+        }
     }
 
     fn host(&self, id: NodeId) -> Self {
@@ -119,6 +139,18 @@ impl nativeboat_css::Element for ElementRef<'_> {
 
     fn is_same(&self, other: &Self) -> bool {
         self.id == other.id && self.featureless == other.featureless
+    }
+
+    fn memoized_relative(&self, key: usize, compute: &mut dyn FnMut() -> bool) -> bool {
+        let Some(cache) = self.relational.filter(|_| !self.featureless) else {
+            return compute();
+        };
+        if let Some(known) = cache.borrow().get(&(self.id, key)) {
+            return *known;
+        }
+        let found = compute();
+        cache.borrow_mut().insert((self.id, key), found);
+        found
     }
 
     fn is_root(&self) -> bool {

@@ -341,3 +341,39 @@ fn lang_matches_the_nearest_language_by_range_and_dir_the_nearest_direction() {
     dom.append_child(root, inner).unwrap();
     assert_eq!(dom.language(inner), Some("EN-us"));
 }
+
+/// Elements given a pass's cache remember each `:has()` answer for the
+/// element and relative selector that asked, as do the elements reached
+/// from them; others compute every time.
+#[test]
+fn relational_answers_are_remembered_for_a_pass() {
+    let dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div id=a><p id=b class=mark></p></div><div id=c></div>",
+    ));
+    let cache = RelationalCache::default();
+    let a = ElementRef::new(&dom, by_id(&dom, "a")).remembering(&cache);
+    let mut asked = 0;
+    let mut ask = |element: &ElementRef<'_>, key: usize| {
+        element.memoized_relative(key, &mut || {
+            asked += 1;
+            true
+        })
+    };
+    assert!(ask(&a, 1));
+    assert!(ask(&a, 1));
+    assert!(ask(&a, 2));
+    let b = a.first_element_child().unwrap();
+    assert!(ask(&b, 1));
+    assert!(ask(&b, 1));
+    let plain = ElementRef::new(&dom, by_id(&dom, "c"));
+    assert!(ask(&plain, 1));
+    assert!(ask(&plain, 1));
+    assert_eq!(asked, 5);
+    assert_eq!(cache.borrow().len(), 3);
+    // Selectors with `:has()` match as before.
+    let list = SelectorList::parse("div:has(> .mark)").unwrap();
+    assert!(list.matches(&a));
+    assert!(list.matches(&a));
+    let other = ElementRef::new(&dom, by_id(&dom, "c")).remembering(&cache);
+    assert!(!list.matches(&other));
+}
