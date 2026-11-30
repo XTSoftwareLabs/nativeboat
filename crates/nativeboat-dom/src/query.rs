@@ -27,9 +27,45 @@ pub struct ElementRef<'d> {
     relational: Option<&'d RelationalCache>,
 }
 
-/// `:has()` answers by element and relative selector, for one pass over a
-/// DOM that does not change meanwhile (see [`ElementRef::remembering`]).
-pub type RelationalCache = core::cell::RefCell<alloc::collections::BTreeMap<(NodeId, usize), bool>>;
+/// What one pass over a DOM that does not change meanwhile remembers of its
+/// elements (see [`ElementRef::remembering`]): `:has()` answers by element
+/// and relative selector, and the features of each element's ancestors.
+#[derive(Debug, Default)]
+pub struct RelationalCache {
+    answers: core::cell::RefCell<alloc::collections::BTreeMap<(NodeId, usize), bool>>,
+    filters: core::cell::RefCell<
+        alloc::collections::BTreeMap<NodeId, nativeboat_css::selector::AncestorFilter>,
+    >,
+}
+
+impl RelationalCache {
+    /// How many `:has()` answers it holds.
+    pub fn answers(&self) -> usize {
+        self.answers.borrow().len()
+    }
+
+    /// The features of an element's ancestors: its parent's, with the
+    /// parent's own.
+    fn filter(&self, dom: &Dom, node: NodeId) -> nativeboat_css::selector::AncestorFilter {
+        if let Some(filter) = self.filters.borrow().get(&node) {
+            return *filter;
+        }
+        let filter = match dom.parent_element(node) {
+            Some(parent) => {
+                let mut filter = self.filter(dom, parent);
+                filter.insert_element(
+                    dom.local_name(parent).unwrap_or(""),
+                    dom.element_id(parent),
+                    dom.get_attribute(parent, "class"),
+                );
+                filter
+            }
+            None => nativeboat_css::selector::AncestorFilter::default(),
+        };
+        self.filters.borrow_mut().insert(node, filter);
+        filter
+    }
+}
 
 impl<'d> ElementRef<'d> {
     /// Wraps an element.
@@ -145,11 +181,11 @@ impl nativeboat_css::Element for ElementRef<'_> {
         let Some(cache) = self.relational.filter(|_| !self.featureless) else {
             return compute();
         };
-        if let Some(known) = cache.borrow().get(&(self.id, key)) {
+        if let Some(known) = cache.answers.borrow().get(&(self.id, key)) {
             return *known;
         }
         let found = compute();
-        cache.borrow_mut().insert((self.id, key), found);
+        cache.answers.borrow_mut().insert((self.id, key), found);
         found
     }
 
@@ -234,6 +270,12 @@ impl nativeboat_css::Element for ElementRef<'_> {
 
     fn ancestor_filter(&self) -> Option<nativeboat_css::selector::AncestorFilter> {
         if let Some(filter) = self.filter.get() {
+            return Some(filter);
+        }
+        // A pass builds each element's filter from its parent's.
+        if let Some(cache) = self.relational {
+            let filter = cache.filter(self.dom, self.id);
+            self.filter.set(Some(filter));
             return Some(filter);
         }
         let mut filter = nativeboat_css::selector::AncestorFilter::default();
