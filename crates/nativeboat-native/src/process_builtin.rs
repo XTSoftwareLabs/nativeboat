@@ -145,6 +145,20 @@ fn create(realm: &mut Realm) -> Result<Object, Thrown> {
     versions.define(Key::name("node"), fixed(Value::str(NODE_VERSION), true));
     if let Some(electron) = realm.electron_version {
         versions.define(Key::name("electron"), fixed(Value::str(electron), true));
+        // The Chromium and V8 versions of that Electron release, as the
+        // user agent gives Chromium's.
+        let chrome = crate::electron_builtin::chrome_major(Some(electron));
+        versions.define(
+            Key::name("chrome"),
+            fixed(Value::str(&format!("{chrome}.0.0.0")), true),
+        );
+        versions.define(
+            Key::name("v8"),
+            fixed(
+                Value::str(&format!("{}.{}.0.0-electron.0", chrome / 10, chrome % 10)),
+                true,
+            ),
+        );
     }
     let version = format!("v{NODE_VERSION}");
     for (name, value) in [

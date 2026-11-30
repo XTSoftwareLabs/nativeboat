@@ -3000,14 +3000,34 @@ fn output(project: &Project, args: &Args) -> PathBuf {
 }
 
 /// The version of the `electron` package the project resolves, which the
-/// application reports as `process.versions.electron`.
+/// application reports as `process.versions.electron`; without one, the
+/// Electron version its `.npmrc` builds native modules for
+/// (`runtime=electron` and `target`), as VS Code, which downloads Electron
+/// itself, names it.
 fn electron_version(root: &Path) -> Option<String> {
-    root.ancestors().find_map(|directory| {
-        let manifest = directory.join("node_modules/electron/package.json");
-        let text = std::fs::read_to_string(manifest).ok()?;
-        let package: serde_json::Value = serde_json::from_str(&text).ok()?;
-        package["version"].as_str().map(str::to_owned)
-    })
+    root.ancestors()
+        .find_map(|directory| {
+            let manifest = directory.join("node_modules/electron/package.json");
+            let text = std::fs::read_to_string(manifest).ok()?;
+            let package: serde_json::Value = serde_json::from_str(&text).ok()?;
+            package["version"].as_str().map(str::to_owned)
+        })
+        .or_else(|| {
+            root.ancestors().find_map(|directory| {
+                let text = std::fs::read_to_string(directory.join(".npmrc")).ok()?;
+                let setting = |name: &str| {
+                    text.lines().find_map(|line| {
+                        let (key, value) = line.split_once('=')?;
+                        (key.trim() == name)
+                            .then(|| value.trim().trim_matches(['"', '\'']).to_owned())
+                    })
+                };
+                (setting("runtime")? == "electron")
+                    .then(|| setting("target"))
+                    .flatten()
+                    .filter(|version| !version.is_empty())
+            })
+        })
 }
 
 /// The customer's signing command with the executable path filled in.
