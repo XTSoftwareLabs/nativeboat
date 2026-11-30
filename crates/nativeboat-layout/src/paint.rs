@@ -324,7 +324,7 @@ struct CoverWalk {
     covers: Vec<Rect>,
 }
 
-fn intersect(a: Rect, b: Rect) -> Option<Rect> {
+fn overlap(a: Rect, b: Rect) -> Option<Rect> {
     let (left, top) = (a.x.max(b.x), a.y.max(b.y));
     let (right, bottom) = (
         (a.x + a.width).min(b.x + b.width),
@@ -362,7 +362,7 @@ impl CoverWalk {
         let shown = surface
             .clip
             .map_or(bounds, |clip| clip.offset(origin.0, origin.1));
-        let Some(shown) = intersect(shown, visible.unwrap_or(shown)) else {
+        let Some(shown) = overlap(shown, visible.unwrap_or(shown)) else {
             return;
         };
         let content = (origin.0 - surface.scroll_x, origin.1 - surface.scroll_y);
@@ -399,7 +399,7 @@ impl CoverWalk {
                     None
                 }
                 DisplayItem::PushClip { rect, .. } => {
-                    clips.push(clip.and_then(|clip| intersect(clip, mapped(transform, *rect))));
+                    clips.push(clip.and_then(|clip| overlap(clip, mapped(transform, *rect))));
                     None
                 }
                 DisplayItem::PushClipPath { .. } | DisplayItem::PushMask(_) => {
@@ -430,8 +430,8 @@ impl CoverWalk {
             };
             if let Some(rect) = painted.filter(|_| self.found && opacity > 0.0)
                 && let Some(cover) = clip
-                    .and_then(|clip| intersect(clip, mapped(transform, rect)))
-                    .and_then(|cover| intersect(cover, self.area))
+                    .and_then(|clip| overlap(clip, mapped(transform, rect)))
+                    .and_then(|cover| overlap(cover, self.area))
             {
                 self.covers.push(cover);
             }
