@@ -10,6 +10,7 @@ fn parent(data: &WindowData, child: NativeChild) -> Option<u64> {
         NativeChild::Surface(0) => None,
         NativeChild::Surface(id) => Some(data.surfaces.get(&id)?.parent),
         NativeChild::Control(id) => Some(data.controls.get(&id)?.surface),
+        NativeChild::Frame(_) => None,
     }
 }
 
@@ -17,6 +18,7 @@ fn handle(data: &WindowData, child: NativeChild) -> Option<HWND> {
     match child {
         NativeChild::Surface(id) => Some(data.surfaces.get(&id)?.hwnd),
         NativeChild::Control(id) => Some(data.controls.get(&id)?.hwnd),
+        NativeChild::Frame(_) => None,
     }
 }
 

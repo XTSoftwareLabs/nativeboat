@@ -924,3 +924,37 @@ fn downloaded_images_are_laid_out_once_they_arrive() {
     let after = page.rect(picture).unwrap();
     assert_eq!((after.width, after.height), (2.0, 3.0));
 }
+
+/// A page names what shows behind an `<iframe>`, the background of its
+/// nearest painting ancestor, and the rectangles it paints above the
+/// frame relative to the frame's box; a frame's page paints over the color
+/// it is given.
+#[test]
+fn frames_show_behind_and_under_what_their_pages_paint() {
+    let (page, dom) = page("<div id=editor><iframe id=frame></iframe><div id=cell></div></div>");
+    page.extend_stylesheets(vec!["body { margin: 0; background: white } #editor { position: relative; background: rgb(30, 30, 30) } iframe { display: block; width: 200px; height: 100px; border: 0; margin: 5px } #cell { position: absolute; left: 15px; top: 25px; width: 40px; height: 10px; background: red }".to_string()]);
+    let id = |name| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let frame = id("frame");
+    assert_eq!(
+        page.frame_backdrop(frame),
+        nativeboat_css::Color::rgb(30, 30, 30)
+    );
+    assert_eq!(page.frame_covers(frame), [(10.0, 20.0, 40.0, 10.0)]);
+    assert!(page.frame_covers(id("cell")).is_empty());
+    // Without an ancestor that paints, the page's own base shows.
+    let (bare, bare_dom) = super::tests::page("<iframe id=frame></iframe>");
+    let bare_frame = bare_dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "frame")
+        .unwrap();
+    bare.set_base(Some(nativeboat_css::Color::rgb(1, 2, 3)));
+    assert_eq!(
+        bare.frame_backdrop(bare_frame),
+        nativeboat_css::Color::rgb(1, 2, 3)
+    );
+    bare.set_base(None);
+    assert_eq!(
+        bare.frame_backdrop(bare_frame),
+        nativeboat_css::Color::WHITE
+    );
+}

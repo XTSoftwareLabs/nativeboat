@@ -171,6 +171,10 @@ pub struct DocumentPage {
     /// Whether the window shows what lies behind it where the page paints
     /// nothing, as a transparent Electron window does.
     transparent: Cell<bool>,
+    /// The color a frame's page paints over where it paints nothing: what
+    /// shows behind the `<iframe>` in its page, as Chromium's frames are
+    /// transparent; white when `None`.
+    base: Cell<Option<nativeboat_css::Color>>,
     styled: RefCell<Option<Rc<Styled>>>,
     rendered: RefCell<Option<Rc<Rendered>>>,
     /// The last layout's tree, whose unchanged parts the next one reuses.
@@ -253,6 +257,7 @@ impl DocumentPage {
             environment: Cell::new(environment),
             scrollbar_room: Cell::new((0.0, 0.0)),
             transparent: Cell::new(false),
+            base: Cell::new(None),
             styled: RefCell::new(None),
             rendered: RefCell::new(None),
             layout_cache: RefCell::default(),
@@ -759,6 +764,56 @@ impl DocumentPage {
         }
     }
 
+    /// Sets the color a frame's page paints where it paints no background,
+    /// or white for `None`.
+    pub fn set_base(&self, base: Option<nativeboat_css::Color>) {
+        if self.base.get() != base {
+            self.base.set(base);
+            self.rendered.borrow_mut().take();
+        }
+    }
+
+    /// What shows behind the `<iframe>` element `node`: the background of
+    /// the element or of the nearest ancestor that paints one, else what
+    /// this page paints over.
+    pub fn frame_backdrop(&self, node: NodeId) -> nativeboat_css::Color {
+        let base = self.base.get().unwrap_or(nativeboat_css::Color::WHITE);
+        let (Some((_, styles)), Some(document)) =
+            (self.presented(), self.document.borrow().clone())
+        else {
+            return base;
+        };
+        let dom = document.borrow();
+        let mut current = Some(node);
+        while let Some(element) = current {
+            if let Some(style) = styles.get(element)
+                && style.background_color.a >= 1.0
+            {
+                return style.background_color;
+            }
+            current = dom.flat_parent_element(element);
+        }
+        base
+    }
+
+    /// What the page paints above the document of the `<iframe>` element
+    /// `node`, relative to the frame's box: the rectangles where the page
+    /// shows instead of the frame.
+    pub fn frame_covers(&self, node: NodeId) -> Vec<(f32, f32, f32, f32)> {
+        let Some((x, y, width, height)) = self.frame_rect(node) else {
+            return Vec::new();
+        };
+        let Some(rendered) = self.rendered() else {
+            return Vec::new();
+        };
+        rendered
+            .scene
+            .frame_covers(node, nativeboat_ir::Rect::new(x, y, width, height))
+            .into_iter()
+            .map(|cover| (cover.x - x, cover.y - y, cover.width, cover.height))
+            .collect()
+    }
+
     /// Sets whether the window shows what lies behind it where the page
     /// paints no background, instead of white.
     pub fn set_transparent(&self, transparent: bool) {
@@ -1059,7 +1114,7 @@ impl DocumentPage {
         let base = if self.transparent.get() {
             Color::TRANSPARENT
         } else {
-            Color::WHITE
+            self.base.get().unwrap_or(Color::WHITE)
         };
         let scene = scene_over(&dom, &styles, &layout, viewport, Some(&highlight), base);
         nativeboat_native::platform::trace_layout(|| {

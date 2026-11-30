@@ -385,6 +385,11 @@ impl PageWindow {
             let rect = self.page.frame_rect(node);
             nativeboat_win32::place_child(frame.window, rect);
             if rect.is_some() {
+                // Where the page paints above the frame, its window leaves
+                // a hole the page shows through and takes the input of; a
+                // frame's page paints over what shows behind its element.
+                nativeboat_win32::set_child_holes(frame.window, &self.page.frame_covers(node));
+                frame.page.set_base(Some(self.page.frame_backdrop(node)));
                 frame.render();
             }
         }

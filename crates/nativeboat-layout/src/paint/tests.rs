@@ -3773,3 +3773,31 @@ fn text_on_scroll_containers_chromium_composites_is_smoothed_in_grayscale() {
         );
     }
 }
+
+/// What paints after an `<iframe>`'s document and over its box covers the
+/// document; what paints before it, boxes that paint nothing and boxes
+/// beside the frame do not.
+#[test]
+fn frame_covers_are_what_paints_after_the_frame_over_it() {
+    let page = render(
+        "<div id=behind></div><iframe id=frame></iframe><div id=cell></div><div id=clear></div><div id=away></div>",
+        "body{margin:0} #behind{position:absolute;inset:0;background:blue} iframe{position:absolute;left:0;top:0;width:200px;height:100px;border:0} #cell{position:absolute;left:10px;top:20px;width:50px;height:30px;background:red} #clear{position:absolute;left:100px;top:0;width:50px;height:50px} #away{position:absolute;left:300px;top:0;width:20px;height:20px;background:red}",
+    );
+    let frame = page.id("frame");
+    assert!(
+        page.scene
+            .tree
+            .root
+            .items
+            .contains(&DisplayItem::Child(NativeChild::Frame(frame.index())))
+    );
+    let covers = page
+        .scene
+        .frame_covers(frame, Rect::new(0.0, 0.0, 200.0, 100.0));
+    assert_eq!(covers, [Rect::new(10.0, 20.0, 50.0, 30.0)]);
+    // Covers are clipped to the area asked about.
+    let covers = page
+        .scene
+        .frame_covers(frame, Rect::new(30.0, 0.0, 100.0, 40.0));
+    assert_eq!(covers, [Rect::new(30.0, 20.0, 30.0, 20.0)]);
+}
