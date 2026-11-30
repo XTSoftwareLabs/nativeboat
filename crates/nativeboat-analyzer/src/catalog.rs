@@ -530,7 +530,7 @@ const INERT_WEB_CONTENTS: &[(&str, &str)] = &[
     ),
     (
         "mainFrame",
-        "the page's frame: its url, process ids and send; it has no subframes and runs no scripts",
+        "the page's frame: its url, process ids and send, and its frames by name, which find text with findInFrame; it runs no scripts",
     ),
 ];
 
