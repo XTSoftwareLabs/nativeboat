@@ -851,6 +851,78 @@ fn pages_open_windows_and_navigate() {
     );
 }
 
+/// A page that runs a function in an inline module script it builds from
+/// the function's source, as VS Code's notebook webview preloads: the
+/// template compiles with the function as its own code.
+#[test]
+#[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
+fn inline_module_scripts_run_functions_from_their_source() {
+    let sysroot = PathBuf::from(std::env::var_os("NATIVEBOAT_RENDERER_TOOLCHAIN").unwrap());
+    assert!(sysroot.join("renderer-libs").is_dir());
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-template-test","type":"module","main":"main.ts","devDependencies":{"electron":"44"}}"#,
+        ),
+        (
+            "main.ts",
+            "import { app, BrowserWindow, ipcMain } from 'electron';\n\
+             ipcMain.on('ran', (_event, value) => { console.log('ran', value); app.quit(); });\n\
+             setTimeout(() => { console.log('lost'); app.quit(); }, 5000);\n\
+             new BrowserWindow({ show: false, webPreferences: { preload: './preload.ts' } }).loadFile('index.html');",
+        ),
+        (
+            "index.html",
+            "<!doctype html><html><body><script type=module src='/page.ts'></script></body></html>",
+        ),
+        (
+            "preload.ts",
+            "import { contextBridge, ipcRenderer } from 'electron';\n\
+             contextBridge.exposeInMainWorld('api', { send: (...values) => ipcRenderer.send(...values) });",
+        ),
+        (
+            "preloads.ts",
+            "function report(data: { value: string }): void {\n\
+               api.send('ran', data.value + ' ' + typeof __import);\n\
+             }\n\
+             export const preloadScript = (value: string) => `\n\
+               const __import = (x) => import(x);\n\
+               (${report})(JSON.parse(decodeURIComponent(\"${encodeURIComponent(JSON.stringify({ value }))}\")))\n\
+             `;",
+        ),
+        (
+            "page.ts",
+            "import { preloadScript } from './preloads.ts';\n\
+             const script = document.createElement('script');\n\
+             script.type = 'module';\n\
+             script.textContent = preloadScript('from source');\n\
+             document.body.appendChild(script);",
+        ),
+    ]);
+    let mut session = shimforge::Session::new();
+    let select = shimforge::mock!(
+        session,
+        select_toolchain,
+        fn(Option<&Path>, &Path) -> Toolchain
+    );
+    select.expect().returning(move |_, _| Toolchain {
+        rustc: sysroot.join("bin/rustc.exe"),
+        sysroot: Some(sysroot.clone()),
+    });
+    let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let executed = Command::new(fixture.path("native-output/native-template-test.exe"))
+        .output()
+        .unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "ran from source function\n",
+        "{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+}
+
 #[test]
 fn page_scripts_end_in_checkpoints_that_settle_earlier_ipc() {
     // As ytDownloader's deferred i18n script awaits the locale from an

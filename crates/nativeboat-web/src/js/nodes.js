@@ -43,13 +43,18 @@ const startScripts = (node) => {
     if (src === null) {
       const text = script.textContent;
       const classic = !(type && type.trim().toLowerCase() === 'module');
-      if (!classic || !text.trim() || typeof page.runTemplate !== 'function') continue;
+      if (!text.trim() || typeof page.runTemplate !== 'function') continue;
       startedScripts.add(script);
-      try {
-        page.runTemplate(text);
-      } catch (error) {
-        host.report(error, false);
-      }
+      const run = () => {
+        try {
+          page.runTemplate(text);
+        } catch (error) {
+          host.report(error, false);
+        }
+      };
+      // Module scripts are deferred: they run once the inserting task ends.
+      if (classic) run();
+      else setTimeout(run, 0);
       continue;
     }
     startedScripts.add(script);
