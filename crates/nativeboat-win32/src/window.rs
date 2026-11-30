@@ -708,7 +708,8 @@ pub fn place_child(window: WindowId, rect: Option<(f32, f32, f32, f32)>) {
 }
 
 /// A child window's holes and its size, in device pixels.
-type Holes = (Vec<[i32; 4]>, (i32, i32));
+/// Holes, the rectangles shown (`None` for all) and the client size.
+type Holes = (Vec<[i32; 4]>, Option<Vec<[i32; 4]>>, (i32, i32));
 
 local! {
     /// The holes of each window of [`create_child`], as last set.
@@ -719,6 +720,18 @@ local! {
 /// client area in CSS pixels, through which its parent shows and takes the
 /// input, as when the page paints above a frame; none fills it again.
 pub fn set_child_holes(window: WindowId, holes: &[(f32, f32, f32, f32)]) {
+    set_child_region(window, None, holes);
+}
+
+/// Shows a window of [`create_child`] only at rectangles of its client
+/// area in CSS pixels, or all of it for `None`, less holes as
+/// [`set_child_holes`] leaves: its parent shows and takes the input
+/// elsewhere, as through a frame whose document paints no background.
+pub fn set_child_region(
+    window: WindowId,
+    shown: Option<&[(f32, f32, f32, f32)]>,
+    holes: &[(f32, f32, f32, f32)],
+) {
     let Some(hwnd) = hwnd(window) else {
         return;
     };
@@ -727,28 +740,34 @@ pub fn set_child_holes(window: WindowId, holes: &[(f32, f32, f32, f32)]) {
     // SAFETY: the handle is live and the rectangle writable.
     unsafe { GetClientRect(hwnd, &mut client) };
     let size = (client.right, client.bottom);
-    let device: Vec<[i32; 4]> = holes
-        .iter()
-        .map(|(x, y, width, height)| {
-            [
-                px(*x, scale),
-                px(*y, scale),
-                px(x + width, scale),
-                px(y + height, scale),
-            ]
-        })
-        .filter(|[left, top, right, bottom]| right > left && bottom > top)
-        .collect();
+    let in_device = |rects: &[(f32, f32, f32, f32)]| -> Vec<[i32; 4]> {
+        rects
+            .iter()
+            .map(|(x, y, width, height)| {
+                [
+                    px(*x, scale),
+                    px(*y, scale),
+                    px(x + width, scale),
+                    px(y + height, scale),
+                ]
+            })
+            .filter(|[left, top, right, bottom]| right > left && bottom > top)
+            .collect()
+    };
+    let device = in_device(holes);
+    let parts = shown.map(in_device);
     let unchanged = HOLES.with_borrow(|known| {
         known
             .get(&window)
-            .is_some_and(|(old, old_size)| *old == device && *old_size == size)
-            || (device.is_empty() && !known.contains_key(&window))
+            .is_some_and(|(old, old_parts, old_size)| {
+                *old == device && *old_parts == parts && *old_size == size
+            })
+            || (device.is_empty() && parts.is_none() && !known.contains_key(&window))
     });
     if unchanged {
         return;
     }
-    if device.is_empty() {
+    if device.is_empty() && parts.is_none() {
         HOLES.with_borrow_mut(|known| known.remove(&window));
         // SAFETY: NULL removes the region; Windows releases the old one.
         unsafe { SetWindowRgn(hwnd, null_mut(), 1) };
@@ -757,7 +776,22 @@ pub fn set_child_holes(window: WindowId, holes: &[(f32, f32, f32, f32)]) {
     // SAFETY: the window is live; Windows owns a region it accepts, and the
     // regions combined into it are deleted here.
     unsafe {
-        let region = CreateRectRgn(0, 0, size.0, size.1);
+        let region = match &parts {
+            None => CreateRectRgn(0, 0, size.0, size.1),
+            Some(parts) => {
+                let region = CreateRectRgn(0, 0, 0, 0);
+                for [left, top, right, bottom] in parts {
+                    let part = CreateRectRgn(*left, *top, *right, *bottom);
+                    if !part.is_null() && !region.is_null() {
+                        CombineRgn(region, region, part, RGN_OR);
+                    }
+                    if !part.is_null() {
+                        DeleteObject(part);
+                    }
+                }
+                region
+            }
+        };
         if region.is_null() {
             return;
         }
@@ -773,7 +807,7 @@ pub fn set_child_holes(window: WindowId, holes: &[(f32, f32, f32, f32)]) {
             return;
         }
     }
-    HOLES.with_borrow_mut(|known| known.insert(window, (device, size)));
+    HOLES.with_borrow_mut(|known| known.insert(window, (device, parts, size)));
 }
 
 /// Moves a window to the top of the stacking order without activating,

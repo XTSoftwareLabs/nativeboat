@@ -819,6 +819,23 @@ impl DocumentPage {
             .collect()
     }
 
+    /// Where this page, shown in a frame, paints in its viewport: `None`
+    /// when it paints a background over all of it (see
+    /// [`nativeboat_layout::paint::Scene::painted_areas`]).
+    pub fn painted_areas(&self) -> Option<Vec<(f32, f32, f32, f32)>> {
+        let rendered = self.rendered()?;
+        let (width, height) = self.viewport();
+        let areas = rendered
+            .scene
+            .painted_areas(nativeboat_ir::Rect::new(0.0, 0.0, width, height))?;
+        Some(
+            areas
+                .into_iter()
+                .map(|area| (area.x, area.y, area.width, area.height))
+                .collect(),
+        )
+    }
+
     /// Sets whether the window shows what lies behind it where the page
     /// paints no background, instead of white.
     pub fn set_transparent(&self, transparent: bool) {

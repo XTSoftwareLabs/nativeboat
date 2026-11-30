@@ -59,6 +59,9 @@ pub struct Scene {
     resizers: Vec<Hit>,
     /// Scroll containers painted in place, in paint order.
     scrollers: Vec<InPlace>,
+    /// Whether neither the root nor the body paints a background, so the
+    /// canvas shows what lies behind the document.
+    transparent_canvas: bool,
 }
 
 /// A scroll container painted in place, under a transform that scales or
@@ -307,11 +310,33 @@ impl Scene {
             frame: NativeChild::Frame(node.index()),
             area,
             found: false,
+            canvas: false,
             covers: Vec::new(),
         };
         let root = &self.tree.root;
         walk.surface(root, (root.rect.x, root.rect.y), None);
         walk.covers
+    }
+
+    /// Where the document paints within `area`, when it lies in a frame:
+    /// `None` when its canvas paints a background over all of it, else the
+    /// rectangles of what it paints, through which alone a frame shows, as
+    /// what lies behind a transparent frame shows through it elsewhere.
+    pub fn painted_areas(&self, area: Rect) -> Option<Vec<Rect>> {
+        if !self.transparent_canvas {
+            return None;
+        }
+        let mut walk = CoverWalk {
+            frame: NativeChild::Frame(u64::MAX),
+            area,
+            found: true,
+            // The canvas paints the base, which is not the document's.
+            canvas: true,
+            covers: Vec::new(),
+        };
+        let root = &self.tree.root;
+        walk.surface(root, (root.rect.x, root.rect.y), None);
+        Some(merged(walk.covers))
     }
 }
 
@@ -321,7 +346,38 @@ struct CoverWalk {
     area: Rect,
     /// Whether the walk has passed the frame's paint position.
     found: bool,
+    /// Whether the first fill, the canvas, is still to be passed by.
+    canvas: bool,
     covers: Vec<Rect>,
+}
+
+/// Rectangles with those on one row that touch or overlap made one, and
+/// those another contains left out, so a region of them stays small.
+fn merged(mut rects: Vec<Rect>) -> Vec<Rect> {
+    rects.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    let mut out: Vec<Rect> = Vec::new();
+    for rect in rects {
+        let contained = |known: &Rect| {
+            known.x <= rect.x
+                && known.y <= rect.y
+                && known.x + known.width >= rect.x + rect.width
+                && known.y + known.height >= rect.y + rect.height
+        };
+        if out.iter().rev().take(64).any(contained) {
+            continue;
+        }
+        if let Some(last) = out.last_mut()
+            && last.y == rect.y
+            && last.height == rect.height
+            && rect.x <= last.x + last.width + 1.0
+        {
+            let right = (last.x + last.width).max(rect.x + rect.width);
+            last.width = right - last.x;
+            continue;
+        }
+        out.push(rect);
+    }
+    out
 }
 
 fn overlap(a: Rect, b: Rect) -> Option<Rect> {
@@ -416,6 +472,10 @@ impl CoverWalk {
                 }
                 DisplayItem::PopOpacity => {
                     opacities.pop();
+                    None
+                }
+                DisplayItem::Fill { .. } if self.canvas => {
+                    self.canvas = false;
                     None
                 }
                 DisplayItem::Fill { rect, color, .. } => (color.a > 0.0).then_some(*rect),
@@ -3360,6 +3420,7 @@ pub fn scene_over(
     }
     shadows_over_children(&mut root);
     painter.scene.tree.root = root;
+    painter.scene.transparent_canvas = canvas.is_none();
     painter.scene
 }
 

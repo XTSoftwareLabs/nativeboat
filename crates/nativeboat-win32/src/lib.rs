@@ -120,8 +120,9 @@ pub use window::{
     WindowOptions, adopt, apply, client_size, close, complete_composition, create_child,
     create_window, destroy, focus, focus_content, focus_control, follow_focus, hwnd, is_maximized,
     is_minimized, is_transparent, is_visible, keyboard_input, maximize, minimize, move_top,
-    place_child, restore, scale, scrollbar_room, set_child_holes, set_client_size, set_cursor,
-    set_size_limits, set_title, set_zoom, show, title, type_into_control, window_ids, zoom,
+    place_child, restore, scale, scrollbar_room, set_child_holes, set_child_region,
+    set_client_size, set_cursor, set_size_limits, set_title, set_zoom, show, title,
+    type_into_control, window_ids, zoom,
 };
 
 use core::fmt;
