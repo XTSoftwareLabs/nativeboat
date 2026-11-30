@@ -141,7 +141,13 @@ fn class_of(control: &Control) -> (PCWSTR, u32, u32) {
         ControlKind::Password => (w!("EDIT"), edit | ES_PASSWORD as u32, extended),
         ControlKind::TextArea => (
             w!("EDIT"),
-            (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32 | WS_VSCROLL | WS_TABSTOP,
+            (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32
+                | if control.state.hides_scrollbar {
+                    0
+                } else {
+                    WS_VSCROLL
+                }
+                | WS_TABSTOP,
             extended,
         ),
         ControlKind::ComboBox => (
@@ -533,6 +539,12 @@ fn configure(window: WindowId, hwnd: HWND, surface: u64, old: Option<&Control>, 
                 if aligned != style {
                     SetWindowLongW(hwnd, GWL_STYLE, aligned as i32);
                     InvalidateRect(hwnd, null(), 1);
+                }
+                // A text area's scrollbar shows or hides as its style says.
+                if control.kind == ControlKind::TextArea
+                    && old.is_some_and(|old| old.state.hides_scrollbar != state.hides_scrollbar)
+                {
+                    ShowScrollBar(hwnd, SB_VERT, i32::from(!state.hides_scrollbar));
                 }
             }
             send(hwnd, EM_SETREADONLY, usize::from(state.read_only), 0);

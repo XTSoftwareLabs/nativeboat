@@ -2016,3 +2016,37 @@ fn pointers_over_controls_reach_the_page_and_take_its_cursor() {
     assert_eq!(left, outside);
     destroy(window);
 }
+
+/// A text area whose style hides its scrollbar has none; it shows again
+/// when the style no longer hides it.
+#[test]
+fn text_areas_hide_scrollbars_their_style_hides() {
+    let window = window();
+    let hidden = ControlState {
+        hides_scrollbar: true,
+        ..state("a\nb")
+    };
+    apply(
+        window,
+        &[
+            Change::AddControl {
+                surface: 0,
+                control: control(1, ControlKind::TextArea, hidden.clone()),
+            },
+            Change::AddControl {
+                surface: 0,
+                control: control(2, ControlKind::TextArea, state("a\nb")),
+            },
+        ],
+    );
+    assert_eq!(style(get(window, 1)) & WS_VSCROLL, 0);
+    assert_ne!(style(get(window, 2)) & WS_VSCROLL, 0);
+    apply(
+        window,
+        &[Change::UpdateControl {
+            control: control(1, ControlKind::TextArea, state("a\nb")),
+        }],
+    );
+    assert_ne!(style(get(window, 1)) & WS_VSCROLL, 0);
+    destroy(window);
+}
