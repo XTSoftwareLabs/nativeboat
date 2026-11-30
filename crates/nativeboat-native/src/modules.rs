@@ -1697,6 +1697,27 @@ pub fn load_compiled(
         return Ok(None);
     };
     let Some(entry) = realm.script_entry(&path) else {
+        // Module tracing names what the realm has instead.
+        if crate::platform::modules_traced() {
+            let file = path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let scripts = realm.registered_scripts();
+            let alike: Vec<&str> = scripts
+                .iter()
+                .map(|(key, _)| *key)
+                .filter(|key| key.ends_with(&file))
+                .take(4)
+                .collect();
+            crate::platform::write_stderr(&format!(
+                "nativeboat: no compiled module for {path} among {} scripts; alike: {}
+",
+                scripts.len(),
+                alike.join(", ")
+            ));
+        }
         return Ok(None);
     };
     let namespace = realm.load_entry_now(entry)?;

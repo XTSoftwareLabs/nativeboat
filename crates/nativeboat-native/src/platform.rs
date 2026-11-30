@@ -246,6 +246,24 @@ pub fn write_stderr(text: &str) -> bool {
     write(unsafe { GetStdHandle(STD_ERROR_HANDLE) }, text.as_bytes())
 }
 
+/// Whether `NATIVEBOAT_TRACE_MODULE_EVALUATION` asks for module tracing.
+pub fn modules_traced() -> bool {
+    use core::sync::atomic::{AtomicU8, Ordering};
+    /// Zero until read, then one when tracing is off and two when it is on.
+    static TRACING: AtomicU8 = AtomicU8::new(0);
+    let mut tracing = TRACING.load(Ordering::Relaxed);
+    if tracing == 0 {
+        let name = JsStr::from("NATIVEBOAT_TRACE_MODULE_EVALUATION");
+        tracing = if environment_value(&name).is_some() {
+            2
+        } else {
+            1
+        };
+        TRACING.store(tracing, Ordering::Relaxed);
+    }
+    tracing == 2
+}
+
 /// Reports a module's evaluation on standard error when
 /// `NATIVEBOAT_TRACE_MODULE_EVALUATION` is set. Generated programs call this
 /// for every module they load, so the variable is read once per process.
