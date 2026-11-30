@@ -354,6 +354,14 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
     ("url", |page, _, _| Ok(string(&page.url()))),
     // A package script the page inserts, by URL: a promise of its run.
     ("loadScript", |_, realm, args| {
+        if crate::frame::traced() {
+            let url = text(realm, args, 0)?;
+            let found = realm.script_entry(&url).is_some();
+            crate::platform::write_stderr(&alloc::format!(
+                "nativeboat: module script {url} {}\n",
+                if found { "loads" } else { "was not compiled" }
+            ));
+        }
         realm.load_script(arg(args, 0))
     }),
     // A script the page inserts with text, run now as the template it was
