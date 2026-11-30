@@ -794,6 +794,8 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
             .with_message("scripts are compiled into native applications only")
             .into())
     }),
+    // No classic script was compiled for any URL.
+    ("runScript", |_, _, _| Ok(JsValue::from(false))),
     ("rect", |page, args, context| {
         let id = number(args, 0, context)? as u32;
         Ok(rect(page.rect(NodeId(id)), context))

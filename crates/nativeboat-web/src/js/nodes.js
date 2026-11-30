@@ -36,6 +36,8 @@ const scriptTypes = /^(?:(?:text|application)\/(?:java|ecma)script|module)$/i;
 const startScripts = (node) => {
   if (!node || !node.isConnected || node.ownerDocument !== document) return;
   const scripts = node.localName === 'script' ? [node] : typeof node.querySelectorAll === 'function' ? Array.from(node.querySelectorAll('script')) : [];
+  const classic = [];
+  const modules = [];
   for (const script of scripts) {
     const src = script.getAttribute('src');
     const type = script.getAttribute('type');
@@ -58,30 +60,37 @@ const startScripts = (node) => {
       continue;
     }
     startedScripts.add(script);
-    if (!(type && type.trim().toLowerCase() === 'module') && typeof page.runScript === 'function') {
-      const url = new URL(src, document.baseURI).href;
-      setTimeout(() => {
-        let found = true;
-        try {
-          found = page.runScript(url);
-        } catch (error) {
-          host.report(error, false);
-        }
-        script.dispatchEvent(new Event(found ? 'load' : 'error'));
-      }, 0);
-      continue;
-    }
-    let loading;
-    try {
-      loading = page.loadScript(new URL(src, document.baseURI).href);
-    } catch (error) {
-      loading = Promise.reject(error);
-    }
-    Promise.resolve(loading).then(
-      () => script.dispatchEvent(new Event('load')),
-      () => script.dispatchEvent(new Event('error')),
-    );
+    const url = new URL(src, document.baseURI).href;
+    if (!(type && type.trim().toLowerCase() === 'module') && typeof page.runScript === 'function') classic.push([script, url]);
+    else modules.push([script, url]);
   }
+  if (classic.length === 0 && modules.length === 0) return;
+  // The scripts run in a task once inserted, classic ones in document order
+  // and then module scripts, which browsers defer: a module after a classic
+  // script that defines its globals finds them.
+  setTimeout(() => {
+    for (const [script, url] of classic) {
+      let found = true;
+      try {
+        found = page.runScript(url);
+      } catch (error) {
+        host.report(error, false);
+      }
+      script.dispatchEvent(new Event(found ? 'load' : 'error'));
+    }
+    for (const [script, url] of modules) {
+      let loading;
+      try {
+        loading = page.loadScript(url);
+      } catch (error) {
+        loading = Promise.reject(error);
+      }
+      Promise.resolve(loading).then(
+        () => script.dispatchEvent(new Event('load')),
+        () => script.dispatchEvent(new Event('error')),
+      );
+    }
+  }, 0);
 };
 const CHILD_NODES = Symbol('nativeboat.childNodes'), ELEMENT_CHILDREN = Symbol('nativeboat.children');
 const ownTree = (node, owner) => {

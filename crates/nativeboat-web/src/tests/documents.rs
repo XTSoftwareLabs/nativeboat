@@ -102,6 +102,23 @@ fn iframes_reflect_their_attributes_and_have_no_browsing_context_yet() {
     "#);
 }
 
+/// The scripts a written document names run in a task once inserted:
+/// classic ones in document order, then module scripts, which browsers
+/// defer, so that a module finds what an earlier classic script defined.
+#[test]
+fn written_module_scripts_run_after_classic_ones() {
+    let mut page = fixture("<p>old</p>");
+    page.check(r#"
+      globalThis.order=[];document.open();
+      document.write('<html><head><script type="module" src="early.js"></script><script src="classic.js"></script></head><body><script type="module" src="late.js"></script></body></html>');
+      document.close();
+      for (const script of document.querySelectorAll('script')) script.addEventListener('error',()=>order.push(script.getAttribute('src')));
+      eq(order.length,0,'not yet');
+    "#);
+    page.settle();
+    page.check("eq(order.join(),'classic.js,early.js,late.js','classic scripts first');");
+}
+
 #[test]
 fn document_write_replaces_the_document_and_loads_it_again() {
     let mut page = fixture("<p id=old>old</p>");
