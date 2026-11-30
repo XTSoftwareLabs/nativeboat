@@ -393,6 +393,21 @@ fn flex_rows_with_controls() {
     assert_eq!(rect(&dom, &result, "b"), Rect::new(161.0, 12.0, 43.0, 22.0));
 }
 
+/// Intrinsic keywords limit widths as in browsers: VS Code's list rows give
+/// their actions `flex-grow: 100; max-width: fit-content`, which keeps them
+/// to their content beside a label that takes the rest, and an item with
+/// `min-width: max-content` does not shrink below its content.
+#[test]
+fn intrinsic_min_and_max_widths_limit_flex_items() {
+    let (dom, result) = lay_out(
+        "<div id=row><div id=label>README.md</div><div id=actions><span></span><span></span></div></div><div id=narrow><div id=wide><span class=b></span><span class=b></span></div></div>",
+        "#row { display: flex; width: 300px } #label { flex: 1; min-width: 0; overflow: hidden } #actions { display: flex; flex-grow: 100; max-width: fit-content } #actions span { width: 16px; height: 16px; flex-shrink: 0 } #narrow { display: flex; width: 20px } #wide { overflow: hidden; min-width: max-content } .b { display: inline-block; width: 30px; height: 10px }",
+    );
+    assert_eq!(rect(&dom, &result, "actions").width, 32.0);
+    assert_eq!(rect(&dom, &result, "label").width, 268.0);
+    assert_eq!(rect(&dom, &result, "wide").width, 60.0);
+}
+
 #[test]
 fn percentage_controls_shrink_with_their_containers() {
     // Element Plus number inputs: the wrapper's min-content width must not
@@ -1160,6 +1175,7 @@ fn generated_content_needs_items() {
         fixed_table: false,
         text_line: None,
         compressed: None,
+        intrinsic_limits: [None, None],
     });
     tree.cache_clear(taffy::NodeId::from(0usize));
 }

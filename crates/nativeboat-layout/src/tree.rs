@@ -280,6 +280,36 @@ struct Node {
     /// `max-width` resolved against zero, which its min-content
     /// contribution takes where they are cyclic.
     compressed: Option<Box<Style>>,
+    /// The intrinsic size keywords of its `min-width` and `max-width`,
+    /// which the layout engine's limits do not take: its parent resolves
+    /// them to the box's measured widths as it lays it out.
+    intrinsic_limits: [Option<Intrinsic>; 2],
+}
+
+/// `min-content`, `max-content` or `fit-content` as a limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Intrinsic {
+    Min,
+    Max,
+    Fit,
+}
+
+/// The intrinsic keywords of a style's `min-width` and `max-width`.
+fn intrinsic_limits(style: &ComputedStyle) -> [Option<Intrinsic>; 2] {
+    use nativeboat_css::types::{MaxSize, Size as CssSize};
+    let min = match style.min_width {
+        CssSize::MinContent => Some(Intrinsic::Min),
+        CssSize::MaxContent => Some(Intrinsic::Max),
+        CssSize::FitContent => Some(Intrinsic::Fit),
+        _ => None,
+    };
+    let max = match style.max_width {
+        MaxSize::MinContent => Some(Intrinsic::Min),
+        MaxSize::MaxContent => Some(Intrinsic::Max),
+        MaxSize::FitContent => Some(Intrinsic::Fit),
+        _ => None,
+    };
+    [min, max]
 }
 
 type BrokenLines = (f32, Vec<AtomSize>, Rc<crate::inline::Lines>);
@@ -767,8 +797,125 @@ impl LayoutPartialTree for Tree<'_> {
     }
 }
 
-/// Lays out a node by its kind.
+/// Lays out a node by its kind, its children's intrinsic `min-width` and
+/// `max-width` resolved meanwhile.
 fn compute_node(tree: &mut Tree<'_>, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
+    let limited = resolve_intrinsic_limits(tree, usize::from(node), &inputs);
+    let output = compute_node_kind(tree, node, inputs);
+    for (child, min, max) in limited {
+        let style = &mut tree.nodes[child].style;
+        style.min_size.width = min;
+        style.max_size.width = max;
+    }
+    output
+}
+
+/// Gives the children of a box whose `min-width` or `max-width` is an
+/// intrinsic keyword those limits in pixels for its layout, as browsers
+/// resolve them: `min-content` and `max-content` are the child's widths at
+/// those sizes, and `fit-content` the room the box gives it, clamped
+/// between them. The children's limits before, to restore after.
+fn resolve_intrinsic_limits(
+    tree: &mut Tree<'_>,
+    index: usize,
+    inputs: &LayoutInput,
+) -> Vec<(usize, LengthPercentageAuto, LengthPercentageAuto)> {
+    let limited: Vec<usize> = tree.nodes[index]
+        .children
+        .iter()
+        .copied()
+        .filter(|child| tree.nodes[*child].intrinsic_limits != [None, None])
+        .collect();
+    if limited.is_empty() {
+        return Vec::new();
+    }
+    // The room for a child: this box's content width.
+    let style = &tree.nodes[index].style;
+    let basis = inputs.parent_size.width;
+    let edges = (style.padding.resolve_or_zero(basis, CalcStore::resolve)
+        + style.border.resolve_or_zero(basis, CalcStore::resolve))
+    .horizontal_axis_sum();
+    let content = inputs
+        .known_dimensions
+        .width
+        .or(inputs.available_space.width.into_option())
+        .map(|width| (width - edges).max(0.0));
+    let measure = |tree: &mut Tree<'_>, child: usize, width: AvailableSpace| {
+        tree.compute_child_layout(
+            taffy::NodeId::from(child),
+            LayoutInput {
+                run_mode: RunMode::ComputeSize,
+                sizing_mode: SizingMode::InherentSize,
+                axis: RequestedAxis::Horizontal,
+                known_dimensions: Size::NONE,
+                known_dimensions_are_definite: Size {
+                    width: false,
+                    height: false,
+                },
+                parent_size: Size {
+                    width: content,
+                    height: None,
+                },
+                available_space: Size {
+                    width,
+                    height: AvailableSpace::MaxContent,
+                },
+                vertical_margins_are_collapsible: Line::FALSE,
+            },
+        )
+        .size
+        .width
+    };
+    let mut before = Vec::with_capacity(limited.len());
+    for child in limited {
+        let limits = tree.nodes[child].intrinsic_limits;
+        let smallest = measure(tree, child, AvailableSpace::MinContent);
+        let largest = measure(tree, child, AvailableSpace::MaxContent);
+        let style = &tree.nodes[child].style;
+        let margins = style
+            .margin
+            .map(|margin| margin.resolve_to_option(content.unwrap_or(0.0), CalcStore::resolve))
+            .map(|margin| margin.unwrap_or(0.0))
+            .horizontal_axis_sum();
+        // Limits apply to the content box unless the box sizes its border.
+        let own_edges = if style.box_sizing == taffy::BoxSizing::ContentBox {
+            (style.padding.resolve_or_zero(content, CalcStore::resolve)
+                + style.border.resolve_or_zero(content, CalcStore::resolve))
+            .horizontal_axis_sum()
+        } else {
+            0.0
+        };
+        let width = |keyword: Intrinsic| {
+            let width = match keyword {
+                Intrinsic::Min => smallest,
+                Intrinsic::Max => largest,
+                Intrinsic::Fit => match content {
+                    Some(room) => largest.min(smallest.max(room - margins)),
+                    None => largest,
+                },
+            };
+            LengthPercentageAuto::length((width - own_edges).max(0.0))
+        };
+        let style = &mut tree.nodes[child].style;
+        before.push((child, style.min_size.width, style.max_size.width));
+        if let Some(keyword) = limits[0] {
+            style.min_size.width = width(keyword);
+        }
+        if let Some(keyword) = limits[1] {
+            style.max_size.width = width(keyword);
+        }
+        // Sizes cached under other limits do not hold.
+        tree.nodes[child].cache.clear();
+    }
+    before
+}
+
+/// Lays out a node by its kind.
+fn compute_node_kind(
+    tree: &mut Tree<'_>,
+    node: taffy::NodeId,
+    inputs: LayoutInput,
+) -> LayoutOutput {
     let index = usize::from(node);
     match tree.nodes[index].kind.clone() {
         Kind::Container(Mode::Block) => compute_block_layout(tree, node, inputs, None),
@@ -1149,6 +1296,7 @@ impl Builder<'_> {
             fixed_table: false,
             text_line: None,
             compressed: None,
+            intrinsic_limits: [None, None],
         });
         self.nodes.len() - 1
     }
@@ -2699,6 +2847,7 @@ impl Builder<'_> {
             };
         }
         let index = self.add(Some(node), Kind::Container(own_mode), taffy);
+        self.nodes[index].intrinsic_limits = intrinsic_limits(style);
         self.nodes[index].cell_width = cell_width;
         self.nodes[index].fixed_table = table && fixed_table;
         let positioned = style.position != PositionKind::Static;
