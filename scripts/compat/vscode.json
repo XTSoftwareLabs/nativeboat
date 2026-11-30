@@ -10,10 +10,7 @@
     "!extensions/vscode-colorize-tests",
     "!extensions/vscode-colorize-perf-tests",
     "!extensions/vscode-test-resolver",
-    "!extensions/copilot",
-    "!extensions/ms-vscode.js-debug",
-    "!extensions/ms-vscode.js-debug-companion",
-    "!extensions/ms-vscode.vscode-js-profile-table"
+    "!extensions/copilot"
   ],
   "documents": [
     "src/vs/workbench/contrib/webview/browser/pre/*.html"
@@ -30,6 +27,8 @@
   "forks": [
     "extensions/markdown-language-features/node_modules/vscode-markdown-languageserver/dist/node/workerMain",
     "extensions/node_modules/typescript/lib/tsserver.js",
-    "extensions/ipynb/out/notebookSerializerWorker.js"
+    "extensions/ipynb/out/notebookSerializerWorker.js",
+    "extensions/ms-vscode.js-debug/src/hash.js",
+    "extensions/ms-vscode.js-debug/src/renameWorker.js"
   ]
 }
