@@ -2011,6 +2011,72 @@ const scrollWindow = (args, relative) => {
   if (root) root[relative ? 'scrollBy' : 'scrollTo'](...args);
 };
 
+// `window.find(text, caseSensitive, backwards, wrapAround, wholeWord)`, as
+// Chromium has it: the next occurrence of the text in the document's text
+// after the selection (before it, backwards) is selected and scrolled into
+// view. Whether one was found.
+const findText = (string, caseSensitive, backwards, wrapAround, wholeWord) => {
+  const needle = String(string ?? '');
+  const root = document.body || document.documentElement;
+  if (!needle || !root) return false;
+  const pieces = [];
+  let text = '';
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const parent = node.parentNode && node.parentNode.localName;
+    if (parent === 'script' || parent === 'style' || parent === 'template') continue;
+    pieces.push([node, text.length]);
+    text += node.data;
+  }
+  const haystack = caseSensitive ? text : text.toLowerCase();
+  const wanted = caseSensitive ? needle : needle.toLowerCase();
+  // The offset in the text of a point in one of its nodes.
+  const offsetOf = (node, offset) => {
+    const piece = pieces.find(([candidate]) => candidate === node);
+    return piece ? piece[1] + offset : null;
+  };
+  let start = backwards ? text.length : 0;
+  if (selection.rangeCount) {
+    const range = selection.getRangeAt(0);
+    const point = backwards ? offsetOf(range.startContainer, range.startOffset) : offsetOf(range.endContainer, range.endOffset);
+    if (point !== null) start = point;
+  }
+  const word = /[\p{L}\p{N}_]/u;
+  const whole = (at) =>
+    !wholeWord || ((at === 0 || !word.test(text[at - 1])) && (at + needle.length >= text.length || !word.test(text[at + needle.length])));
+  const search = (from) => {
+    if (backwards) {
+      for (let at = haystack.lastIndexOf(wanted, from - needle.length); at >= 0; at = haystack.lastIndexOf(wanted, at - 1)) {
+        if (whole(at)) return at;
+        if (at === 0) break;
+      }
+    } else {
+      for (let at = haystack.indexOf(wanted, from); at >= 0; at = haystack.indexOf(wanted, at + 1)) {
+        if (whole(at)) return at;
+      }
+    }
+    return -1;
+  };
+  let found = search(start);
+  if (found < 0 && wrapAround) found = search(backwards ? text.length : 0);
+  if (found < 0) return false;
+  // The node and offset of a text offset, at the start or end of a match.
+  const pointAt = (offset, end) => {
+    for (let index = pieces.length - 1; index >= 0; index--) {
+      const [node, first] = pieces[index];
+      if (first < offset || (!end && first === offset)) return [node, offset - first];
+    }
+    return [pieces[0][0], 0];
+  };
+  const [startNode, startOffset] = pointAt(found, false);
+  const [endNode, endOffset] = pointAt(found + needle.length, true);
+  selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset);
+  const element = startNode.parentNode;
+  if (element && typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'center', inline: 'nearest' });
+  return true;
+};
+
 const globals = {
   window: global,
   self: global,
@@ -2045,6 +2111,8 @@ const globals = {
   matchMedia,
   getComputedStyle,
   getSelection: () => selection,
+  find: (string, caseSensitive = false, backwards = false, wrapAround = false, wholeWord = false) =>
+    findText(string, !!caseSensitive, !!backwards, !!wrapAround, !!wholeWord),
   reportError: (error) => host.report(error, false),
   alert: (message = '') => {
     if (typeof host.web.onalert === 'function') host.web.onalert(String(message));
