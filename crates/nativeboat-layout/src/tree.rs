@@ -289,24 +289,24 @@ struct Node {
 /// `min-content`, `max-content` or `fit-content` as a limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Intrinsic {
-    MinContent,
-    MaxContent,
-    FitContent,
+    Min,
+    Max,
+    Fit,
 }
 
 /// The intrinsic keywords of a style's `min-width` and `max-width`.
 fn intrinsic_limits(style: &ComputedStyle) -> [Option<Intrinsic>; 2] {
     use nativeboat_css::types::{MaxSize, Size as CssSize};
     let min = match style.min_width {
-        CssSize::MinContent => Some(Intrinsic::MinContent),
-        CssSize::MaxContent => Some(Intrinsic::MaxContent),
-        CssSize::FitContent => Some(Intrinsic::FitContent),
+        CssSize::MinContent => Some(Intrinsic::Min),
+        CssSize::MaxContent => Some(Intrinsic::Max),
+        CssSize::FitContent => Some(Intrinsic::Fit),
         _ => None,
     };
     let max = match style.max_width {
-        MaxSize::MinContent => Some(Intrinsic::MinContent),
-        MaxSize::MaxContent => Some(Intrinsic::MaxContent),
-        MaxSize::FitContent => Some(Intrinsic::FitContent),
+        MaxSize::MinContent => Some(Intrinsic::Min),
+        MaxSize::MaxContent => Some(Intrinsic::Max),
+        MaxSize::FitContent => Some(Intrinsic::Fit),
         _ => None,
     };
     [min, max]
@@ -887,9 +887,9 @@ fn resolve_intrinsic_limits(
         };
         let width = |keyword: Intrinsic| {
             let width = match keyword {
-                Intrinsic::MinContent => smallest,
-                Intrinsic::MaxContent => largest,
-                Intrinsic::FitContent => match content {
+                Intrinsic::Min => smallest,
+                Intrinsic::Max => largest,
+                Intrinsic::Fit => match content {
                     Some(room) => largest.min(smallest.max(room - margins)),
                     None => largest,
                 },
