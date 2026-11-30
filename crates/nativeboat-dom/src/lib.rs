@@ -36,7 +36,7 @@ pub use element::{InlineStyle, Namespace};
 pub use events::{Event, Listener, ListenerOptions, Phase};
 pub use journal::Journal;
 pub use mutation::{MutationKind, MutationRecord, ObserveOptions};
-pub use query::ElementRef;
+pub use query::{ElementRef, RelationalCache};
 pub use range::Boundary;
 pub use shadow::{ShadowRootData, ShadowRootMode};
 

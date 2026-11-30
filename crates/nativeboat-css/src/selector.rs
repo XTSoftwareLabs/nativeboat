@@ -884,6 +884,15 @@ pub trait Element: Sized {
     fn is_same(&self, other: &Self) -> bool;
     /// Whether this is the document element.
     fn is_root(&self) -> bool;
+
+    /// Whether one of `:has()`'s relative selectors (`key` names it) matches
+    /// relative to this element, as `compute` finds: an implementation may
+    /// remember the answer while the document cannot change, as when the
+    /// same ancestor's `:has()` is asked for each of its descendants.
+    fn memoized_relative(&self, key: usize, compute: &mut dyn FnMut() -> bool) -> bool {
+        let _ = key;
+        compute()
+    }
     /// Whether this is the scoping root of a query (`:scope`); stylesheets
     /// scope to the document element.
     fn is_scope(&self) -> bool {
@@ -1279,9 +1288,10 @@ fn matches_pseudo_class<E: Element>(pseudo: &PseudoClass, element: &E) -> bool {
         PseudoClass::NthLastOfType(nth) => nth.matches(sibling_position(element, true, true)),
         PseudoClass::Not(list) => !list.matches(element),
         PseudoClass::Is(list) | PseudoClass::Where(list) => list.matches(element),
-        PseudoClass::Has(relative) => relative
-            .iter()
-            .any(|relative| has_relative(element, relative)),
+        PseudoClass::Has(relative) => relative.iter().any(|relative| {
+            let key = core::ptr::from_ref(relative) as usize;
+            element.memoized_relative(key, &mut || has_relative(element, relative))
+        }),
         PseudoClass::Host(list) => {
             element.is_featureless_host()
                 && list
