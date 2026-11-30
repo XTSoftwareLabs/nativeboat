@@ -902,12 +902,24 @@ fn load_package(
         updater_config.as_ref(),
         &mut warnings,
     );
-    let build_steps = scripts::build_steps_with_compiler(
+    // The settings' own steps come first: they may fetch what the others
+    // and the plugin settings expect.
+    let mut build_steps: Vec<scripts::Step> = settings
+        .steps
+        .iter()
+        .flatten()
+        .map(|command| scripts::Step {
+            script: "nativeboat:steps".to_owned(),
+            command: command.clone(),
+            optional: false,
+        })
+        .collect();
+    build_steps.extend(scripts::build_steps_with_compiler(
         root,
         package,
         &missing,
         renderer_build.as_ref().map(|_| "electron-vite"),
-    );
+    ));
     let output_directory = builder::output_directory(&build, &emits);
     let application_files =
         builder::application_files(root, &build, &[std::path::PathBuf::from(&output_directory)]);

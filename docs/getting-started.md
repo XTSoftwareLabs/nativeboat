@@ -189,3 +189,17 @@ when the application's own build makes the file:
 server. A path may leave out `.js` and may name a file that a
 `tsconfig.json` emits from a TypeScript source. Plugin packages' `main`
 modules need no entry: they can already be forked.
+
+## Build steps
+
+The build runs what the packaging script runs before it packages, such as
+generating resources. When part of that pipeline is not a package script,
+`steps` names shell commands to run first, in the project, in order. A
+failing command fails the build. An editor whose packaging downloads some
+of its built-in extensions might take:
+
+```json
+{
+  "steps": ["npm run download-builtin-extensions", "node scripts/place-extensions.js"]
+}
+```
