@@ -322,6 +322,26 @@ fn text(realm: &mut Realm, value: &Value, key: &str) -> String {
     ops::to_string(realm, &value).unwrap().to_rust_lossy()
 }
 
+/// With calls profiled, an error's stack lists the calls in progress when
+/// it was made, innermost first, after its header.
+#[test]
+fn profiled_errors_have_frames_of_the_calls_in_progress() {
+    let mut realm = Realm::new();
+    let mut profile = crate::trace::CallProfile::default();
+    profile.enter("outer");
+    profile.enter("inner");
+    realm.call_profile = Some(profile);
+    let base = global(&mut realm, "Error");
+    let error = ops::construct(&mut realm, &base, &[Value::str("a")]).unwrap();
+    assert_eq!(
+        text(&mut realm, &error, "stack"),
+        "Error: a\n    at inner\n    at outer"
+    );
+    realm.call_profile = Some(crate::trace::CallProfile::default());
+    let error = ops::construct(&mut realm, &base, &[Value::str("b")]).unwrap();
+    assert_eq!(text(&mut realm, &error, "stack"), "Error: b");
+}
+
 #[test]
 fn errors_have_v8_lazy_stack_headers() {
     let mut realm = Realm::new();
