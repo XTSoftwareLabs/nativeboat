@@ -707,11 +707,12 @@ pub fn place_child(window: WindowId, rect: Option<(f32, f32, f32, f32)>) {
     }
 }
 
+/// A child window's holes and its size, in device pixels.
+type Holes = (Vec<[i32; 4]>, (i32, i32));
+
 local! {
-    /// The holes of each window of [`create_child`] and its size, in
-    /// device pixels, as last set.
-    static HOLES: RefCell<HashMap<WindowId, (Vec<[i32; 4]>, (i32, i32))>> =
-        RefCell::new(HashMap::new());
+    /// The holes of each window of [`create_child`], as last set.
+    static HOLES: RefCell<HashMap<WindowId, Holes>> = RefCell::new(HashMap::new());
 }
 
 /// Leaves holes in a window of [`create_child`], at rectangles of its
