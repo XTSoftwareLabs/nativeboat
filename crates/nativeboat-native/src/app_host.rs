@@ -308,6 +308,8 @@ static PAINT_CONTEXT: AtomicUsize = AtomicUsize::new(0);
 static PAINT_HANDLER: AtomicUsize = AtomicUsize::new(0);
 static PRINT_CONTEXT: AtomicUsize = AtomicUsize::new(0);
 static PRINT_HANDLER: AtomicUsize = AtomicUsize::new(0);
+static FRAME_CONTEXT: AtomicUsize = AtomicUsize::new(0);
+static FRAME_HANDLER: AtomicUsize = AtomicUsize::new(0);
 static PAGE_TEXT_CONTEXT: AtomicUsize = AtomicUsize::new(0);
 static PAGE_TEXT_HANDLER: AtomicUsize = AtomicUsize::new(0);
 static WINDOW_EVENT_CONTEXT: AtomicUsize = AtomicUsize::new(0);
@@ -475,6 +477,66 @@ pub fn set_page_text_handler(context: *mut c_void, handler: Option<PageTextHandl
         handler.map_or(0, |handler| handler as usize),
         Ordering::Release,
     );
+}
+
+/// A question about the frames of the page a window shows, as the main
+/// process asks them through `webContents.mainFrame.framesInSubtree`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameRequest<'a> {
+    /// The names of the page's frames, as their `<iframe>` elements give
+    /// them.
+    Names,
+    /// Finds text in the frame with a name, or in the frames in it: the
+    /// next match after the selection (before it when not `forward`) when
+    /// `next`, else the first (or last).
+    Find {
+        name: &'a str,
+        text: &'a str,
+        forward: bool,
+        next: bool,
+    },
+    /// Ends finding in the frame with a name, keeping or clearing what it
+    /// selected.
+    StopFind { name: &'a str, keep: bool },
+}
+
+/// What a [`FrameRequest`] finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameAnswer {
+    /// No page or frame answered.
+    None,
+    /// The names of the page's frames.
+    Names(Vec<alloc::string::String>),
+    /// How many matches a find found, and which of them, from 1, it
+    /// selected.
+    Found { matches: u32, active: u32 },
+}
+
+/// The pages' answerer of frame requests.
+pub type FrameHandler = unsafe fn(*mut c_void, usize, &FrameRequest<'_>) -> FrameAnswer;
+
+/// Installs the pages' answerer of frame requests and its context, which
+/// must stay valid until the message loop exits.
+pub fn set_frame_handler(context: *mut c_void, handler: Option<FrameHandler>) {
+    FRAME_CONTEXT.store(context as usize, Ordering::Release);
+    FRAME_HANDLER.store(
+        handler.map_or(0, |handler| handler as usize),
+        Ordering::Release,
+    );
+}
+
+/// Asks the page a window shows about its frames; [`FrameAnswer::None`]
+/// without one.
+pub fn frame_request(window: Window, request: &FrameRequest<'_>) -> FrameAnswer {
+    let handler = FRAME_HANDLER.load(Ordering::Acquire);
+    if handler == 0 {
+        return FrameAnswer::None;
+    }
+    // SAFETY: installed with this type by `set_frame_handler`.
+    let handler = unsafe { core::mem::transmute::<usize, FrameHandler>(handler) };
+    let context = FRAME_CONTEXT.load(Ordering::Acquire) as *mut c_void;
+    // SAFETY: the page windows keep the context alive.
+    unsafe { handler(context, window.0, request) }
 }
 
 /// Calls a text method of the page a window shows; `false` without one.

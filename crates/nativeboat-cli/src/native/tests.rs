@@ -851,6 +851,77 @@ fn pages_open_windows_and_navigate() {
     );
 }
 
+/// The main process finds text in a window's frames, as VS Code finds in
+/// its webviews: `mainFrame.framesInSubtree` lists the page's frames by
+/// their `<iframe>` names, and `findInFrame` reports the matches and the
+/// selected one with a `found-in-frame` event, the next one when asked.
+#[test]
+#[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
+fn main_process_finds_text_in_frames() {
+    let sysroot = PathBuf::from(std::env::var_os("NATIVEBOAT_RENDERER_TOOLCHAIN").unwrap());
+    assert!(sysroot.join("renderer-libs").is_dir());
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-find-frame-test","type":"module","main":"main.ts","devDependencies":{"electron":"44"}}"#,
+        ),
+        (
+            "main.ts",
+            "import { app, BrowserWindow } from 'electron';\n\
+             const window = new BrowserWindow({ show: false });\n\
+             setTimeout(() => { console.log('lost'); app.quit(); }, 8000);\n\
+             window.webContents.on('did-finish-load', () => setTimeout(() => {\n\
+               const frames = window.webContents.mainFrame.framesInSubtree;\n\
+               const frame = frames.find((candidate) => candidate.name === 'probe');\n\
+               console.log('frames', frames.length, frame !== undefined, frames[0] === window.webContents.mainFrame);\n\
+               frame.findInFrame('alpha', {});\n\
+               const first = (_event, result) => {\n\
+                 frame.removeListener('found-in-frame', first);\n\
+                 console.log('found', result.matches, result.activeMatchOrdinal, result.finalUpdate);\n\
+                 frame.findInFrame('alpha', { findNext: true });\n\
+                 frame.on('found-in-frame', (_event, next) => {\n\
+                   console.log('next', next.matches, next.activeMatchOrdinal);\n\
+                   frame.stopFindInFrame('clearSelection');\n\
+                   app.quit();\n\
+                 });\n\
+               };\n\
+               frame.on('found-in-frame', first);\n\
+             }, 500));\n\
+             window.loadFile('index.html');",
+        ),
+        (
+            "index.html",
+            "<!doctype html><html><body><iframe name=probe src='./probe.html'></iframe></body></html>",
+        ),
+        (
+            "probe.html",
+            "<!doctype html><html><body><p>alpha beta alpha</p></body></html>",
+        ),
+    ]);
+    let mut session = shimforge::Session::new();
+    let select = shimforge::mock!(
+        session,
+        select_toolchain,
+        fn(Option<&Path>, &Path) -> Toolchain
+    );
+    select.expect().returning(move |_, _| Toolchain {
+        rustc: sysroot.join("bin/rustc.exe"),
+        sysroot: Some(sysroot.clone()),
+    });
+    let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let executed = Command::new(fixture.path("native-output/native-find-frame-test.exe"))
+        .output()
+        .unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "frames 2 true true\nfound 2 1 true\nnext 2 2\n",
+        "{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+}
+
 /// A page that runs a function in an inline module script it builds from
 /// the function's source, as VS Code's notebook webview preloads: the
 /// template compiles with the function as its own code.

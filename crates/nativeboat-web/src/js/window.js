@@ -2015,12 +2015,13 @@ const scrollWindow = (args, relative) => {
 // Chromium has it: the next occurrence of the text in the document's text
 // after the selection (before it, backwards) is selected and scrolled into
 // view. Whether one was found.
-const findText = (string, caseSensitive, backwards, wrapAround, wholeWord) => {
-  const needle = String(string ?? '');
+// The document's text, without scripts' and styles': the text and where
+// each of its nodes starts in it.
+const documentText = () => {
   const root = document.body || document.documentElement;
-  if (!needle || !root) return false;
   const pieces = [];
   let text = '';
+  if (!root) return { text, pieces };
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const node = walker.currentNode;
@@ -2029,6 +2030,12 @@ const findText = (string, caseSensitive, backwards, wrapAround, wholeWord) => {
     pieces.push([node, text.length]);
     text += node.data;
   }
+  return { text, pieces };
+};
+const findText = (string, caseSensitive, backwards, wrapAround, wholeWord) => {
+  const needle = String(string ?? '');
+  const { text, pieces } = documentText();
+  if (!needle || pieces.length === 0) return false;
   const haystack = caseSensitive ? text : text.toLowerCase();
   const wanted = caseSensitive ? needle : needle.toLowerCase();
   // The offset in the text of a point in one of its nodes.
@@ -2074,8 +2081,11 @@ const findText = (string, caseSensitive, backwards, wrapAround, wholeWord) => {
   selection.setBaseAndExtent(startNode, startOffset, endNode, endOffset);
   const element = startNode.parentNode;
   if (element && typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'center', inline: 'nearest' });
+  lastFound = found;
   return true;
 };
+// Where the last find's match starts in the document's text.
+let lastFound = -1;
 
 const globals = {
   window: global,
@@ -2674,6 +2684,28 @@ const contextMenuParams = (target, init) => {
 };
 
 const web = {
+  // The find a frame's embedder asks for, as Electron's findInFrame: the
+  // next match, case-insensitively, after the selection (before it, when
+  // not `forward`), or the first (last) when not `next`; how many matches
+  // there are and which of them, from 1, is selected.
+  findInFrame(text, forward, next) {
+    const needle = String(text).toLowerCase();
+    if (!needle) return [0, 0];
+    if (!next) selection.removeAllRanges();
+    if (!findText(needle, false, !forward, true, false)) return [0, 0];
+    const haystack = documentText().text.toLowerCase();
+    let matches = 0;
+    let active = 0;
+    for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + needle.length)) {
+      matches += 1;
+      if (at <= lastFound) active = matches;
+    }
+    return [matches, active];
+  },
+  // Ends a find, keeping or clearing what it selected.
+  stopFindInFrame(keep) {
+    if (!keep) selection.removeAllRanges();
+  },
   // Fires DOMContentLoaded and load after the page's scripts ran.
   ready() {
     // NATIVEBOAT_DUMP_DOM names a file the page's markup goes to every two
