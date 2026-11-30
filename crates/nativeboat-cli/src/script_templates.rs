@@ -82,8 +82,10 @@ pub(crate) fn scan(path: &Path, text: &str) {
     if parsed.diagnostics.has_errors() {
         return;
     }
-    let mut functions = Functions::default();
-    functions.text = text;
+    let mut functions = Functions {
+        text,
+        found: HashMap::new(),
+    };
     functions.visit_program(&parsed.program);
     let mut finder = Finder {
         text,
@@ -104,7 +106,6 @@ pub(crate) fn scan(path: &Path, text: &str) {
 
 /// The source text of a source's named functions: declarations, and
 /// variables a function initializes.
-#[derive(Default)]
 struct Functions<'s> {
     text: &'s str,
     found: HashMap<String, String>,
