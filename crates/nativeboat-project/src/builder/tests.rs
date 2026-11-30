@@ -59,9 +59,19 @@ fn two_package_layouts_use_production_metadata_and_root_build_configuration() {
         documents: None,
         forks: None,
         scripts: None,
+        steps: Some(vec!["node fetch.js".to_owned()]),
         unknown: vec!["later".to_owned()],
     };
     let project = crate::load_with(fixture.root(), &settings).unwrap();
+    // The settings' steps run before those the build finds.
+    assert_eq!(
+        project.build_steps.first(),
+        Some(&crate::scripts::Step {
+            script: "nativeboat:steps".to_owned(),
+            command: "node fetch.js".to_owned(),
+            optional: false,
+        })
+    );
     assert_eq!(
         project.updater_config.unwrap()["url"],
         "https://settings.example"

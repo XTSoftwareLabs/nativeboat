@@ -82,6 +82,23 @@ fn settings_files_name_forked_modules() {
 }
 
 #[test]
+fn settings_files_give_build_steps() {
+    let path = file(
+        "steps",
+        "{\"steps\": [\"npm run fetch-plugins\", \"node copy.js\"]}",
+    );
+    assert_eq!(
+        Settings::read(&path).unwrap().steps,
+        Some(vec![
+            "npm run fetch-plugins".to_owned(),
+            "node copy.js".to_owned()
+        ])
+    );
+    let error = Settings::read(&file("bad-steps", "{\"steps\": \"npm run x\"}")).unwrap_err();
+    assert!(error.contains("must be a list of commands"), "{error}");
+}
+
+#[test]
 fn settings_files_name_scripts_pages_load() {
     let path = file(
         "scripts",

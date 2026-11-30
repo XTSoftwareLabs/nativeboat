@@ -25,6 +25,11 @@ pub struct Settings {
     /// [`crate::Project::scripts`]): their paths, or objects with the
     /// `path` URLs end with and the `source` it is compiled from.
     pub scripts: Option<Vec<serde_json::Value>>,
+    /// Shell commands the build runs in the project before the steps it
+    /// finds in the packaging script, as a packaging pipeline that is not
+    /// a package script would: fetching the packages an editor ships
+    /// prebuilt, for example. A failing command fails the build.
+    pub steps: Option<Vec<String>>,
     /// The settings the file gives that this NativeBoat does not know.
     pub unknown: Vec<String>,
 }
@@ -77,6 +82,14 @@ impl Settings {
                     settings.forks = Some(crate::plugins::patterns(&value).ok_or_else(|| {
                         format!(
                             "\"forks\" in the settings file {} must be a list of module paths",
+                            path.display()
+                        )
+                    })?)
+                }
+                "steps" => {
+                    settings.steps = Some(crate::plugins::patterns(&value).ok_or_else(|| {
+                        format!(
+                            "\"steps\" in the settings file {} must be a list of commands",
                             path.display()
                         )
                     })?)
