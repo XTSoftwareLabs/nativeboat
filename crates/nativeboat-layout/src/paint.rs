@@ -297,6 +297,158 @@ enum Overflowing {
     Scroll,
 }
 
+impl Scene {
+    /// What the page paints above the document of the `<iframe>` element
+    /// `node` within `area`, in window coordinates: the bounds of the items
+    /// that follow the frame's paint position, clipped as they show. The
+    /// frame's window, which draws above the page, shows elsewhere only.
+    pub fn frame_covers(&self, node: NodeId, area: Rect) -> Vec<Rect> {
+        let mut walk = CoverWalk {
+            frame: NativeChild::Frame(node.index()),
+            area,
+            found: false,
+            covers: Vec::new(),
+        };
+        let root = &self.tree.root;
+        walk.surface(root, (root.rect.x, root.rect.y), None);
+        walk.covers
+    }
+}
+
+/// A walk of a native tree in paint order for [`Scene::frame_covers`].
+struct CoverWalk {
+    frame: NativeChild,
+    area: Rect,
+    /// Whether the walk has passed the frame's paint position.
+    found: bool,
+    covers: Vec<Rect>,
+}
+
+fn overlap(a: Rect, b: Rect) -> Option<Rect> {
+    let (left, top) = (a.x.max(b.x), a.y.max(b.y));
+    let (right, bottom) = (
+        (a.x + a.width).min(b.x + b.width),
+        (a.y + a.height).min(b.y + b.height),
+    );
+    (right > left && bottom > top).then(|| Rect::new(left, top, right - left, bottom - top))
+}
+
+/// The window-space bounds of a rectangle a transform maps.
+fn mapped(transform: [f32; 6], rect: Rect) -> Rect {
+    let [a, b, c, d, e, f] = transform;
+    let corners = [
+        (rect.x, rect.y),
+        (rect.x + rect.width, rect.y),
+        (rect.x, rect.y + rect.height),
+        (rect.x + rect.width, rect.y + rect.height),
+    ]
+    .map(|(x, y)| (a * x + c * y + e, b * x + d * y + f));
+    let (mut left, mut top) = (f32::MAX, f32::MAX);
+    let (mut right, mut bottom) = (f32::MIN, f32::MIN);
+    for (x, y) in corners {
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x);
+        bottom = bottom.max(y);
+    }
+    Rect::new(left, top, right - left, bottom - top)
+}
+
+impl CoverWalk {
+    /// Walks a surface whose box lies at `origin` in the window, shown
+    /// within `visible`.
+    fn surface(&mut self, surface: &Surface, origin: (f32, f32), visible: Option<Rect>) {
+        let bounds = Rect::new(origin.0, origin.1, surface.rect.width, surface.rect.height);
+        let shown = surface
+            .clip
+            .map_or(bounds, |clip| clip.offset(origin.0, origin.1));
+        let Some(shown) = overlap(shown, visible.unwrap_or(shown)) else {
+            return;
+        };
+        let content = (origin.0 - surface.scroll_x, origin.1 - surface.scroll_y);
+        let mut transforms = vec![[1.0, 0.0, 0.0, 1.0, content.0, content.1]];
+        let mut clips = vec![Some(shown)];
+        let mut opacities = vec![1.0_f32];
+        let mut visited = Vec::new();
+        for item in &surface.items {
+            let transform = *transforms.last().unwrap_or(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+            let clip = clips.last().copied().flatten();
+            let opacity = opacities.last().copied().unwrap_or(1.0);
+            let painted = match item {
+                DisplayItem::Child(child) if *child == self.frame => {
+                    self.found = true;
+                    None
+                }
+                DisplayItem::Child(NativeChild::Surface(id)) => {
+                    if let Some(child) = surface.children.iter().find(|child| child.id == *id) {
+                        visited.push(*id);
+                        self.surface(
+                            child,
+                            (content.0 + child.rect.x, content.1 + child.rect.y),
+                            clip,
+                        );
+                    }
+                    None
+                }
+                DisplayItem::PushTransform(own) => {
+                    transforms.push(crate::svg::multiply(transform, *own));
+                    None
+                }
+                DisplayItem::PopTransform => {
+                    transforms.pop();
+                    None
+                }
+                DisplayItem::PushClip { rect, .. } => {
+                    clips.push(clip.and_then(|clip| overlap(clip, mapped(transform, *rect))));
+                    None
+                }
+                DisplayItem::PushClipPath { .. } | DisplayItem::PushMask(_) => {
+                    clips.push(clip);
+                    None
+                }
+                DisplayItem::PopClip | DisplayItem::PopMask => {
+                    clips.pop();
+                    None
+                }
+                DisplayItem::PushOpacity(value) => {
+                    opacities.push(opacity * value);
+                    None
+                }
+                DisplayItem::PopOpacity => {
+                    opacities.pop();
+                    None
+                }
+                DisplayItem::Fill { rect, color, .. } => (color.a > 0.0).then_some(*rect),
+                DisplayItem::Gradient { rect, .. }
+                | DisplayItem::Border { rect, .. }
+                | DisplayItem::Canvas { rect, .. }
+                | DisplayItem::Image { rect, .. }
+                | DisplayItem::Backdrop { rect, .. }
+                | DisplayItem::Text { rect, .. } => Some(*rect),
+                DisplayItem::Shadow { rect, inset, .. } if !inset => Some(*rect),
+                _ => None,
+            };
+            if let Some(rect) = painted.filter(|_| self.found && opacity > 0.0)
+                && let Some(cover) = clip
+                    .and_then(|clip| overlap(clip, mapped(transform, rect)))
+                    .and_then(|cover| overlap(cover, self.area))
+            {
+                self.covers.push(cover);
+            }
+        }
+        // Surfaces without a paint position paint above the content.
+        for child in &surface.children {
+            if !visited.contains(&child.id) {
+                self.surface(
+                    child,
+                    (content.0 + child.rect.x, content.1 + child.rect.y),
+                    Some(shown),
+                );
+            }
+        }
+    }
+}
+
 /// Whether a transform only moves what it maps.
 fn translates_only(transform: [f32; 6]) -> bool {
     let near = |value: f32, expected: f32| (value - expected).abs() < 1e-6;
@@ -1975,6 +2127,9 @@ impl Painter<'_> {
                 content_radii(geometry, radii),
                 items,
             );
+        }
+        if self.dom.local_name(*node) == Some("iframe") {
+            items.push(DisplayItem::Child(NativeChild::Frame(node.index())));
         }
         if self.dom.local_name(*node) == Some("svg") {
             let content = frame.local(geometry.content_box());

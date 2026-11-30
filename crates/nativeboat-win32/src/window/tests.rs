@@ -2152,3 +2152,34 @@ fn surfaces_showing_an_image_repaint_when_it_arrives() {
     session.restore();
     destroy(id);
 }
+
+/// A frame's window leaves holes where its page paints above it, through
+/// which the page shows and takes the input; none fill it again.
+#[test]
+fn child_windows_leave_holes_for_what_covers_them() {
+    let parent = window();
+    let child = create_child(parent).unwrap();
+    place_child(child, Some((0.0, 0.0, 100.0, 50.0)));
+    let scale = scale(child);
+    let inside = |x: f32, y: f32| {
+        // SAFETY: the region is made, read and deleted here.
+        unsafe {
+            let region = CreateRectRgn(0, 0, 0, 0);
+            let kind = GetWindowRgn(handle(child), region);
+            let found = kind != ERROR && PtInRegion(region, px(x, scale), px(y, scale)) != 0;
+            DeleteObject(region);
+            (kind, found)
+        }
+    };
+    set_child_holes(child, &[(10.0, 10.0, 20.0, 20.0), (0.0, 0.0, 0.0, 5.0)]);
+    assert!(!inside(15.0, 15.0).1);
+    assert!(inside(5.0, 5.0).1);
+    // The same holes change nothing.
+    set_child_holes(child, &[(10.0, 10.0, 20.0, 20.0)]);
+    assert!(!inside(15.0, 15.0).1);
+    set_child_holes(child, &[]);
+    assert_eq!(inside(15.0, 15.0).0, ERROR);
+    set_child_holes(child, &[]);
+    destroy(child);
+    destroy(parent);
+}

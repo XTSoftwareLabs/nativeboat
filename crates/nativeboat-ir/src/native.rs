@@ -534,6 +534,9 @@ pub enum NativeChild {
     Surface(u64),
     /// A native control.
     Control(u64),
+    /// The document of an `<iframe>` element, which shows in a window of its
+    /// own; what the page paints after it covers it.
+    Frame(u64),
 }
 
 /// A scrollbar part's box paint, independent of its changing position.
@@ -950,6 +953,7 @@ pub fn diff(old: &NativeTree, new: &NativeTree) -> Vec<Change> {
                 || order.iter().any(|child| match child {
                     NativeChild::Surface(id) => created_surfaces.contains(id),
                     NativeChild::Control(id) => removed_controls.contains(id),
+                    NativeChild::Frame(_) => false,
                 }))
         {
             changes.push(Change::Stack {

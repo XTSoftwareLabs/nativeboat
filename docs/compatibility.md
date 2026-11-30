@@ -178,7 +178,7 @@ conic gradients draw as linear gradients, and `isPointInPath` and
 | SVG | Partial | shapes, paths, text, markers, `use` and dashed strokes are drawn, and SVG files used as images (`img` sources and backgrounds) are drawn; gradients, patterns, clip paths, masks, filters, images, text on a path and SVG animations are not |
 | `dialog` | Partial | `show()` and `close()` work; `showModal()` opens the dialog in place, without the top layer, a backdrop or making the rest of the page inert |
 | `video`, `audio` | Partial | a video shows its poster or its first frame, at its size, and media loads its duration with Chromium's loading events, for formats Windows has codecs for (such as MP4 with H.264, and MP3); media does not play, and controls and captions are not shown |
-| `iframe` | Partial | frames show the application's own HTML documents and run their compiled scripts, with `contentWindow`, `contentDocument` and `postMessage`; web pages from other sites are not shown |
+| `iframe` | Partial | frames show the application's own HTML documents and run their compiled scripts, with `contentWindow`, `contentDocument` and `postMessage`; what the page paints above a frame shows and takes the input there, but translucent content above a frame does not blend with it; web pages from other sites are not shown |
 | `webview` | Not supported | |
 | `object`, `embed` | Not supported | |
 
