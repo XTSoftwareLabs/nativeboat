@@ -365,6 +365,21 @@ struct Collector<'s> {
     /// The functions that function declarations and `const f = function`
     /// or arrow initializers bind, by the start of their span.
     function_bindings: HashMap<SymbolId, u32>,
+    /// Parameters named by an identifier: their function's span start and
+    /// their position.
+    parameters: HashMap<SymbolId, (u32, usize)>,
+    /// Calls of a binding: what each argument is, when a function or a
+    /// binding.
+    calls: Vec<(SymbolId, Vec<Option<Passed>>)>,
+}
+
+/// An argument whose text the callee may read.
+#[derive(Clone, Copy)]
+enum Passed {
+    /// A function or arrow function written there, by its span start.
+    Function(u32),
+    /// A binding's value.
+    Binding(SymbolId),
 }
 
 impl Analysis {
@@ -376,8 +391,11 @@ impl Analysis {
             classes: Vec::new(),
             stringified_bindings: HashSet::new(),
             function_bindings: HashMap::new(),
+            parameters: HashMap::new(),
+            calls: Vec::new(),
         };
         collector.visit_program(program);
+        collector.passed_texts();
         let mut analysis = collector.analysis;
         analysis.stringified.extend(
             collector
@@ -428,6 +446,60 @@ impl Collector<'_> {
                         flags.is_block_scoped() && !flags.is_function()
                     }),
             );
+    }
+
+    /// A function that reads the text of a parameter, as `templateFunction(fn)
+    /// { return parse('' + fn) }` does, reads the text of what its calls pass
+    /// there: those functions keep their text too, through as many such
+    /// functions as pass it on.
+    fn passed_texts(&mut self) {
+        let mut callees: HashMap<u32, Vec<SymbolId>> = HashMap::new();
+        for (symbol, span) in &self.function_bindings {
+            callees.entry(*span).or_default().push(*symbol);
+        }
+        let mut done: HashSet<SymbolId> = HashSet::new();
+        loop {
+            let pending: Vec<SymbolId> = self
+                .stringified_bindings
+                .iter()
+                .filter(|symbol| !done.contains(*symbol))
+                .copied()
+                .collect();
+            if pending.is_empty() {
+                break;
+            }
+            for symbol in pending {
+                done.insert(symbol);
+                let Some((function, index)) = self.parameters.get(&symbol).copied() else {
+                    continue;
+                };
+                for callee in callees.get(&function).into_iter().flatten() {
+                    for (called, arguments) in &self.calls {
+                        if called != callee {
+                            continue;
+                        }
+                        match arguments.get(index).copied().flatten() {
+                            Some(Passed::Function(span)) => {
+                                self.analysis.stringified.insert(span);
+                            }
+                            Some(Passed::Binding(binding)) => {
+                                self.stringified_bindings.insert(binding);
+                            }
+                            None => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Notes the parameters of a function named by identifiers.
+    fn note_parameters(&mut self, span: u32, parameters: &FormalParameters<'_>) {
+        for (index, parameter) in parameters.items.iter().enumerate() {
+            if let BindingPattern::BindingIdentifier(id) = &parameter.pattern {
+                self.parameters.insert(id.symbol_id(), (span, index));
+            }
+        }
     }
 
     /// Notes that the program reads the text of `expression`'s value.
@@ -554,12 +626,14 @@ impl<'a> Visit<'a> for Collector<'_> {
                 .own_names
                 .insert(function.scope_id(), id.symbol_id());
         }
+        self.note_parameters(function.span.start, &function.params);
         self.enter(function.scope_id(), false);
         walk::walk_function(self, function, flags);
         self.functions.pop();
     }
 
     fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+        self.note_parameters(arrow.span.start, &arrow.params);
         self.enter(arrow.scope_id(), true);
         walk::walk_arrow_function_expression(self, arrow);
         self.functions.pop();
@@ -613,6 +687,35 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        // What a call of a binding passes, should the callee read its text.
+        if let Expression::Identifier(callee) = call.callee.get_inner_expression()
+            && let Some(symbol) = self
+                .scoping
+                .get_reference(callee.reference_id())
+                .symbol_id()
+        {
+            let arguments = call
+                .arguments
+                .iter()
+                .map(
+                    |argument| match argument.as_expression()?.get_inner_expression() {
+                        Expression::FunctionExpression(function) => {
+                            Some(Passed::Function(function.span.start))
+                        }
+                        Expression::ArrowFunctionExpression(arrow) => {
+                            Some(Passed::Function(arrow.span.start))
+                        }
+                        Expression::Identifier(identifier) => self
+                            .scoping
+                            .get_reference(identifier.reference_id())
+                            .symbol_id()
+                            .map(Passed::Binding),
+                        _ => None,
+                    },
+                )
+                .collect();
+            self.calls.push((symbol, arguments));
+        }
         match call.callee.get_inner_expression() {
             // `f.toString()`
             Expression::StaticMemberExpression(member)
