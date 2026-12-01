@@ -1703,9 +1703,9 @@ console.log([
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "function (x) { return x * 2; }\n\
+        "function(x) { return x * 2; }\n\
          (y) => y - 1!\n\
-         function (a) { return a + 1; }\n"
+         function(a) { return a + 1; }\n"
     );
 }
 
