@@ -3069,6 +3069,11 @@ impl Painter<'_> {
             clip: None,
             transform: None,
             grayscale: false,
+            hides_scrollbar: matches!(
+                style.overflow_y,
+                nativeboat_css::types::Overflow::Hidden | nativeboat_css::types::Overflow::Clip
+            ) || crate::tree::scrollbar_thickness(self.styles, node, 1, 0.0, 1.0)
+                == 0.0,
         }
     }
 }

@@ -3828,3 +3828,22 @@ fn painted_areas_are_what_a_transparent_document_paints() {
         None
     );
 }
+
+/// A text area's scrollbar hides as its style says: `scrollbar-width:
+/// none`, `::-webkit-scrollbar { display: none }` or `overflow: hidden`.
+#[test]
+fn text_areas_hide_scrollbars_as_styled() {
+    for (css, hidden) in [
+        ("", false),
+        ("textarea{scrollbar-width:none}", true),
+        ("textarea::-webkit-scrollbar{display:none}", true),
+        ("textarea{overflow:hidden}", true),
+    ] {
+        let page = render("<textarea>a</textarea>", css);
+        assert_eq!(
+            page.root().controls[0].state.hides_scrollbar,
+            hidden,
+            "{css}"
+        );
+    }
+}

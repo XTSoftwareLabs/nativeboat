@@ -211,6 +211,11 @@ pub struct ControlState {
     /// ClearType, as the page's text where it lies is.
     #[serde(default)]
     pub grayscale: bool,
+    /// Whether a text area shows no scrollbar, as `scrollbar-width: none`,
+    /// `::-webkit-scrollbar { display: none }` or `overflow-y: hidden`
+    /// hide it.
+    #[serde(default)]
+    pub hides_scrollbar: bool,
 }
 
 /// A native control placed on a surface.
