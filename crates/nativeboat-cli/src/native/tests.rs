@@ -1679,6 +1679,36 @@ fn compiles_and_runs_node_navigator() {
     );
 }
 
+/// A function that reads the text of a parameter makes the functions its
+/// calls pass there keep their text, through functions that pass them on
+/// and bindings they are passed by, as debuggers' template helpers need.
+#[test]
+fn functions_passed_where_their_text_is_read_keep_it() {
+    let fixture = app(
+        r#"const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
+function template(fn: Function, url?: string) { return flat('' + fn) + (url ?? ''); }
+function remote(fn: Function) { return template(fn, '!'); }
+const kept = function (a: number) { return a + 1; };
+console.log([
+  template(function (x: number) { return x * 2; }),
+  remote((y: number) => y - 1),
+  template(kept),
+].join('\n'));
+"#,
+    );
+    let (code, out, err) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let executable = fixture.path("native-output/native-test.exe");
+    let executed = Command::new(&executable).env("PATH", "").output().unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "function(x) { return x * 2; }\n\
+         (y) => y - 1!\n\
+         function(a) { return a + 1; }\n"
+    );
+}
+
 /// Functions whose text the program reads, by `f.toString()`, `${f}`,
 /// `String(f)` or `'' + f`, keep their source text without TypeScript's
 /// types, as programs that run a function's text elsewhere need. Other
