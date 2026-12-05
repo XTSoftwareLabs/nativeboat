@@ -978,3 +978,14 @@ fn frames_show_behind_and_under_what_their_pages_paint() {
         nativeboat_css::Color::WHITE
     );
 }
+
+/// A frame whose element is `visibility: hidden` shows nothing, as a page
+/// keeps a frame it loads hidden until it is ready.
+#[test]
+fn hidden_frames_have_no_place() {
+    let (page, dom) = page("<iframe id=shown></iframe><iframe id=hidden></iframe>");
+    page.extend_stylesheets(vec!["body { margin: 0 } iframe { display: block; width: 200px; height: 100px; border: 0 } #hidden { visibility: hidden }".to_string()]);
+    let id = |name| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    assert_eq!(page.frame_rect(id("shown")), Some((0.0, 0.0, 200.0, 100.0)));
+    assert_eq!(page.frame_rect(id("hidden")), None);
+}

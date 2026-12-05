@@ -1041,6 +1041,14 @@ impl DocumentPage {
     /// where its frame shows: x, y, width and height.
     pub fn frame_rect(&self, node: NodeId) -> Option<(f32, f32, f32, f32)> {
         let rendered = self.rendered()?;
+        // A frame whose element is not visible shows nothing.
+        if rendered
+            .styles
+            .get(node)
+            .is_some_and(|style| style.visibility != nativeboat_css::types::Visibility::Visible)
+        {
+            return None;
+        }
         let border = rendered.scene.client_rect(node)?;
         let geometry = rendered.layout.boxes.get(&node)?;
         let content = geometry.content_box();
