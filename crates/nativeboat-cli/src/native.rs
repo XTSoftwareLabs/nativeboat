@@ -3347,6 +3347,24 @@ fn link_inner(
     copy_extra_files(&application_files, &app_folder)?;
     copy_extra_files(&project.extra_files, directory)?;
     write_plugin_files(project, compilation, &app_folder)?;
+    // Scripts the Node.js side names by paths from its folders ship as
+    // files too, for the programs it hands them to.
+    for file in crate::package_use::beside_files() {
+        let script = file
+            .extension()
+            .is_some_and(|extension| matches!(extension.to_str(), Some("js" | "cjs" | "mjs")));
+        let root = nativeboat_bundler::resolve::normalize(&project.root);
+        let Ok(relative) = file.strip_prefix(&root) else {
+            continue;
+        };
+        let target = app_folder.join(relative);
+        if !script || !file.is_file() || file.starts_with(&output) || target.exists() {
+            continue;
+        }
+        std::fs::create_dir_all(target.parent().unwrap_or(&app_folder))
+            .and_then(|()| std::fs::copy(&file, &target).map(drop))
+            .map_err(|error| format!("cannot write {}: {error}", target.display()))?;
+    }
     // electron-updater reads its feed from the resources folder.
     if let Some(feed) = &project.updater_config {
         let path = directory.join("resources").join("app-update.yml");
