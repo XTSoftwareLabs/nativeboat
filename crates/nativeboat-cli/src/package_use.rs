@@ -9,7 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 thread_local! {
     static PAGES: Cell<bool> = const { Cell::new(false) };
@@ -19,6 +19,10 @@ thread_local! {
     /// application's own sources), in lower case.
     static NAMED: RefCell<BTreeMap<Option<String>, BTreeSet<String>>> =
         const { RefCell::new(BTreeMap::new()) };
+    /// The files the Node.js side's sources name by a path from their own
+    /// folder: `path.join(__dirname, "boot.js")`, `__dirname + "/boot.js"`
+    /// or `${__dirname}/boot.js`.
+    static BESIDE: RefCell<BTreeSet<PathBuf>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 /// Marks the sources compiled meanwhile as the pages'.
@@ -35,6 +39,18 @@ pub(crate) fn compiled(path: &Path, text: &str) {
     let package = package_name(path);
     if let Some(name) = &package {
         USED.with_borrow_mut(|used| used.insert(name.clone()));
+    }
+    if let Some(folder) = path.parent() {
+        let found = beside_dirname(text);
+        if !found.is_empty() {
+            BESIDE.with_borrow_mut(|beside| {
+                beside.extend(
+                    found
+                        .into_iter()
+                        .map(|name| nativeboat_bundler::resolve::normalize(&folder.join(name))),
+                );
+            });
+        }
     }
     NAMED.with_borrow_mut(|named| {
         for literal in string_literals(text) {
@@ -118,6 +134,45 @@ const OTHER_SYSTEMS: &[&str] = &["darwin", "macos", "osx", "linux"];
 
 /// The contents of a source's string and template literals, outside its
 /// comments.
+/// The files the Node.js side's sources name by paths from their own
+/// folders (see `BESIDE`). Programs may hand them to other programs, as a
+/// debugger preloads its script into the Node.js it starts: scripts among
+/// them ship as files, though they are compiled too.
+pub(crate) fn beside_files() -> Vec<PathBuf> {
+    BESIDE.with_borrow(|beside| beside.iter().cloned().collect())
+}
+
+/// The relative paths a source joins to `__dirname`.
+fn beside_dirname(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices("__dirname") {
+        let rest = text[at + "__dirname".len()..].trim_start();
+        // `join(__dirname, "a.js")`, `__dirname + "/a.js"`, `${__dirname}/a.js`
+        let joined = rest.strip_prefix(',').or_else(|| rest.strip_prefix('+'));
+        let rest = if let Some(after) = joined {
+            after.trim_start()
+        } else if let Some(after) = rest.strip_prefix('}') {
+            let end = after.find(['`', '$']).unwrap_or(after.len());
+            found.push(after[..end].trim_start_matches(['/', '\\']).to_owned());
+            continue;
+        } else {
+            continue;
+        };
+        let Some(quote @ ('"' | '\'' | '`')) = rest.chars().next() else {
+            continue;
+        };
+        let Some(end) = rest[1..].find(quote) else {
+            continue;
+        };
+        let literal = &rest[1..1 + end];
+        if !literal.contains(['$', '\n']) {
+            found.push(literal.trim_start_matches(['/', '\\']).to_owned());
+        }
+    }
+    found.retain(|name| !name.is_empty() && !name.contains(".."));
+    found
+}
+
 fn string_literals(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     let mut literals = Vec::new();
@@ -197,6 +252,16 @@ mod tests {
         );
         assert_eq!(name("C:/app/src/main.ts"), None);
         assert_eq!(name("C:/app/node_modules/katex"), None);
+    }
+
+    #[test]
+    fn files_beside_dirname_are_found() {
+        assert_eq!(
+            beside_dirname(
+                "a=(0,p.join)(__dirname,\"bootloader.js\");b=__dirname + '/w.js';c=`${__dirname}/x/y.js`;d=join(__dirname, name);e=join(__dirname,'../up.js')"
+            ),
+            ["bootloader.js", "w.js", "x/y.js"]
+        );
     }
 
     #[test]
