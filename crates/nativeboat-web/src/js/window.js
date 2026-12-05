@@ -2739,7 +2739,7 @@ const web = {
     fire(document, Event, 'DOMContentLoaded', { bubbles: true });
     readyState = 'complete';
     fire(document, Event, 'readystatechange');
-    fire(global, Event, 'load');
+    fire(global, Event, 'load', {}, document);
     // A page loaded with a title gives it to its window.
     if (document.title) host.title(document.title);
     const autofocus = document.querySelector('[autofocus]');

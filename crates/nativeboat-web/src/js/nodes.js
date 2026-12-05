@@ -1089,7 +1089,7 @@ class Document extends Node {
     setTimeout(() => {
       fire(document, Event, 'DOMContentLoaded', { bubbles: true });
       readyState = 'complete';
-      fire(global, Event, 'load');
+      fire(global, Event, 'load', {}, document);
     }, 0);
   }
 

@@ -141,3 +141,17 @@ fn document_write_replaces_the_document_and_loads_it_again() {
     page.settle();
     page.check("eq(writtenErrors.join(),'written','written images load');");
 }
+
+/// A window's `load` event targets its document, as the legacy target
+/// override makes it, while the window's listeners run.
+#[test]
+fn window_load_events_target_the_document() {
+    let mut page = fixture("<p>old</p>");
+    page.check(r#"
+      globalThis.seen=[];document.open();
+      window.addEventListener('load',(event)=>seen.push(event.target===document,event.currentTarget===window));
+      document.write('<p>new</p>');document.close();
+    "#);
+    page.settle();
+    page.check("eq(seen.join(),'true,true','load targets the document');");
+}

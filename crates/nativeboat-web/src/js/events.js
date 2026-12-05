@@ -488,7 +488,10 @@ const invoke = (target, event, phase, capture) => {
   }
 };
 
-const dispatch = (target, event) => {
+// `legacy`, when given, is the target listeners see: a window's `load`
+// event targets its document, as the HTML standard's legacy target override
+// makes it.
+const dispatch = (target, event, legacy) => {
   if (!(event instanceof Event)) throw new TypeError('The value is not an Event');
   const state = event[STATE];
   if (state.dispatching) throw new DOMException('The event is already being dispatched.', 'InvalidStateError');
@@ -497,8 +500,9 @@ const dispatch = (target, event) => {
   const path = [];
   for (let current = target; current; current = parentOf(current, event, target)) path.push(current);
   state.path = path;
+  if (legacy) state.target = legacy;
   // Listeners outside a shadow tree see its host as the target.
-  const targets = shadowRootIds.length ? path.map((node) => retargetFor(target, node)) : null;
+  const targets = shadowRootIds.length && !legacy ? path.map((node) => retargetFor(target, node)) : null;
   // Where the retargeted target is the listener's own node, the listener
   // runs at the target rather than in capture or bubbling.
   const phaseAt = (index, other) => (index === 0 || (targets && targets[index] === path[index]) ? 2 : other);
@@ -534,11 +538,11 @@ const composedEvents = new Set([
   'pointermove', 'pointerout', 'pointerover', 'pointerrawupdate', 'pointerup', 'select', 'selectionchange',
   'touchcancel', 'touchend', 'touchmove', 'touchstart', 'wheel',
 ]);
-const fire = (target, constructor, type, init = {}) => {
+const fire = (target, constructor, type, init = {}, legacy = undefined) => {
   const event = new constructor(type, init);
   event[STATE].trusted = true;
   if (init.composed === undefined && composedEvents.has(type)) event[STATE].composed = true;
-  return { event, allowed: dispatch(target, event) };
+  return { event, allowed: dispatch(target, event, legacy) };
 };
 
 class EventTarget {
