@@ -19,8 +19,6 @@
     { "path": "extensions/markdown-language-features/media/index.js", "source": "extensions/markdown-language-features/preview-src/index.ts" },
     { "path": "extensions/markdown-language-features/media/pre.js", "source": "extensions/markdown-language-features/preview-src/pre.ts" },
     { "path": "extensions/simple-browser/media/index.js", "source": "extensions/simple-browser/preview-src/index.ts" },
-    { "path": "extensions/mermaid-markdown-features/markdown-preview-out/index.js", "source": "extensions/mermaid-markdown-features/preview-src/markdown/index.ts" },
-    { "path": "extensions/mermaid-markdown-features/notebook-out/index.js", "source": "extensions/mermaid-markdown-features/preview-src/notebook/index.ts" },
     "extensions/markdown-language-features/notebook-out/index.js",
     "extensions/markdown-math/notebook-out/katex.js",
     "extensions/notebook-renderers/renderer-out/index.js",
