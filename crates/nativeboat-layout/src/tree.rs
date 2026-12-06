@@ -3654,6 +3654,7 @@ pub fn layout_cached(
 /// is their parent in the tree (the viewport for fixed boxes).
 fn place_anchored(
     nodes: &mut [Node],
+    statics: &mut HashMap<usize, (usize, bool, bool)>,
     styles: &Styles,
     anchors: &Anchors,
     viewport: usize,
@@ -3740,6 +3741,15 @@ fn place_anchored(
                 1 => style_node.inset.right = value,
                 2 => style_node.inset.bottom = value,
                 _ => style_node.inset.left = value,
+            }
+            // An inset from an anchor places the box on that axis, not its
+            // static position.
+            if let Some((_, static_across, static_down)) = statics.get_mut(&index) {
+                if across {
+                    *static_across = false;
+                } else {
+                    *static_down = false;
+                }
             }
         }
         for (dimension, width) in [(&anchoring.width, true), (&anchoring.height, false)] {
@@ -4045,6 +4055,7 @@ fn layout_pass(
     if anchoring {
         place_anchored(
             &mut builder.nodes,
+            &mut builder.statics,
             styles,
             anchors,
             viewport,
