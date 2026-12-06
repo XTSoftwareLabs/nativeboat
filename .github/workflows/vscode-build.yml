@@ -76,7 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $keep = "$env:CACHE_PREFIX${{ github.run_id }}-${{ inputs.stage }}"
+          $keep = "${env:CACHE_PREFIX}${{ github.run_id }}-${{ inputs.stage }}"
           gh cache list --key $env:CACHE_PREFIX --limit 100 --json id,key | ConvertFrom-Json |
             Where-Object key -ne $keep | ForEach-Object { gh cache delete $_.id }
       - name: Run VS Code
