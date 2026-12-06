@@ -2157,7 +2157,7 @@ fn hosts_lay_out_their_shadow_trees_with_slotted_children_in_their_slots() {
 fn anchored_boxes_are_placed_over_their_anchors() {
     let (dom, result) = lay_out(
         "<div id=pane></div><div id=overlay></div><div id=inline style='position: fixed; position-anchor: --pane; top: anchor(bottom); left: anchor(--pane right); width: anchor-size(height); height: 10px'></div><div id=plain class=plain></div>",
-        "body { margin: 0 } #pane { margin: 40px 0 0 30px; width: 120px; height: 80px; anchor-name: --pane } #overlay, #plain { position: fixed; position-anchor: --pane; top: anchor(top); left: anchor(left); width: anchor-size(width); height: anchor-size(height) } .plain { top: 5px }",
+        "body { margin: 0 } #pane { margin: 40px 0 0 30px; width: 120px; height: 80px; anchor-name: --pane } #overlay, #plain { position: fixed; position-anchor: --pane; top: anchor(top); left: anchor(left); width: anchor-size(width); height: anchor-size(height) } #plain.plain { top: 5px }",
     );
     let rect = |name: &str| {
         let node = dom.get_element_by_id(Dom::DOCUMENT, name).unwrap();
