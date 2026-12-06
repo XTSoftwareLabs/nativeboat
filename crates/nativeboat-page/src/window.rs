@@ -56,6 +56,11 @@ pub struct PageWindow {
     frames: RefCell<Vec<(NodeId, Rc<PageWindow>)>>,
     /// The window of the page whose frame this is.
     parent: Option<alloc::rc::Weak<PageWindow>>,
+    /// For a frame, what its page paints above it, relative to its box,
+    /// as the page last rendered; and the region its window last showed.
+    covers: RefCell<(Vec<(f32, f32, f32, f32)>, Option<alloc::string::String>)>,
+    /// For a frame, where the page it is in places it.
+    placed: Cell<Option<(f32, f32, f32, f32)>>,
 }
 
 /// Every page's window and frame's window, so that a frame finds the page
@@ -210,6 +215,8 @@ impl PageWindow {
             dumped: Cell::new(None),
             frames: RefCell::new(Vec::new()),
             parent,
+            covers: RefCell::new((Vec::new(), None)),
+            placed: Cell::new(None),
         }
     }
 
@@ -389,28 +396,52 @@ impl PageWindow {
                 // a hole the page shows through and takes the input of; a
                 // frame's page paints over what shows behind its element.
                 frame.page.set_base(Some(self.page.frame_backdrop(node)));
+                frame.covers.borrow_mut().0 = self.page.frame_covers(node);
+                frame.placed.set(rect);
                 frame.render();
-                // A frame whose document paints no background shows only
-                // where it paints, and where its own frames are.
-                let shown = frame.page.painted_areas().map(|mut areas| {
-                    let inner: Vec<_> = frame
-                        .frames
-                        .borrow()
-                        .iter()
-                        .map(|(inner, _)| *inner)
-                        .collect();
-                    areas.extend(
-                        inner
-                            .into_iter()
-                            .filter_map(|inner| frame.page.frame_rect(inner)),
-                    );
-                    areas
-                });
-                nativeboat_win32::set_child_region(
-                    frame.window,
-                    shown.as_deref(),
-                    &self.page.frame_covers(node),
-                );
+            }
+        }
+        // A frame sets its own window's region as it renders, so that what
+        // its own page changes, such as a frame it shows, shows.
+        if self.parent.is_some() {
+            self.show_region();
+        }
+    }
+
+    /// Shows a frame's window where its page paints, or all of it when the
+    /// page paints a background, and where its own frames are, less what
+    /// the page it is in paints above it.
+    fn show_region(&self) {
+        let shown = self.page.painted_areas().map(|mut areas| {
+            let inner: Vec<_> = self
+                .frames
+                .borrow()
+                .iter()
+                .map(|(inner, _)| *inner)
+                .collect();
+            areas.extend(
+                inner
+                    .into_iter()
+                    .filter_map(|inner| self.page.frame_rect(inner)),
+            );
+            areas
+        });
+        let mut covers = self.covers.borrow_mut();
+        nativeboat_win32::set_child_region(self.window, shown.as_deref(), &covers.0);
+        if nativeboat_native::frame::traced() {
+            let line = alloc::format!(
+                "nativeboat: frame {} at {:?} shows {} less {} covers\n",
+                self.page.url(),
+                self.placed.get(),
+                shown.as_ref().map_or_else(
+                    || alloc::string::String::from("all of its box"),
+                    |areas| alloc::format!("{} areas", areas.len())
+                ),
+                covers.0.len()
+            );
+            if covers.1.as_ref() != Some(&line) {
+                nativeboat_native::platform::write_stderr(&line);
+                covers.1 = Some(line);
             }
         }
     }
