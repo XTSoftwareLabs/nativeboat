@@ -3528,6 +3528,17 @@ pub struct LayoutCache {
     /// The `overflow: auto` boxes whose content overflowed, with the axis
     /// (0 across, 1 down) their scrollbar shows on.
     scrollbars: HashSet<(NodeId, u8)>,
+    /// Where the anchors of CSS anchor positioning were, by name, and the
+    /// padding boxes of the boxes placed against them were placed in.
+    anchors: Anchors,
+}
+
+/// The border boxes of anchors by name, and the padding boxes of the
+/// containing blocks of boxes placed against them, from a layout.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Anchors {
+    names: HashMap<String, Rect>,
+    containers: HashMap<NodeId, Rect>,
 }
 
 impl LayoutCache {
@@ -3620,16 +3631,187 @@ pub fn layout_cached(
     // is laid out again with or without its scrollbar, starting from those
     // the last layout showed.
     let mut shown = core::mem::take(&mut cache.scrollbars);
+    // Boxes placed against anchors take where the anchors were, so they
+    // are laid out again until the anchors stay where they are.
+    let mut anchors = core::mem::take(&mut cache.anchors);
     let mut passes = 0;
     loop {
-        let (result, next) = layout_pass(dom, styles, options, cache, &shown);
+        let (result, next, placed) = layout_pass(dom, styles, options, cache, &shown, &anchors);
         passes += 1;
-        if next == shown || passes == 3 {
+        if (next == shown && placed == anchors) || passes == 4 {
             cache.scrollbars = next;
+            cache.anchors = placed;
             return result;
         }
         shown = next;
+        anchors = placed;
     }
+}
+
+/// Places boxes whose insets or sizes come from anchors (`anchor()` and
+/// `anchor-size()`) where `anchors` says the anchors and their containing
+/// blocks were, relative to the padding box of the containing block, which
+/// is their parent in the tree (the viewport for fixed boxes).
+fn place_anchored(
+    nodes: &mut [Node],
+    statics: &mut HashMap<usize, (usize, bool, bool)>,
+    styles: &Styles,
+    anchors: &Anchors,
+    viewport: usize,
+    size: (f32, f32),
+) {
+    let mut parents = vec![usize::MAX; nodes.len()];
+    for (index, node) in nodes.iter().enumerate() {
+        for child in &node.children {
+            if let Some(parent) = parents.get_mut(*child) {
+                *parent = index;
+            }
+        }
+    }
+    for index in 0..nodes.len() {
+        let Some(dom) = nodes[index].dom else {
+            continue;
+        };
+        let Some(style) = styles.get(dom) else {
+            continue;
+        };
+        let anchoring = &style.anchoring;
+        if !anchoring.anchored()
+            || !matches!(style.position, PositionKind::Absolute | PositionKind::Fixed)
+        {
+            continue;
+        }
+        let parent = parents[index];
+        let container = if parent == viewport {
+            Rect::new(0.0, 0.0, size.0, size.1)
+        } else {
+            match nodes
+                .get(parent)
+                .and_then(|node| node.dom)
+                .and_then(|dom| anchors.containers.get(&dom))
+            {
+                Some(rect) => *rect,
+                None => continue,
+            }
+        };
+        let anchor = |name: &Option<String>| {
+            name.as_ref()
+                .or(anchoring.position.0.as_ref())
+                .and_then(|name| anchors.names.get(name))
+                .copied()
+        };
+        use nativeboat_css::types::AnchorSide;
+        // Where a side of the anchor is along an axis (true across).
+        let edge = |rect: Rect, side: AnchorSide, across: bool| {
+            let (start, length) = if across {
+                (rect.x, rect.width)
+            } else {
+                (rect.y, rect.height)
+            };
+            match side {
+                AnchorSide::Left | AnchorSide::Top | AnchorSide::Start => start,
+                AnchorSide::Right | AnchorSide::Bottom | AnchorSide::End => start + length,
+                AnchorSide::Center => start + length / 2.0,
+            }
+        };
+        let style_node = &mut nodes[index].style;
+        let insets = [
+            (&anchoring.top, false, false),
+            (&anchoring.right, true, true),
+            (&anchoring.bottom, false, true),
+            (&anchoring.left, true, false),
+        ];
+        for (number, (inset, across, far)) in insets.into_iter().enumerate() {
+            let Some((name, side)) = &inset.0 else {
+                continue;
+            };
+            let Some(rect) = anchor(name) else {
+                continue;
+            };
+            let at = edge(rect, *side, across);
+            let value = match (across, far) {
+                (false, false) => at - container.y,
+                (true, false) => at - container.x,
+                (false, true) => container.y + container.height - at,
+                (true, true) => container.x + container.width - at,
+            };
+            let value = LengthPercentageAuto::length(value);
+            match number {
+                0 => style_node.inset.top = value,
+                1 => style_node.inset.right = value,
+                2 => style_node.inset.bottom = value,
+                _ => style_node.inset.left = value,
+            }
+            // An inset from an anchor places the box on that axis, not its
+            // static position.
+            if let Some((_, static_across, static_down)) = statics.get_mut(&index) {
+                if across {
+                    *static_across = false;
+                } else {
+                    *static_down = false;
+                }
+            }
+        }
+        for (dimension, width) in [(&anchoring.width, true), (&anchoring.height, false)] {
+            let Some((name, of)) = &dimension.0 else {
+                continue;
+            };
+            let Some(rect) = anchor(name) else {
+                continue;
+            };
+            let length = if of.unwrap_or(width) {
+                rect.width
+            } else {
+                rect.height
+            };
+            if width {
+                style_node.size.width = taffy::Dimension::length(length);
+            } else {
+                style_node.size.height = taffy::Dimension::length(length);
+            }
+        }
+    }
+}
+
+/// Where a layout put the anchors by name, and the padding boxes of the
+/// containing blocks of the boxes placed against them.
+fn anchors_of(nodes: &[Node], styles: &Styles, result: &LayoutResult) -> Anchors {
+    let mut anchors = Anchors::default();
+    for (index, node) in nodes.iter().enumerate() {
+        let Some(dom) = node.dom else {
+            continue;
+        };
+        let Some(style) = styles.get(dom) else {
+            continue;
+        };
+        if let Some(geometry) = result.boxes.get(&dom) {
+            for name in &style.anchoring.names.0 {
+                anchors.names.insert(name.clone(), geometry.rect);
+            }
+        }
+        if style.anchoring.anchored() {
+            let parent = nodes
+                .iter()
+                .find(|parent| parent.children.contains(&index))
+                .and_then(|parent| parent.dom);
+            if let Some(parent) = parent
+                && let Some(geometry) = result.boxes.get(&parent)
+            {
+                let [top, right, bottom, left] = geometry.border;
+                let rect = geometry.rect;
+                anchors.containers.insert(
+                    parent,
+                    Rect::new(
+                        rect.x + left,
+                        rect.y + top,
+                        (rect.width - left - right).max(0.0),
+                        (rect.height - top - bottom).max(0.0),
+                    ),
+                );
+            }
+        }
+    }
+    anchors
 }
 
 /// How thick an element's scrollbar on an axis (0 across, 1 down) is: its
@@ -3812,7 +3994,8 @@ fn layout_pass(
     options: &LayoutOptions<'_>,
     cache: &mut LayoutCache,
     shown: &HashSet<(NodeId, u8)>,
-) -> (LayoutResult, HashSet<(NodeId, u8)>) {
+    anchors: &Anchors,
+) -> (LayoutResult, HashSet<(NodeId, u8)>, Anchors) {
     let mut builder = Builder {
         dom,
         styles,
@@ -3868,6 +4051,17 @@ fn layout_pass(
         shown,
         scrollbars.0.thickness(scrollbars.1),
     );
+    let anchoring = styles.uses_anchors();
+    if anchoring {
+        place_anchored(
+            &mut builder.nodes,
+            &mut builder.statics,
+            styles,
+            anchors,
+            viewport,
+            (width, height),
+        );
+    }
     let generation = options.measurer.generation();
     let mut reused = 0;
     if cache.generation == generation && !cache.nodes.is_empty() {
@@ -3917,6 +4111,11 @@ fn layout_pass(
     result.height = bottom.max(height);
     translate_overflow(&tree, styles, &builder.generated, viewport, &mut result);
     let overflowing = overflowing(&tree, styles, &result);
+    let placed = if anchoring {
+        anchors_of(&tree.nodes, styles, &result)
+    } else {
+        Anchors::default()
+    };
     *cache = LayoutCache {
         nodes: tree.nodes,
         root: viewport,
@@ -3924,8 +4123,9 @@ fn layout_pass(
         generation,
         reused,
         scrollbars: HashSet::new(),
+        anchors: Anchors::default(),
     };
-    (result, overflowing)
+    (result, overflowing, placed)
 }
 
 /// How far the document reaches right and down. Fixed-position boxes stay

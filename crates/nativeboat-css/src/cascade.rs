@@ -744,13 +744,58 @@ fn uses_variables(value: &str) -> bool {
 }
 
 /// The properties a declaration sets: its own, its longhands, or every
-/// property for `all`.
+/// property for `all`. An inset or size also sets the longhand that holds
+/// what an `anchor()` or `anchor-size()` value gives it.
 fn property_ids(name: &str) -> Option<Vec<PropertyId>> {
-    match PropertyId::from_name(name).or_else(|| alias(name)) {
-        Some(id) => Some(vec![id]),
-        None if name == "all" => Some(PropertyId::ALL.to_vec()),
-        None => longhands_of(name),
+    let mut ids = match PropertyId::from_name(name).or_else(|| alias(name)) {
+        Some(id) => vec![id],
+        None if name == "all" => return Some(PropertyId::ALL.to_vec()),
+        None => longhands_of(name)?,
+    };
+    let anchored: Vec<PropertyId> = ids.iter().filter_map(|id| anchor_longhand(*id)).collect();
+    ids.extend(anchored);
+    Some(ids)
+}
+
+/// The longhand that holds an inset's `anchor()` or a size's
+/// `anchor-size()`.
+fn anchor_longhand(id: PropertyId) -> Option<PropertyId> {
+    Some(match id {
+        PropertyId::Top => PropertyId::AnchorTop,
+        PropertyId::Right => PropertyId::AnchorRight,
+        PropertyId::Bottom => PropertyId::AnchorBottom,
+        PropertyId::Left => PropertyId::AnchorLeft,
+        PropertyId::Width => PropertyId::AnchorWidth,
+        PropertyId::Height => PropertyId::AnchorHeight,
+        _ => return None,
+    })
+}
+
+/// Splits an inset or size given as `anchor()` or `anchor-size()` into
+/// `auto` and the longhand that holds the function; any other value
+/// clears that longhand.
+fn split_anchored(
+    longhands: Vec<(PropertyId, Vec<ComponentValue>)>,
+) -> Vec<(PropertyId, Vec<ComponentValue>)> {
+    let mut split = Vec::with_capacity(longhands.len() * 2);
+    for (id, value) in longhands {
+        let Some(anchor) = anchor_longhand(id) else {
+            split.push((id, value));
+            continue;
+        };
+        let function = value.iter().find_map(|part| match part {
+            ComponentValue::Function(name, _) => Some(name.to_ascii_lowercase()),
+            _ => None,
+        });
+        if matches!(function.as_deref(), Some("anchor" | "anchor-size")) {
+            split.push((id, parse_component_values("auto")));
+            split.push((anchor, value));
+        } else {
+            split.push((id, value));
+            split.push((anchor, parse_component_values("none")));
+        }
     }
+    split
 }
 
 /// The longhand values a declaration's value sets, or `None` when the value
@@ -772,6 +817,7 @@ fn declared_values(
         expand(name, &parsed)
     };
     longhands
+        .map(split_anchored)
         .filter(|longhands| {
             longhands
                 .iter()
@@ -1092,6 +1138,12 @@ fn declaration_supported(name: &str, value: &[ComponentValue]) -> bool {
         return known.is_some() || longhands_of(name).is_some();
     }
     if let Some(id) = known {
+        // An inset or size may be given by an anchor.
+        if let Some(anchor) = anchor_longhand(id)
+            && ComputedStyle::is_valid(anchor, value)
+        {
+            return true;
+        }
         return ComputedStyle::is_valid(id, value);
     }
     longhands_of(name).is_some() && expand(name, value).is_some()

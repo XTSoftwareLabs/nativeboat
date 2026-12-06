@@ -484,6 +484,9 @@ pub struct ComputedStyle {
     pub container_type: ContainerType,
     /// `container-name`
     pub container_name: ContainerName,
+    /// `anchor-name`, `position-anchor`, and insets and sizes given by
+    /// `anchor()` and `anchor-size()`.
+    pub anchoring: Anchoring,
     /// Custom properties.
     pub custom: Rc<BTreeMap<String, String>>,
     /// Whether author CSS styles the background or border, or sets
@@ -704,6 +707,7 @@ impl Default for ComputedStyle {
             alignment_baseline: SvgBaseline::Auto,
             container_type: ContainerType::Normal,
             container_name: ContainerName::default(),
+            anchoring: Anchoring::default(),
             custom: Rc::default(),
             author_appearance: false,
             appearance_none: false,
@@ -830,6 +834,14 @@ longhands! {
     LetterSpacing => "letter-spacing", true, parsers::spacing, letter_spacing;
     ContainerType => "container-type", false, parsers::keyword::<ContainerType>, container_type;
     ContainerName => "container-name", false, parsers::container_name, container_name;
+    AnchorName => "anchor-name", false, parsers::anchor_name, anchoring.names;
+    PositionAnchor => "position-anchor", false, parsers::position_anchor, anchoring.position;
+    AnchorTop => "-nativeboat-anchor-top", false, parsers::anchor_inset, anchoring.top;
+    AnchorRight => "-nativeboat-anchor-right", false, parsers::anchor_inset, anchoring.right;
+    AnchorBottom => "-nativeboat-anchor-bottom", false, parsers::anchor_inset, anchoring.bottom;
+    AnchorLeft => "-nativeboat-anchor-left", false, parsers::anchor_inset, anchoring.left;
+    AnchorWidth => "-nativeboat-anchor-width", false, parsers::anchor_size, anchoring.width;
+    AnchorHeight => "-nativeboat-anchor-height", false, parsers::anchor_size, anchoring.height;
     TabSize => "tab-size", true, parsers::tab_size, tab_size;
     TextIndent => "text-indent", true, parsers::length, text_indent;
     VerticalAlign => "vertical-align", false, parsers::vertical_align, vertical_align;

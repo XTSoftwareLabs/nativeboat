@@ -255,6 +255,9 @@ pub struct Styles {
     /// How the last computation went: elements styled, those whose
     /// matched rules were reused and those whose computed style was.
     stats: [u32; 3],
+    /// Whether an element names itself an anchor or is placed against one
+    /// (CSS anchor positioning), which layout then resolves.
+    anchoring: bool,
 }
 
 /// A 64-bit FNV-1a hash of selector inputs.
@@ -1031,6 +1034,7 @@ impl Styles {
             for (child, context, lineage) in contexts.into_iter().rev() {
                 pending.push((child, Some(style.clone()), shown, context, lineage));
             }
+            styles.anchoring |= !style.anchoring.names.0.is_empty() || style.anchoring.anchored();
             styles.elements.insert(node, style);
         }
         styles
@@ -1179,6 +1183,11 @@ impl Styles {
     /// whose matched rules and those whose computed styles were reused.
     pub fn stats(&self) -> [u32; 3] {
         self.stats
+    }
+
+    /// Whether an element names itself an anchor or is placed against one.
+    pub fn uses_anchors(&self) -> bool {
+        self.anchoring
     }
 
     /// The number of styled elements.

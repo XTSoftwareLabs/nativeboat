@@ -189,6 +189,7 @@ conic gradients draw as linear gradients, and `isPointInPath` and
 | --- | --- | --- |
 | Selectors, cascade, custom properties | Supported | including `:is()`, `:where()`, `:not()`, `:has()`, `:nth-*()`, state and form pseudo-classes including `:valid` and `:invalid`, `:lang()`, `:dir()`, `:defined`, `:host`, `:host()`, `:host-context()`, `::slotted()`, `::before`, `::after`, `::marker`, `::placeholder`, `::selection` |
 | Flexbox, Grid, `position: sticky` | Supported | |
+| Anchor positioning | Partial | `anchor-name`, `position-anchor`, `anchor()` in `top`/`right`/`bottom`/`left` and `anchor-size()` in `width`/`height` for absolutely and fixed positioned boxes; not `position-try`, `position-area` or `anchor()` inside `calc()`, and anchors' scrolling is not followed |
 | Floats | Supported | |
 | Tables (`display: table`) | Supported | |
 | `display: contents` | Supported | |

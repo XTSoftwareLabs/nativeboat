@@ -2203,3 +2203,110 @@ pub fn transition_properties(values: &[ComponentValue], context: &Context) -> Op
 
 #[cfg(test)]
 mod tests;
+
+/// `anchor-name`: `none`, or dashed identifiers separated by commas.
+pub fn anchor_name(values: &[ComponentValue], _: &Context) -> Option<AnchorNames> {
+    let parts = without_whitespace(values);
+    if single(&parts).is_some_and(|value| value.is_ident("none")) {
+        return Some(AnchorNames::default());
+    }
+    let mut names = Vec::new();
+    for list in split_commas(values) {
+        let list = without_whitespace(&list);
+        let [ComponentValue::Token(Token::Ident(name))] = list.as_slice() else {
+            return None;
+        };
+        if !name.starts_with("--") {
+            return None;
+        }
+        names.push(name.clone());
+    }
+    (!names.is_empty()).then_some(AnchorNames(names))
+}
+
+/// `position-anchor`: `auto` or a dashed identifier.
+pub fn position_anchor(values: &[ComponentValue], _: &Context) -> Option<PositionAnchor> {
+    match single(&without_whitespace(values))? {
+        value if value.is_ident("auto") => Some(PositionAnchor(None)),
+        ComponentValue::Token(Token::Ident(name)) if name.starts_with("--") => {
+            Some(PositionAnchor(Some(name.clone())))
+        }
+        _ => None,
+    }
+}
+
+/// The anchor name and keywords of an anchor function's arguments.
+fn anchor_arguments(arguments: &[ComponentValue]) -> Option<(Option<String>, Vec<String>)> {
+    let mut name = None;
+    let mut keywords = Vec::new();
+    for argument in without_whitespace(arguments) {
+        let ComponentValue::Token(Token::Ident(ident)) = argument else {
+            return None;
+        };
+        if ident.starts_with("--") {
+            if name.is_some() || !keywords.is_empty() {
+                return None;
+            }
+            name = Some(ident.clone());
+        } else {
+            keywords.push(ident.to_ascii_lowercase());
+        }
+    }
+    Some((name, keywords))
+}
+
+/// An inset's `anchor([<dashed-ident>]? <side>)`, or `none`.
+pub fn anchor_inset(values: &[ComponentValue], _: &Context) -> Option<AnchorInset> {
+    let parts = without_whitespace(values);
+    let value = single(&parts)?;
+    if value.is_ident("none") {
+        return Some(AnchorInset(None));
+    }
+    let ComponentValue::Function(function, arguments) = value else {
+        return None;
+    };
+    if !function.eq_ignore_ascii_case("anchor") {
+        return None;
+    }
+    let (name, keywords) = anchor_arguments(arguments)?;
+    let [side] = keywords.as_slice() else {
+        return None;
+    };
+    let side = match side.as_str() {
+        "top" => AnchorSide::Top,
+        "right" => AnchorSide::Right,
+        "bottom" => AnchorSide::Bottom,
+        "left" => AnchorSide::Left,
+        "center" => AnchorSide::Center,
+        "start" | "self-start" => AnchorSide::Start,
+        "end" | "self-end" => AnchorSide::End,
+        _ => return None,
+    };
+    Some(AnchorInset(Some((name, side))))
+}
+
+/// A size's `anchor-size([<dashed-ident>]? [width | height]?)`, or `none`.
+pub fn anchor_size(values: &[ComponentValue], _: &Context) -> Option<AnchorSize> {
+    let parts = without_whitespace(values);
+    let value = single(&parts)?;
+    if value.is_ident("none") {
+        return Some(AnchorSize(None));
+    }
+    let ComponentValue::Function(function, arguments) = value else {
+        return None;
+    };
+    if !function.eq_ignore_ascii_case("anchor-size") {
+        return None;
+    }
+    let (name, keywords) = anchor_arguments(arguments)?;
+    let dimension = match keywords.as_slice() {
+        [] => None,
+        [one] => match one.as_str() {
+            "width" | "inline" | "self-inline" => Some(true),
+            "height" | "block" | "self-block" => Some(false),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(AnchorSize(Some((name, dimension))))
+}
