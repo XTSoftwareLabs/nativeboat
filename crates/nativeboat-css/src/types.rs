@@ -2814,3 +2814,132 @@ impl<T> List<T> {
         self.0.get(index % self.0.len().max(1))
     }
 }
+
+/// CSS anchor positioning: the names an element is an anchor by, and what a
+/// positioned element's insets and size take from the anchor it is placed
+/// against (`anchor()` and `anchor-size()`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Anchoring {
+    /// `anchor-name`
+    pub names: AnchorNames,
+    /// `position-anchor`
+    pub position: PositionAnchor,
+    /// `top` given as `anchor()`.
+    pub top: AnchorInset,
+    /// `right` given as `anchor()`.
+    pub right: AnchorInset,
+    /// `bottom` given as `anchor()`.
+    pub bottom: AnchorInset,
+    /// `left` given as `anchor()`.
+    pub left: AnchorInset,
+    /// `width` given as `anchor-size()`.
+    pub width: AnchorSize,
+    /// `height` given as `anchor-size()`.
+    pub height: AnchorSize,
+}
+
+impl Anchoring {
+    /// Whether the element's insets or size come from an anchor.
+    pub fn anchored(&self) -> bool {
+        [&self.top, &self.right, &self.bottom, &self.left]
+            .iter()
+            .any(|inset| inset.0.is_some())
+            || self.width.0.is_some()
+            || self.height.0.is_some()
+    }
+}
+
+/// `anchor-name`: dashed identifiers, or none.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AnchorNames(pub Vec<String>);
+
+impl ToCss for AnchorNames {
+    fn to_css(&self) -> String {
+        if self.0.is_empty() {
+            return "none".to_owned();
+        }
+        self.0.join(", ")
+    }
+}
+
+/// `position-anchor`: a dashed identifier, or `auto`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PositionAnchor(pub Option<String>);
+
+impl ToCss for PositionAnchor {
+    fn to_css(&self) -> String {
+        self.0.clone().unwrap_or_else(|| "auto".to_owned())
+    }
+}
+
+/// The side of an anchor an inset reaches to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnchorSide {
+    /// `top`
+    Top,
+    /// `right`
+    Right,
+    /// `bottom`
+    Bottom,
+    /// `left`
+    Left,
+    /// `center`
+    Center,
+    /// `start`: the top or left, along the inset's axis.
+    Start,
+    /// `end`: the bottom or right, along the inset's axis.
+    End,
+}
+
+impl AnchorSide {
+    fn name(self) -> &'static str {
+        match self {
+            AnchorSide::Top => "top",
+            AnchorSide::Right => "right",
+            AnchorSide::Bottom => "bottom",
+            AnchorSide::Left => "left",
+            AnchorSide::Center => "center",
+            AnchorSide::Start => "start",
+            AnchorSide::End => "end",
+        }
+    }
+}
+
+/// An inset given as `anchor([<anchor name>]? <side>)`: the anchor, or the
+/// `position-anchor` one, and its side.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AnchorInset(pub Option<(Option<String>, AnchorSide)>);
+
+impl ToCss for AnchorInset {
+    fn to_css(&self) -> String {
+        match &self.0 {
+            None => "none".to_owned(),
+            Some((Some(name), side)) => format!("anchor({name} {})", side.name()),
+            Some((None, side)) => format!("anchor({})", side.name()),
+        }
+    }
+}
+
+/// A size given as `anchor-size([<anchor name>]? [width | height]?)`: the
+/// anchor and its dimension, the size's own when none is named (`true` for
+/// the width).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AnchorSize(pub Option<(Option<String>, Option<bool>)>);
+
+impl ToCss for AnchorSize {
+    fn to_css(&self) -> String {
+        match &self.0 {
+            None => "none".to_owned(),
+            Some((name, dimension)) => {
+                let parts: Vec<&str> = [
+                    name.as_deref(),
+                    dimension.map(|width| if width { "width" } else { "height" }),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                format!("anchor-size({})", parts.join(" "))
+            }
+        }
+    }
+}
