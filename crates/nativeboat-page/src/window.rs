@@ -58,10 +58,14 @@ pub struct PageWindow {
     parent: Option<alloc::rc::Weak<PageWindow>>,
     /// For a frame, what its page paints above it, relative to its box,
     /// as the page last rendered; and the region its window last showed.
-    covers: RefCell<(Vec<(f32, f32, f32, f32)>, Option<alloc::string::String>)>,
+    covers: RefCell<Covers>,
     /// For a frame, where the page it is in places it.
     placed: Cell<Option<(f32, f32, f32, f32)>>,
 }
+
+/// What a page paints above a frame, relative to the frame's box, and the
+/// region the frame's window last showed, as traced.
+type Covers = (Vec<(f32, f32, f32, f32)>, Option<String>);
 
 /// Every page's window and frame's window, so that a frame finds the page
 /// it is in and input finds the window it arrived at.
