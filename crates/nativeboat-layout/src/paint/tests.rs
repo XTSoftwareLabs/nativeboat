@@ -3847,3 +3847,23 @@ fn text_areas_hide_scrollbars_as_styled() {
         );
     }
 }
+
+/// A clip path clips fixed-position descendants too, and a frame shows
+/// only the part of its box the clips around it show.
+#[test]
+fn clip_paths_clip_fixed_frames() {
+    let page = render(
+        "<div id=clip><iframe id=frame></iframe></div><iframe id=free></iframe>",
+        "body{margin:0} #clip{position:absolute;left:0;top:0;width:100px;height:50px;clip-path:content-box} iframe{position:fixed;left:0;top:0;width:200px;height:100px;border:0} #free{top:200px}",
+    );
+    let area = Rect::new(0.0, 0.0, 200.0, 100.0);
+    assert_eq!(
+        page.scene.frame_clip(page.id("frame"), area),
+        Some(Rect::new(0.0, 0.0, 100.0, 50.0))
+    );
+    assert_eq!(
+        page.scene
+            .frame_clip(page.id("free"), Rect::new(0.0, 200.0, 200.0, 100.0)),
+        None
+    );
+}
