@@ -63,9 +63,21 @@ pub struct PageWindow {
     placed: Cell<Option<(f32, f32, f32, f32)>>,
 }
 
-/// What a page paints above a frame, relative to the frame's box, and the
+/// The overlap of two rectangles given as `(x, y, width, height)`.
+fn overlap_area(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> Option<(f32, f32, f32, f32)> {
+    let (left, top) = (a.0.max(b.0), a.1.max(b.1));
+    let (right, bottom) = ((a.0 + a.2).min(b.0 + b.2), (a.1 + a.3).min(b.1 + b.3));
+    (right > left && bottom > top).then_some((left, top, right - left, bottom - top))
+}
+
+/// What a page paints above a frame, relative to the frame's box, the part
+/// of its box the clips around it show, and the
 /// region the frame's window last showed, as traced.
-type Covers = (Vec<(f32, f32, f32, f32)>, Option<String>);
+type Covers = (
+    Vec<(f32, f32, f32, f32)>,
+    Option<(f32, f32, f32, f32)>,
+    Option<String>,
+);
 
 /// Every page's window and frame's window, so that a frame finds the page
 /// it is in and input finds the window it arrived at.
@@ -219,7 +231,7 @@ impl PageWindow {
             dumped: Cell::new(None),
             frames: RefCell::new(Vec::new()),
             parent,
-            covers: RefCell::new((Vec::new(), None)),
+            covers: RefCell::new((Vec::new(), None, None)),
             placed: Cell::new(None),
         }
     }
@@ -400,7 +412,11 @@ impl PageWindow {
                 // a hole the page shows through and takes the input of; a
                 // frame's page paints over what shows behind its element.
                 frame.page.set_base(Some(self.page.frame_backdrop(node)));
-                frame.covers.borrow_mut().0 = self.page.frame_covers(node);
+                {
+                    let mut covers = frame.covers.borrow_mut();
+                    covers.0 = self.page.frame_covers(node);
+                    covers.1 = self.page.frame_clip(node);
+                }
                 frame.placed.set(rect);
                 frame.render();
             }
@@ -431,6 +447,20 @@ impl PageWindow {
             areas
         });
         let mut covers = self.covers.borrow_mut();
+        // The clips around the frame's element show only part of its box.
+        let shown = match covers.1 {
+            None => shown,
+            Some(clip) => {
+                let size = self.placed.get().map_or((0.0, 0.0), |(_, _, w, h)| (w, h));
+                let areas = shown.unwrap_or_else(|| alloc::vec![(0.0, 0.0, size.0, size.1)]);
+                Some(
+                    areas
+                        .into_iter()
+                        .filter_map(|area| overlap_area(area, clip))
+                        .collect(),
+                )
+            }
+        };
         nativeboat_win32::set_child_region(self.window, shown.as_deref(), &covers.0);
         if nativeboat_native::frame::traced() {
             let line = alloc::format!(
@@ -443,9 +473,9 @@ impl PageWindow {
                 ),
                 covers.0.len()
             );
-            if covers.1.as_ref() != Some(&line) {
+            if covers.2.as_ref() != Some(&line) {
                 nativeboat_native::platform::write_stderr(&line);
-                covers.1 = Some(line);
+                covers.2 = Some(line);
             }
         }
     }

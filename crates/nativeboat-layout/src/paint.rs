@@ -312,10 +312,29 @@ impl Scene {
             found: false,
             canvas: false,
             covers: Vec::new(),
+            clip: None,
         };
         let root = &self.tree.root;
         walk.surface(root, (root.rect.x, root.rect.y), None);
         walk.covers
+    }
+
+    /// The part of an `<iframe>`'s box, `area` in window coordinates, that
+    /// the clips around the frame show; `None` when they show all of it.
+    pub fn frame_clip(&self, node: NodeId, area: Rect) -> Option<Rect> {
+        let mut walk = CoverWalk {
+            frame: NativeChild::Frame(node.index()),
+            area,
+            found: false,
+            canvas: false,
+            covers: Vec::new(),
+            clip: None,
+        };
+        let root = &self.tree.root;
+        walk.surface(root, (root.rect.x, root.rect.y), None);
+        let clip = walk.clip.flatten()?;
+        let shown = overlap(clip, area).unwrap_or(Rect::new(area.x, area.y, 0.0, 0.0));
+        (shown != area).then_some(shown)
     }
 
     /// Where the document paints within `area`, when it lies in a frame:
@@ -333,6 +352,7 @@ impl Scene {
             // The canvas paints the base, which is not the document's.
             canvas: true,
             covers: Vec::new(),
+            clip: None,
         };
         let root = &self.tree.root;
         walk.surface(root, (root.rect.x, root.rect.y), None);
@@ -349,6 +369,8 @@ struct CoverWalk {
     /// Whether the first fill, the canvas, is still to be passed by.
     canvas: bool,
     covers: Vec<Rect>,
+    /// The clip around the frame where the walk found it.
+    clip: Option<Option<Rect>>,
 }
 
 /// Rectangles with those on one row that touch or overlap made one, and
@@ -433,6 +455,7 @@ impl CoverWalk {
             let painted = match item {
                 DisplayItem::Child(child) if *child == self.frame => {
                     self.found = true;
+                    self.clip = Some(clip);
                     None
                 }
                 DisplayItem::Child(NativeChild::Surface(id)) => {
@@ -1340,8 +1363,9 @@ impl Painter<'_> {
                 .push(DisplayItem::PushFilter(style.filter.0.clone()));
         }
         // Transformed and filtered boxes contain fixed-position descendants,
-        // translated ones too.
-        let contains_fixed = style.has_transform() || filtered;
+        // translated ones too; a clip path clips them, as it clips all that
+        // the box holds.
+        let contains_fixed = style.has_transform() || filtered || style.clip_path != ClipPath::None;
         if contains_fixed {
             layer.frame.fixed = Fixed {
                 mark: surface.items.len(),

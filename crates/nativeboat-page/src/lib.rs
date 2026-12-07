@@ -819,6 +819,17 @@ impl DocumentPage {
             .collect()
     }
 
+    /// The part of the `<iframe>` element `node`'s box, relative to it, that
+    /// the clips around it show, or `None` for all of it.
+    pub fn frame_clip(&self, node: NodeId) -> Option<(f32, f32, f32, f32)> {
+        let (x, y, width, height) = self.frame_rect(node)?;
+        let rendered = self.rendered()?;
+        let shown = rendered
+            .scene
+            .frame_clip(node, nativeboat_ir::Rect::new(x, y, width, height))?;
+        Some((shown.x - x, shown.y - y, shown.width, shown.height))
+    }
+
     /// Where this page, shown in a frame, paints in its viewport: `None`
     /// when it paints a background over all of it (see
     /// [`nativeboat_layout::paint::Scene::painted_areas`]).
