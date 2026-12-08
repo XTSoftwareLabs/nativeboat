@@ -46,14 +46,18 @@ const remoteWindow = (port) => {
 };
 
 // Delivers a channel's envelopes: messages as `message` events of this
-// window from `source`, unless their target origin is another, and the
-// frame's load to `loaded`.
-const receiveWindowMessages = (port, source, loaded) => {
+// window from `source`, unless their target origin is another, the
+// frame's load to `loaded` and its asking for the focus to `focused`.
+const receiveWindowMessages = (port, source, loaded, focused) => {
   port.onmessage = (event) => {
     const envelope = event.data;
     if (!envelope || typeof envelope !== 'object') return;
     if (envelope.kind === 'load') {
       if (loaded) loaded();
+      return;
+    }
+    if (envelope.kind === 'focus') {
+      if (focused) focused();
       return;
     }
     if (envelope.kind !== 'message') return;
@@ -76,7 +80,10 @@ const receiveWindowMessages = (port, source, loaded) => {
     hidden(global, 'parent', parent);
     hidden(global, 'top', parentWindow ? parentWindow.top : proxy);
     hidden(global, 'frameElement', null);
-    receiveWindowMessages(port, proxy, null);
+    receiveWindowMessages(port, proxy, null, null);
+    // Focusing the frame's window focuses its element in the page, which
+    // gives the frame the focus.
+    hidden(global, 'focus', () => port.postMessage({ kind: 'focus' }));
     // Each load of the frame's document, also after `document.open()`.
     const loaded = () => port.postMessage({ kind: 'load' });
     keptListeners.add(loaded);
@@ -121,7 +128,14 @@ const startFrame = (element) => {
   const remote = remoteWindow(port);
   const state = { port, window: remote, url, id: 0, direct: null };
   frameStates.set(element, state);
-  receiveWindowMessages(port, remote.proxy, () => fire(element, Event, 'load'));
+  receiveWindowMessages(
+    port,
+    remote.proxy,
+    () => fire(element, Event, 'load'),
+    () => element.isConnected && focusNode(element, { preventScroll: true }),
+  );
+  // Focusing the frame's window from the page focuses its element.
+  remote.proxy.focus = () => element.isConnected && focusNode(element, { preventScroll: true });
   const width = parseFloat(element.getAttribute('width')) || element.clientWidth || 300;
   const height = parseFloat(element.getAttribute('height')) || element.clientHeight || 150;
   // A document of this page's origin is reached directly.

@@ -118,9 +118,9 @@ pub use tray::{
 };
 pub use window::{
     WindowOptions, adopt, apply, client_size, close, complete_composition, create_child,
-    create_window, destroy, focus, focus_content, focus_control, follow_focus, hwnd, is_maximized,
-    is_minimized, is_transparent, is_visible, keyboard_input, maximize, minimize, move_top,
-    place_child, restore, scale, scrollbar_room, set_child_holes, set_child_region,
+    create_window, destroy, focus, focus_content, focus_control, focus_frame, follow_focus, hwnd,
+    is_maximized, is_minimized, is_transparent, is_visible, keyboard_input, maximize, minimize,
+    move_top, place_child, restore, scale, scrollbar_room, set_child_holes, set_child_region,
     set_client_size, set_cursor, set_size_limits, set_title, set_zoom, show, title,
     type_into_control, window_ids, zoom,
 };
@@ -381,6 +381,9 @@ pub enum Event {
     },
     /// The window was activated or deactivated.
     Activated(bool),
+    /// The keyboard focus moved into the window, one of its controls or a
+    /// window inside it (`true`), or out of them all (`false`).
+    FocusWithin(bool),
     /// The user asked to close the window; cancel to keep it open.
     Close,
     /// The window was destroyed.

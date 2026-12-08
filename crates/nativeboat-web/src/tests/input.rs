@@ -713,3 +713,21 @@ fn uncancelled_context_clicks_describe_their_target_to_the_application() {
         "#
     ));
 }
+
+#[test]
+fn the_document_focus_follows_its_window_and_frames() {
+    let mut page = fixture("<input id=t><iframe id=f></iframe>");
+    let text = node(&mut page, "#t");
+    let frame = node(&mut page, "#f");
+    page.check(&format!(
+        r#"
+        const log = []; window.addEventListener('focus', (event) => log.push('focus:' + (event.target === window)));
+        window.addEventListener('blur', () => log.push('blur')); document.getElementById('f').addEventListener('focus', () => log.push('frame'));
+        eq(document.hasFocus(), true, 'a page has the focus at first'); eq(document.implementation.createHTMLDocument('').hasFocus(), false, 'other documents');
+        web.windowFocus(true); eq(log, [], 'no change'); web.windowFocus(false); eq(document.hasFocus(), false, 'lost');
+        web.windowFocus(false); web.windowFocus(true); eq(log, ['blur', 'focus:true'], 'window events');
+        web.focus({text}); web.focusFrame({frame}); eq(document.activeElement.id, 'f', 'the frame element'); web.focusFrame({frame});
+        eq(log, ['blur', 'focus:true', 'frame'], 'focused once');
+        "#
+    ));
+}

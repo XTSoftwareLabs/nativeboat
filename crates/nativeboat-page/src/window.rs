@@ -61,6 +61,10 @@ pub struct PageWindow {
     covers: RefCell<Covers>,
     /// For a frame, where the page it is in places it.
     placed: Cell<Option<(f32, f32, f32, f32)>>,
+    /// The frame whose `<iframe>` element the pointer last reached this
+    /// window over, where the frame's window shows nothing, and whether a
+    /// press began there: the frame takes that input.
+    frame_pointer: Cell<Option<(NodeId, bool)>>,
 }
 
 /// The overlap of two rectangles given as `(x, y, width, height)`.
@@ -233,6 +237,7 @@ impl PageWindow {
             parent,
             covers: RefCell::new((Vec::new(), None, None)),
             placed: Cell::new(None),
+            frame_pointer: Cell::new(None),
         }
     }
 
@@ -294,6 +299,19 @@ impl PageWindow {
     }
 
     /// Delivers the input that waited for the realm.
+    /// The frame the page's `<iframe>` element `node` shows took the
+    /// keyboard focus, so the element becomes the page's focused one.
+    fn frame_focused(&self, node: NodeId) {
+        // A page that is running keeps the focus it moves to.
+        if self.busy.get() {
+            return;
+        }
+        self.busy.set(true);
+        self.call("focusFrame", &[Value::Number(f64::from(node.0))]);
+        self.busy.set(false);
+        self.flush();
+    }
+
     fn flush(&self) {
         loop {
             let queued = core::mem::take(&mut *self.queued.borrow_mut());
@@ -398,7 +416,21 @@ impl PageWindow {
         }
         // Controls exist once applied, so focus moves to them afterwards.
         if let Some(focused) = self.page.take_focus_request() {
-            nativeboat_win32::follow_focus(self.window, focused.map(|node| u64::from(node.0)));
+            // Focusing an `<iframe>` element focuses the frame it shows.
+            let frame = focused.and_then(|node| {
+                self.frames
+                    .borrow()
+                    .iter()
+                    .find(|(known, _)| *known == node)
+                    .map(|(_, frame)| frame.window)
+            });
+            match frame {
+                Some(frame) => nativeboat_win32::focus_frame(self.window, frame),
+                None => nativeboat_win32::follow_focus(
+                    self.window,
+                    focused.map(|node| u64::from(node.0)),
+                ),
+            }
         }
         self.deliver_transition_events();
         // Frames show at the content boxes of their elements, above the
@@ -627,7 +659,85 @@ impl PageWindow {
         }
     }
 
+    /// Passes pointer and wheel input over an `<iframe>` element to its
+    /// frame, as where the frame's page paints nothing its window lets the
+    /// input through to this one; a press there holds the pointer for the
+    /// frame until its buttons are released. `None` for input this page
+    /// takes, which tells a frame the pointer was over that it left.
+    fn forward_to_frame(&self, event: &Event) -> Option<bool> {
+        let (x, y, kind, buttons) = match event {
+            Event::Pointer {
+                x,
+                y,
+                kind,
+                buttons,
+                ..
+            } => (*x, *y, Some(*kind), *buttons),
+            Event::Wheel { x, y, .. } => (*x, *y, None, 0),
+            _ => return None,
+        };
+        let held = self
+            .frame_pointer
+            .get()
+            .filter(|(_, pressed)| *pressed)
+            .map(|(node, _)| node);
+        let over = if kind == Some(PointerKind::Leave) {
+            None
+        } else {
+            held.or_else(|| self.page.element_from_point(x, y))
+        };
+        let frame = over.and_then(|node| {
+            self.frames
+                .borrow()
+                .iter()
+                .find(|(known, _)| *known == node)
+                .map(|(_, frame)| frame.clone())
+        });
+        let placed = frame.as_ref().and_then(|frame| frame.placed.get());
+        let (Some(node), Some(frame), Some(placed)) = (over, frame, placed) else {
+            // The pointer left the frame it was over.
+            if let Some((node, _)) = self.frame_pointer.take() {
+                let left = self
+                    .frames
+                    .borrow()
+                    .iter()
+                    .find(|(known, _)| *known == node)
+                    .map(|(_, frame)| frame.clone());
+                if let Some(left) = left {
+                    left.handle(&Event::Pointer {
+                        kind: PointerKind::Leave,
+                        button: -1,
+                        buttons: 0,
+                        count: 0,
+                        x: 0.0,
+                        y: 0.0,
+                        modifiers: Modifiers::default(),
+                    });
+                }
+            }
+            return None;
+        };
+        let pressed = match kind {
+            Some(PointerKind::Down) => {
+                nativeboat_win32::focus_frame(self.window, frame.window);
+                true
+            }
+            Some(PointerKind::Up) => buttons != 0,
+            _ => held.is_some(),
+        };
+        self.frame_pointer.set(Some((node, pressed)));
+        let mut inner = event.clone();
+        if let Event::Pointer { x, y, .. } | Event::Wheel { x, y, .. } = &mut inner {
+            *x -= placed.0;
+            *y -= placed.1;
+        }
+        Some(frame.handle(&inner))
+    }
+
     fn deliver(&self, event: &Event) -> bool {
+        if let Some(cancelled) = self.forward_to_frame(event) {
+            return cancelled;
+        }
         match event {
             Event::Pointer {
                 kind,
@@ -775,6 +885,25 @@ impl PageWindow {
                         focused && self.call("focus", &[Value::Null])
                     }
                 };
+                false
+            }
+            // The window's document gains or loses the focus; a frame that
+            // gains it focuses its `<iframe>` element in the page it is in.
+            Event::FocusWithin(inside) => {
+                self.call("windowFocus", &[Value::Boolean(*inside)]);
+                if *inside
+                    && let Some(host) = self.parent.as_ref().and_then(alloc::rc::Weak::upgrade)
+                {
+                    let node = host
+                        .frames
+                        .borrow()
+                        .iter()
+                        .find(|(_, frame)| core::ptr::eq(frame.as_ref(), self))
+                        .map(|(node, _)| *node);
+                    if let Some(node) = node {
+                        host.frame_focused(node);
+                    }
+                }
                 false
             }
             Event::Resized { width, height } => {
