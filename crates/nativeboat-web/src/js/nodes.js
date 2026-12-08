@@ -211,14 +211,20 @@ class Node extends EventTarget {
   appendChild(child) {
     const inserted = child.nodeType === 11 ? Array.from(child.childNodes) : [child];
     call('insertBefore', this[ID], idOf(child), null);
-    for (const node of inserted) startScripts(node);
+    for (const node of inserted) {
+      startScripts(node);
+      startLinks(node);
+    }
     return child;
   }
 
   insertBefore(child, reference) {
     const inserted = child.nodeType === 11 ? Array.from(child.childNodes) : [child];
     call('insertBefore', this[ID], idOf(child), reference === null || reference === undefined ? null : idOf(reference));
-    for (const node of inserted) startScripts(node);
+    for (const node of inserted) {
+      startScripts(node);
+      startLinks(node);
+    }
     return child;
   }
 

@@ -1602,7 +1602,17 @@ const fetchSheetFonts = (text) => {
   }
   return Promise.all(rules);
 };
+// Style sheet links that started loading.
+const startedLinks = new WeakSet();
+// The links of a subtree inserted into a document, or a shadow root in one,
+// start loading as they connect, as a copy of a link from a template does.
+const startLinks = (node) => {
+  if (!node || node.nodeType !== 1 || !node.isConnected) return;
+  const links = node.localName === 'link' ? [node] : Array.from(node.querySelectorAll('link'));
+  for (const link of links) if (!startedLinks.has(link)) linkEvents(link);
+};
 const linkEvents = (link) => {
+  startedLinks.add(link);
   const rel = (link.getAttribute('rel') || '').toLowerCase().split(/\s+/);
   if (!rel.includes('stylesheet') || link.getAttribute('href') === null) return;
   // A page a service worker controls reads its network sheets from the
