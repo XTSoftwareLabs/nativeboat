@@ -9,7 +9,7 @@ use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::time::Duration;
 use nativeboat_css::types::Cursor;
-use nativeboat_dom::NodeId;
+use nativeboat_dom::{Dom, NodeId};
 use nativeboat_ir::{NativeTree, diff};
 use nativeboat_layout::Scene;
 use nativeboat_layout::resize::Resizing;
@@ -124,7 +124,7 @@ fn register(window: &Rc<PageWindow>) {
         let mut pending = PENDING.0.borrow_mut();
         let (mine, others) = core::mem::take(&mut *pending)
             .into_iter()
-            .partition(|(parent, ..)| *parent == window.realm);
+            .partition(|(parent, node, ..)| *parent == window.realm && window.shows(NodeId(*node)));
         *pending = others;
         mine
     };
@@ -161,10 +161,81 @@ pub unsafe fn attach_frame(
     page: Rc<DocumentPage>,
     realm: *mut Realm,
 ) {
-    match registered(|window| window.realm == parent) {
+    match registered(|window| window.realm == parent && window.shows(NodeId(node))) {
         Some(host) => show_frame(&host, node, page, realm),
         None => PENDING.0.borrow_mut().push((parent, node, page, realm)),
     }
+}
+
+/// Pages of windows that pages opened blank, for the host to keep with
+/// its windows: the native window, its page and the page's window.
+type BlankPage = (usize, Rc<DocumentPage>, Rc<PageWindow>);
+
+struct BlankPages(RefCell<Vec<BlankPage>>);
+
+// SAFETY: as for the registry.
+unsafe impl Sync for BlankPages {}
+
+static BLANK_PAGES: BlankPages = BlankPages(RefCell::new(Vec::new()));
+
+/// Shows `root`, a document of the tree of the page whose realm is
+/// `opener`, in the native window `hwnd`, which the page opened blank and
+/// builds from its realm: a page of the same tree, at the opener's URL, with
+/// the style sheets the opener's scripts imported (which a page copies
+/// into a window it builds), whose input reaches the opener's realm.
+/// Whether it shows; [`take_blank_pages`] gives the host the page.
+///
+/// # Safety
+/// `opener` must stay valid while the window is open, and `hwnd` must be a
+/// live top-level window of this thread.
+pub unsafe fn open_blank_page(
+    opener: *mut Realm,
+    root: u32,
+    hwnd: usize,
+    measurer: Rc<dyn nativeboat_layout::TextMeasurer>,
+) -> bool {
+    let root = NodeId(root);
+    let Some(host) =
+        registered(|window| window.realm == opener && window.page.root() == Dom::DOCUMENT)
+    else {
+        return false;
+    };
+    let Some(document) = host.page.document() else {
+        return false;
+    };
+    let viewport = nativeboat_native::app_host::client_size(
+        nativeboat_native::app_host::Window::from_raw(hwnd),
+    )
+    .unwrap_or((800.0, 600.0));
+    let page = Rc::new(DocumentPage::new(
+        Rc::new(nativeboat_native::web::BlankPage {
+            url: host.page.url(),
+            viewport,
+        }),
+        measurer,
+    ));
+    page.set_document(document);
+    page.set_root(root);
+    page.extend_stylesheets(host.page.stylesheets());
+    // SAFETY: guaranteed by the caller.
+    unsafe { (*opener).show_document_page(root, page.clone()) };
+    // SAFETY: guaranteed by the caller.
+    let Ok(window) = (unsafe { PageWindow::adopt(page.clone(), opener, hwnd as *mut c_void) })
+    else {
+        // SAFETY: as above.
+        unsafe { (*opener).hide_document_page(root.0) };
+        return false;
+    };
+    BLANK_PAGES
+        .0
+        .borrow_mut()
+        .push((hwnd, page, Rc::new(window)));
+    true
+}
+
+/// The pages [`open_blank_page`] made since the last call.
+pub fn take_blank_pages() -> Vec<BlankPage> {
+    core::mem::take(&mut *BLANK_PAGES.0.borrow_mut())
 }
 
 /// Ends the window of the frame whose realm is `realm`, and those of its
@@ -186,6 +257,17 @@ pub fn detach_frame(realm: *mut Realm) {
 }
 
 impl PageWindow {
+    /// Whether this window's page shows the document of `node`.
+    fn shows(&self, node: NodeId) -> bool {
+        let root = self.page.root();
+        let Some(document) = self.page.document() else {
+            return root == Dom::DOCUMENT;
+        };
+        document.try_borrow().map_or(root == Dom::DOCUMENT, |dom| {
+            !dom.exists(node) || dom.root_node(node, true) == root
+        })
+    }
+
     /// Shows `page`, whose scripts run in `realm`, in the native window
     /// `hwnd`, which another host created and keeps.
     ///
@@ -1171,7 +1253,9 @@ impl PageWindow {
     fn call(&self, method: &str, args: &[Value]) -> bool {
         // SAFETY: as in `run`.
         let realm = unsafe { &mut *self.realm };
-        let outcome = realm.web_call(method, args);
+        // A window showing another document of its realm's tree handles
+        // input with that document the current one.
+        let outcome = self.page.in_own_document(|| realm.web_call(method, args));
         if self.traced {
             // Pointer and wheel events name their target element.
             let target = matches!(method, "pointer" | "wheel" | "contextMenu")

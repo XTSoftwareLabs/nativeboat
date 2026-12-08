@@ -37,7 +37,10 @@ use nativeboat_native::web::{MediaSource, Page, Rect, ScrollAlign};
 mod assets;
 mod window;
 
-pub use window::{PageWindow, PageWindows, attach_frame, detach_frame, electron_before_input};
+pub use window::{
+    PageWindow, PageWindows, attach_frame, detach_frame, electron_before_input, open_blank_page,
+    take_blank_pages,
+};
 
 /// The document's selection and focused element, which the scene paints,
 /// and how many times the word at the caret was spell checked after typing
@@ -868,6 +871,11 @@ impl DocumentPage {
         let (width, height) = self.viewport();
         let (across, down) = self.scrollbar_room.get();
         ((width - down).max(0.0), (height - across).max(0.0))
+    }
+
+    /// The style sheets given with [`DocumentPage::extend_stylesheets`].
+    pub fn stylesheets(&self) -> Vec<String> {
+        self.stylesheets.borrow().clone()
     }
 
     /// Activates styles imported by newly evaluated renderer modules.

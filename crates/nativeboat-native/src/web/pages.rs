@@ -152,8 +152,9 @@ impl Realm {
         }
     }
 
-    /// Ends the page that shows `root`, whose window closed.
-    pub fn hide_document_page(&mut self, root: NodeId) {
+    /// Ends the page that shows the document `root`, whose window closed.
+    pub fn hide_document_page(&mut self, root: u32) {
+        let root = NodeId(root);
         if let Some(pages) = &self.web_pages {
             pages
                 .others

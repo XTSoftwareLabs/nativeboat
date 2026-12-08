@@ -5196,12 +5196,11 @@ fn preload_host_source(
 ) -> (String, String) {
     use std::fmt::Write as _;
 
-    let declarations = "let mut _nativeboat_preload_realms: ::alloc::vec::Vec<(usize, ::alloc::boxed::Box<Realm>)> = ::alloc::vec::Vec::new();\n".to_owned();
-    if compilation.preloads.is_empty() {
-        return (declarations, String::new());
-    }
-    let mut source = String::from(
-        "if status == 0 {\n    for (window, requested) in realm.take_electron_window_preloads() {\n        // A window loading another page runs its preload again, in a new realm.\n        _nativeboat_preload_realms.retain(|(attached, _)| *attached != window);\n        let requested = requested.replace('\\\\', \"/\").to_ascii_lowercase();\n        let mut matched = false;\n",
+    let mut declarations = "let mut _nativeboat_preload_realms: ::alloc::vec::Vec<(usize, ::alloc::boxed::Box<Realm>)> = ::alloc::vec::Vec::new();\n".to_owned();
+    // The preload a window asked for, started in a realm of its own; the
+    // exit status when it failed or the build did not compile it.
+    let mut start = String::from(
+        "#[allow(dead_code, unused_mut, unused_variables)]\nfn _nativeboat_start_preload(realm: &mut Realm, window: usize, requested: &str) -> Result<::alloc::boxed::Box<Realm>, i32> {\n    let requested = requested.replace('\\\\', \"/\").to_ascii_lowercase();\n",
     );
     for (index, context) in compilation.preloads.iter().enumerate() {
         let entry = project
@@ -5233,16 +5232,23 @@ fn preload_host_source(
             .collect::<Vec<_>>()
             .join(" || ");
         let _ = writeln!(
-            source,
-            "        if !matched && ({predicate}) {{\n            matched = true;\n            let mut preload_realm = ::alloc::boxed::Box::new(Realm::new());\n            preload_realm.electron_version = realm.electron_version;\n            preload_realm.electron_app_name = realm.electron_app_name;\n            preload_realm.electron_app_version = realm.electron_app_version;\n            preload_realm.set_electron_window(window);\n            preload_realm.set_page_arguments(realm.electron_window_arguments(window));\n            {}            preload_realm.install_preload_window();\n            unsafe {{ preload_realm.connect_electron_ipc(&mut realm as *mut Realm); }}\n            let preload_status = preload_realm.start_host(|realm| preload_{index}::initialize(realm).map(drop)).unwrap_or(0);\n            if preload_status != 0 {{ status = preload_status; break; }}\n            _nativeboat_preload_realms.push((window, preload_realm));\n        }}",
+            start,
+            "    if {predicate} {{\n        let mut preload_realm = ::alloc::boxed::Box::new(Realm::new());\n        preload_realm.electron_version = realm.electron_version;\n        preload_realm.electron_app_name = realm.electron_app_name;\n        preload_realm.electron_app_version = realm.electron_app_version;\n        preload_realm.set_electron_window(window);\n        preload_realm.set_page_arguments(realm.electron_window_arguments(window));\n        {}        preload_realm.install_preload_window();\n        unsafe {{ preload_realm.connect_electron_ipc(realm as *mut Realm); }}\n        let preload_status = preload_realm.start_host(|realm| preload_{index}::initialize(realm).map(drop)).unwrap_or(0);\n        return if preload_status != 0 {{ Err(preload_status) }} else {{ Ok(preload_realm) }};\n    }}",
             if has_node_library {
-                "preload_realm.node_library = Some(::nativeboat_node::require);\n            "
+                "preload_realm.node_library = Some(::nativeboat_node::require);\n        "
             } else {
                 ""
             },
         );
     }
-    source.push_str("        if !matched { ::nativeboat_native::platform::write_stderr(&::alloc::format!(\"nativeboat: a window requested the preload '{requested}', which this build did not compile\\n\")); status = 1; break; }\n    }\n}\n");
+    start.push_str("    ::nativeboat_native::platform::write_stderr(&::alloc::format!(\"nativeboat: a window requested the preload '{requested}', which this build did not compile\\n\"));\n    Err(1)\n}\n");
+    declarations.push_str(&start);
+    if compilation.preloads.is_empty() {
+        return (declarations, String::new());
+    }
+    let source = String::from(
+        "if status == 0 {\n    for (window, requested) in realm.take_electron_window_preloads() {\n        // A window loading another page runs its preload again, in a new realm.\n        _nativeboat_preload_realms.retain(|(attached, _)| *attached != window);\n        match _nativeboat_start_preload(&mut realm, window, &requested) {\n            Ok(preload_realm) => _nativeboat_preload_realms.push((window, preload_realm)),\n            Err(code) => { status = code; break; }\n        }\n    }\n}\n",
+    );
     (declarations, source)
 }
 
@@ -5303,9 +5309,13 @@ unsafe fn _nativeboat_print(context: *mut ::core::ffi::c_void, window: usize, re
     }
     if has_renderer_layout {
         source.push_str(&frame_documents_source(project, compilation));
+        source.push_str(BLANK_WINDOW_SOURCE);
     }
     let declarations = source;
     let mut source = String::new();
+    if has_renderer_layout {
+        source.push_str(BLANK_WINDOW_STEP_SOURCE);
+    }
     // A window loading another page navigates: its page, the page's realm
     // and the realms it started (frames, workers) end first.
     let page_end = if has_renderer_layout {
@@ -5404,6 +5414,54 @@ unsafe fn _nativeboat_print(context: *mut ::core::ffi::c_void, window: usize, re
     };
     (declarations, source, after)
 }
+
+/// Windows pages open blank (`window.open('about:blank')`): the main realm
+/// starts the window's preload on the page's object for the window, and a
+/// page of the opener's tree shows the document the opener builds.
+const BLANK_WINDOW_SOURCE: &str = "fn _nativeboat_blank_window(realm: &mut Realm, opener: *mut Realm, window: usize, document: u32, blank: &::nativeboat_native::Object, preload: Option<&str>) -> bool {
+    let preload_realm = match preload {
+        Some(requested) => match _nativeboat_start_preload(realm, window, requested) {
+            Ok(preload_realm) => Some(preload_realm),
+            Err(_) => return false,
+        },
+        None => None,
+    };
+    if let Some(preload_realm) = &preload_realm {
+        // SAFETY: both realms live while the window is open, on this thread.
+        unsafe { ::nativeboat_native::context_bridge::expose_onto(&**preload_realm as *const Realm as *mut Realm, opener, blank) };
+    }
+    // SAFETY: the host keeps the opener's realm while it shows a page.
+    let shown = unsafe { ::nativeboat_page::open_blank_page(opener, document, window, _nativeboat_measurer(window, realm.electron_version)) };
+    if shown && let Some(preload_realm) = preload_realm {
+        realm.adopt_blank_preload(window, preload_realm);
+    }
+    shown
+}
+realm.set_blank_windows(_nativeboat_blank_window);
+";
+
+/// The host keeps what blank windows opened since its last step, and tells
+/// the pages whose blank windows closed.
+const BLANK_WINDOW_STEP_SOURCE: &str = "if status == 0 {
+    for (window, preload_realm) in realm.take_blank_preloads() { _nativeboat_preload_realms.push((window, preload_realm)); }
+    for (window, page_view, page_window) in ::nativeboat_page::take_blank_pages() {
+        _nativeboat_native_pages.push((window, page_view, ::core::cell::Cell::new(None)));
+        _nativeboat_page_handler.add(page_window.clone());
+        _nativeboat_page_windows.push((window, page_window));
+        ::nativeboat_native::app_host::invalidate_window(::nativeboat_native::app_host::Window::from_raw(window));
+    }
+    for (window, opener, document) in realm.take_closed_blank_windows() {
+        _nativeboat_page_handler.remove(window);
+        _nativeboat_page_windows.retain(|(attached, _)| *attached != window);
+        _nativeboat_native_pages.retain(|(attached, _, _)| *attached != window);
+        _nativeboat_preload_realms.retain(|(attached, _)| *attached != window);
+        if let Some(renderer) = _nativeboat_renderer_realms.iter_mut().find(|renderer| &*renderer.1 as *const Realm as usize == opener) {
+            renderer.1.hide_document_page(document);
+            if let Err(thrown) = renderer.1.web_call(\"blankClosed\", &[Value::Number(f64::from(document))]) { renderer.1.queue_host_error(thrown); }
+        }
+    }
+}
+";
 
 /// The documents frames may show, every page the build compiled, found by
 /// the same paths as a window's page; and the function that makes a

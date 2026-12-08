@@ -772,9 +772,9 @@ fn windows_load_another_page_with_a_new_preload_run() {
 
 /// A page's `window.open` asks its contents' window open handler, as in
 /// Electron: a denied window does not open; without a handler the page
-/// opens in a new window, which `did-create-window` reports, and a blank
-/// window, which its opener could not build, none. A page that
-/// sets `location.href` navigates its window after `will-navigate`.
+/// opens in a new window, which `did-create-window` reports, as does a
+/// blank window. A page that sets `location.href` navigates its window
+/// after `will-navigate`.
 #[test]
 #[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
 fn pages_open_windows_and_navigate() {
@@ -847,7 +847,90 @@ fn pages_open_windows_and_navigate() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "asked true named foreground-tab\nblank true\ncreated true true\npage other\nwill-navigate true\npage other\n",
+        "asked true named foreground-tab\ncreated true false\nblank false\ncreated true true\npage other\nwill-navigate true\npage other\n",
+        "{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+}
+
+/// A page builds the blank window it opens, as VS Code builds its
+/// auxiliary windows: `window.open('about:blank')` asks the window open
+/// handler while the page waits and gives a window whose preload (the
+/// handler's) already exposed its API there, whose IPC comes from the new
+/// window's contents, whose document shows what the opener appends, and
+/// which unloads when it closes.
+#[test]
+#[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
+fn pages_build_the_blank_windows_they_open() {
+    let sysroot = PathBuf::from(std::env::var_os("NATIVEBOAT_RENDERER_TOOLCHAIN").unwrap());
+    assert!(sysroot.join("renderer-libs").is_dir());
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-blank-test","type":"module","main":"main.ts","devDependencies":{"electron":"44"}}"#,
+        ),
+        (
+            "main.ts",
+            "import { app, BrowserWindow, ipcMain } from 'electron';\n\
+             const window = new BrowserWindow({ show: false, webPreferences: { preload: './preload.ts' } });\n\
+             let created;\n\
+             window.webContents.setWindowOpenHandler((details) => {\n\
+               console.log('asked', details.url, details.features);\n\
+               return { action: 'allow', overrideBrowserWindowOptions: { show: false, webPreferences: { preload: './aux.ts' } } };\n\
+             });\n\
+             window.webContents.on('did-create-window', (win) => { created = win; console.log('created', win instanceof BrowserWindow); win.on('closed', () => console.log('closed')); });\n\
+             ipcMain.handle('register', (event) => { console.log('register', BrowserWindow.fromWebContents(event.sender) === created); return event.sender.id; });\n\
+             ipcMain.on('done', (_event, ...values) => { console.log(...values); app.quit(); });\n\
+             setTimeout(() => { console.log('lost'); app.quit(); }, 5000);\n\
+             window.loadFile('index.html');",
+        ),
+        (
+            "index.html",
+            "<!doctype html><html><body><script type=module src='/opener.ts'></script></body></html>",
+        ),
+        (
+            "preload.ts",
+            "import { contextBridge, ipcRenderer } from 'electron';\n\
+             contextBridge.exposeInMainWorld('api', { send: (...values) => ipcRenderer.send(...values) });",
+        ),
+        (
+            "aux.ts",
+            "import { contextBridge, ipcRenderer } from 'electron';\n\
+             contextBridge.exposeInMainWorld('aux', { invoke: (channel) => ipcRenderer.invoke(channel) });",
+        ),
+        (
+            "opener.ts",
+            "const blank = window.open('about:blank', '_blank', 'popup=yes,width=300,height=200');\n\
+             const id = await blank.aux.invoke('register');\n\
+             const panel = document.createElement('div');\n\
+             panel.textContent = 'panel';\n\
+             blank.document.body.append(panel);\n\
+             let unloaded = false;\n\
+             blank.addEventListener('unload', () => { unloaded = true; });\n\
+             blank.close();\n\
+             const wait = () => (blank.closed ? api.send('done', typeof id, blank.document.body.textContent, typeof window.aux, unloaded) : setTimeout(wait, 20));\n\
+             wait();",
+        ),
+    ]);
+    let mut session = shimforge::Session::new();
+    let select = shimforge::mock!(
+        session,
+        select_toolchain,
+        fn(Option<&Path>, &Path) -> Toolchain
+    );
+    select.expect().returning(move |_, _| Toolchain {
+        rustc: sysroot.join("bin/rustc.exe"),
+        sysroot: Some(sysroot.clone()),
+    });
+    let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let executed = Command::new(fixture.path("native-output/native-blank-test.exe"))
+        .output()
+        .unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "asked about:blank popup=yes,width=300,height=200\ncreated true\nregister true\nclosed\nnumber panel undefined true\n",
         "{}",
         String::from_utf8_lossy(&executed.stderr)
     );

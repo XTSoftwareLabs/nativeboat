@@ -1480,6 +1480,16 @@ pub unsafe extern "system" fn window_event(
         realm
             .electron_windows
             .retain(|(known, _, _)| *known != window);
+        // A blank window's opener learns that it closed.
+        #[cfg(feature = "dom")]
+        if let Some(index) = realm
+            .blank_windows
+            .iter()
+            .position(|(known, _, _)| *known == window)
+        {
+            let (_, opener, document) = realm.blank_windows.remove(index);
+            realm.closed_blank_windows.push((window, opener, document));
+        }
     }
     let refused = event == WindowEvent::Close && *prevented.borrow();
     if refused {
@@ -1536,23 +1546,24 @@ pub(crate) fn page_title_updated(
 /// Where a window's contents keep the handler `setWindowOpenHandler` set.
 const WINDOW_OPEN_HANDLER: &str = "__nativeboatWindowOpenHandler";
 
-/// A window's page opens a window (`window.open`, a link to another
-/// target): as in Electron, the contents' window open handler decides with
-/// the details, and a window it allows, or opened without a handler, is a
-/// new `BrowserWindow` showing the URL (with the handler's options), which
-/// `did-create-window` reports. A web address is no page the build compiled,
-/// so it opens in the default browser instead, and a blank window none.
+/// Makes what a window a page opened blank shows, in the main realm: the
+/// window's preload (by its path, if any), run on the window object of the
+/// opener's realm, and a page of the opener's tree showing the document
+/// given, in the native window given. Whether it did.
 #[cfg(feature = "dom")]
-pub(crate) fn page_open(
+pub type BlankWindow = fn(&mut Realm, *mut Realm, usize, u32, &Object, Option<&str>) -> bool;
+
+/// A window's contents ask their window open handler about a window their
+/// page opens: `None` when it denies it, else the details and the
+/// handler's `overrideBrowserWindowOptions`.
+#[cfg(feature = "dom")]
+fn ask_open_handler(
     realm: &mut Realm,
-    window: usize,
+    contents: &Object,
     url: &str,
     frame_name: &str,
     features: &str,
-) -> Result<(), Thrown> {
-    let Some((_, contents)) = realm.electron_window_objects(window) else {
-        return Ok(());
-    };
+) -> Result<Option<(Object, Value)>, Thrown> {
     let details = realm.object();
     let disposition = if features.is_empty() {
         "foreground-tab"
@@ -1591,28 +1602,24 @@ pub(crate) fn page_open(
             _ => Value::Undefined,
         };
         if !matches!(&action, Value::String(action) if action.to_rust_lossy() == "allow") {
-            return Ok(());
+            return Ok(None);
         }
         options = ops::get_named(realm, &response, "overrideBrowserWindowOptions")?;
     }
-    if url.starts_with("http://") || url.starts_with("https://") {
-        let _ = crate::electron_shell::execute(url, None, None);
-        return Ok(());
-    }
-    // A blank window is one its opener builds from its own page, which a
-    // page of this build cannot reach: as for a blocked popup, none opens
-    // and `window.open` gives the page null.
-    if url.is_empty() || url == "about:blank" {
-        return Ok(());
-    }
+    Ok(Some((details, options)))
+}
+
+/// A new `BrowserWindow` for a window a page opens, with the handler's
+/// options; as in Electron, it runs its opener's preload unless the
+/// handler gave it another.
+#[cfg(feature = "dom")]
+fn open_window(realm: &mut Realm, opener: usize, options: Value) -> Completion {
     let electron = Value::Object(crate::electron_builtin::module(realm));
     let constructor = ops::get_named(realm, &electron, "BrowserWindow")?;
     let options = match options {
         Value::Object(options) => options,
         _ => realm.object(),
     };
-    // As in Electron, the window runs its opener's preload unless the
-    // handler gave it another.
     let preferences =
         match ops::get_named(realm, &Value::Object(options.clone()), "webPreferences")? {
             Value::Object(preferences) => preferences,
@@ -1627,11 +1634,127 @@ pub(crate) fn page_open(
         };
     let preload = ops::get_named(realm, &Value::Object(preferences.clone()), "preload")?;
     if matches!(preload, Value::Undefined)
-        && let Some(path) = realm.electron_window_preload(window)
+        && let Some(path) = realm.electron_window_preload(opener)
     {
         preferences.define(Key::name("preload"), Property::data(Value::str(&path)));
     }
-    let created = ops::construct(realm, &constructor, &[Value::Object(options)])?;
+    ops::construct(realm, &constructor, &[Value::Object(options)])
+}
+
+/// A window's page opens a blank window it builds itself (`window.open`
+/// of `about:blank`), as Electron opens one: the contents' window open
+/// handler decides, while the page waits, and a window it allows is a new
+/// `BrowserWindow` whose preload runs on `blank`, the page's object for the
+/// window, and which shows `document`, a document of the page's tree; then
+/// `did-create-window`. Whether a window opened.
+#[cfg(feature = "dom")]
+pub(crate) fn page_open_blank(
+    realm: &mut Realm,
+    opener: *mut Realm,
+    window: usize,
+    document: u32,
+    blank: &Object,
+    frame_name: &str,
+    features: &str,
+) -> Result<bool, Thrown> {
+    let Some((_, contents)) = realm.electron_window_objects(window) else {
+        return Ok(false);
+    };
+    let Some(make) = realm.blank_window else {
+        return Ok(false);
+    };
+    let Some((details, options)) =
+        ask_open_handler(realm, &contents, "about:blank", frame_name, features)?
+    else {
+        return Ok(false);
+    };
+    let created = open_window(realm, window, options)?;
+    let Some(opened) = realm
+        .electron_windows
+        .iter()
+        .find(|(_, instance, _)| matches!(&created, Value::Object(object) if object == instance))
+        .map(|(known, _, _)| *known)
+    else {
+        return Ok(false);
+    };
+    let preload = realm.take_electron_window_preload(opened);
+    if !make(realm, opener, opened, document, blank, preload.as_deref()) {
+        let close = ops::get_named(realm, &created, "destroy")?;
+        ops::call(realm, &close, created, &[])?;
+        return Ok(false);
+    }
+    realm
+        .blank_windows
+        .push((opened, opener as usize, document));
+    emit(
+        realm,
+        &contents,
+        "did-create-window",
+        &[created, Value::Object(details)],
+    )?;
+    Ok(true)
+}
+
+/// Closes or focuses the blank window that shows `document` of the page
+/// whose realm is `opener`.
+#[cfg(feature = "dom")]
+pub(crate) fn blank_window_call(
+    realm: &mut Realm,
+    opener: usize,
+    document: u32,
+    close: bool,
+) -> Result<(), Thrown> {
+    let Some(window) = realm
+        .blank_windows
+        .iter()
+        .find(|(_, known, shown)| *known == opener && *shown == document)
+        .map(|(window, _, _)| *window)
+    else {
+        return Ok(());
+    };
+    let Some((instance, _)) = realm.electron_window_objects(window) else {
+        return Ok(());
+    };
+    let method = ops::get_named(
+        realm,
+        &Value::Object(instance.clone()),
+        if close { "close" } else { "focus" },
+    )?;
+    ops::call(realm, &method, Value::Object(instance), &[])?;
+    Ok(())
+}
+
+/// A window's page opens a window (`window.open`, a link to another
+/// target): as in Electron, the contents' window open handler decides with
+/// the details, and a window it allows, or opened without a handler, is a
+/// new `BrowserWindow` showing the URL (with the handler's options), which
+/// `did-create-window` reports. A web address is no page the build compiled,
+/// so it opens in the default browser instead, and a blank window none.
+#[cfg(feature = "dom")]
+pub(crate) fn page_open(
+    realm: &mut Realm,
+    window: usize,
+    url: &str,
+    frame_name: &str,
+    features: &str,
+) -> Result<(), Thrown> {
+    let Some((_, contents)) = realm.electron_window_objects(window) else {
+        return Ok(());
+    };
+    let Some((details, options)) = ask_open_handler(realm, &contents, url, frame_name, features)?
+    else {
+        return Ok(());
+    };
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let _ = crate::electron_shell::execute(url, None, None);
+        return Ok(());
+    }
+    // A blank window is one its page builds, which `page_open_blank`
+    // opens; asked here, as by a link, none opens.
+    if url.is_empty() || url == "about:blank" {
+        return Ok(());
+    }
+    let created = open_window(realm, window, options)?;
     let load = ops::get_named(realm, &created, "loadURL")?;
     ops::call(realm, &load, created.clone(), &[Value::str(url)])?;
     emit(

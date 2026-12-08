@@ -2370,16 +2370,21 @@ const openBlank = (name, features) => {
   }
   blankWindows.set(doc[ID], blank);
   eventParents.set(doc, blank);
-  if (!host.openBlank(doc[ID], name, features)) {
+  if (!host.openBlank(doc[ID], name, features, blank)) {
     blankClosed(doc[ID]);
     return null;
   }
   return blank;
 };
-// The native window of a blank window closed, or never opened.
-const blankClosed = (id) => {
+// The native window of a blank window closed, or never opened: an open
+// one unloads.
+const blankClosed = (id, opened = false) => {
   const blank = blankWindows.get(id);
   if (!blank) return;
+  if (opened) {
+    fire(blank, Event, 'pagehide');
+    fire(blank, Event, 'unload');
+  }
   blank[BLANK].closed = true;
   blankWindows.delete(id);
   native.showDocument(id, false);
@@ -3239,7 +3244,7 @@ const web = {
 
   // The native window of the blank window showing a document closed.
   blankClosed(id) {
-    blankClosed(id);
+    blankClosed(id, true);
   },
 };
 hidden(host, 'web', web);
