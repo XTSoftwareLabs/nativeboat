@@ -885,6 +885,8 @@ const textSelectionMethods = {
   },
   select() {
     this.setSelectionRange(0, this.value.length);
+    // Chromium focuses the control it selects in, as find widgets expect.
+    if (wrap(native.focused()) !== this) focusNode(this, {}, false);
     fire(this, Event, 'select', { bubbles: true });
   },
   setRangeText(text, start = this.selectionStart, end = this.selectionEnd) {
