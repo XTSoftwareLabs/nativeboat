@@ -3867,3 +3867,20 @@ fn clip_paths_clip_fixed_frames() {
         None
     );
 }
+
+/// A flex item's `z-index` places it among the layers of its stacking
+/// context though it is not positioned, as a title bar's menu lies above
+/// the drag region a positioned sibling covers the bar with.
+#[test]
+fn flex_items_with_z_index_paint_above_positioned_siblings() {
+    let page = render(
+        "<div style='display:flex;position:relative;height:30px'>\
+         <div id=drag style='position:absolute;left:0;top:0;width:100%;height:100%'></div>\
+         <div id=menu style='z-index:5;width:40px;height:30px'></div>\
+         <div id=title style='width:40px;height:30px'></div></div>",
+        "body { margin: 0 }",
+    );
+    assert_eq!(page.hit(10.0, 10.0).as_deref(), Some("menu"));
+    // Without a z-index, an item lies beneath the positioned box.
+    assert_eq!(page.hit(50.0, 10.0).as_deref(), Some("drag"));
+}

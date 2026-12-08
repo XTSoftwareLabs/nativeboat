@@ -1091,6 +1091,27 @@ impl Painter<'_> {
         }
     }
 
+    /// Whether an element's `z-index` places it among the layers of its
+    /// stacking context: a positioned element's does, and a flex or grid
+    /// item's too, positioned or not.
+    fn z_indexed(&self, node: NodeId, style: &ComputedStyle) -> bool {
+        style.position != PositionKind::Static
+            || (style.z_index.0.is_some()
+                && self
+                    .dom
+                    .flat_parent_element(node)
+                    .and_then(|parent| self.styles.get(parent))
+                    .is_some_and(|parent| {
+                        matches!(
+                            parent.display,
+                            Display::Flex
+                                | Display::InlineFlex
+                                | Display::Grid
+                                | Display::InlineGrid
+                        )
+                    }))
+    }
+
     fn element(
         &mut self,
         node: NodeId,
@@ -1099,7 +1120,7 @@ impl Painter<'_> {
         layers: &mut Vec<Layer>,
     ) {
         match self.layer(node, frame) {
-            Some(layer) if layer.style.position != PositionKind::Static => layers.push(layer),
+            Some(layer) if self.z_indexed(node, &layer.style) => layers.push(layer),
             Some(layer)
                 if layer.style.opacity < 1.0
                     || layer.style.has_transform()
@@ -2833,7 +2854,7 @@ impl Painter<'_> {
         if style.display == Display::None {
             return false;
         }
-        if style.position != PositionKind::Static && style.z_index.0.is_some_and(|z| z < 0) {
+        if self.z_indexed(node, style) && style.z_index.0.is_some_and(|z| z < 0) {
             return true;
         }
         !stacks(style)
