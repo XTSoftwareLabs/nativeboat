@@ -120,6 +120,13 @@ impl Page for FakePage {
         url.ends_with("logo.png").then_some((64.0, 32.0))
     }
 
+    fn add_image(&self, url: &str, bytes: &[u8]) -> bool {
+        self.calls
+            .borrow_mut()
+            .push(format!("image {url} {}", bytes.len()));
+        bytes.get(1..4) == Some(b"PNG".as_slice())
+    }
+
     fn load_media(&self, url: &str) -> Option<LoadedMedia> {
         self.calls.borrow_mut().push(format!("media {url}"));
         if url.ends_with("clip.mp4") {

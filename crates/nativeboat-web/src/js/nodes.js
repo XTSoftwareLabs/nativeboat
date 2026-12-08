@@ -941,7 +941,7 @@ class Document extends Node {
   }
 
   hasFocus() {
-    return true;
+    return this === document && documentHasFocus();
   }
 
   createElement(name, options) {

@@ -28,7 +28,7 @@ struct Fixture {
     host: nativeboat_native::Object,
 }
 
-const METHODS: [&str; 10] = [
+const METHODS: [&str; 11] = [
     "pointer",
     "wheel",
     "key",
@@ -39,6 +39,7 @@ const METHODS: [&str; 10] = [
     "input",
     "select",
     "value",
+    "resize",
 ];
 
 impl Fixture {
@@ -276,6 +277,7 @@ fn scrolling_controls_and_resizing_update_the_page() {
             "value 3 0.5",
             "focus 3",
             "focus null",
+            "resize",
         ]
     );
 }

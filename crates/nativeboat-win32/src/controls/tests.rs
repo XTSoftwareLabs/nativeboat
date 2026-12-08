@@ -1411,6 +1411,7 @@ fn keyboard_and_focus() {
     let text = get(id, 2);
     send(text, WM_SETFOCUS, 0, 0);
     send(text, WM_KILLFOCUS, 0, 0);
+    // The window learns the focus came into it and left it.
     assert_eq!(
         events.take(),
         vec![
@@ -1418,10 +1419,12 @@ fn keyboard_and_focus() {
                 id: 2,
                 event: ControlEvent::Focus
             },
+            Event::FocusWithin(true),
             Event::Control {
                 id: 2,
                 event: ControlEvent::Blur
-            }
+            },
+            Event::FocusWithin(false),
         ]
     );
     assert_eq!(send(text, WM_KEYDOWN, usize::from(VK_TAB), 0), 0);

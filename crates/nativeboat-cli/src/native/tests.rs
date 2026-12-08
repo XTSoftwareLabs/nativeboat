@@ -772,7 +772,8 @@ fn windows_load_another_page_with_a_new_preload_run() {
 
 /// A page's `window.open` asks its contents' window open handler, as in
 /// Electron: a denied window does not open; without a handler the page
-/// opens in a new window, which `did-create-window` reports. A page that
+/// opens in a new window, which `did-create-window` reports, and a blank
+/// window, which its opener could not build, none. A page that
 /// sets `location.href` navigates its window after `will-navigate`.
 #[test]
 #[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
@@ -797,6 +798,7 @@ fn pages_open_windows_and_navigate() {
              window.webContents.on('did-create-window', (created, details) => console.log('created', created instanceof BrowserWindow, details.url.endsWith('/other.html')));\n\
              window.webContents.on('will-navigate', (_event, url) => console.log('will-navigate', url.endsWith('/other.html')));\n\
              let opened = 0;\n\
+             ipcMain.on('blank', (_event, blocked) => console.log('blank', blocked));\n\
              ipcMain.on('opened', (_event, page) => {\n\
                console.log('page', page);\n\
                if (++opened === 1) window.webContents.send('go'); else app.quit();\n\
@@ -823,7 +825,7 @@ fn pages_open_windows_and_navigate() {
         ),
         (
             "opener.ts",
-            "api.on('open', () => window.open('./other.html', 'named')); api.on('go', () => { location.href = './other.html'; });",
+            "api.on('open', (value) => { const blank = value === 'again' ? window.open('about:blank', '', 'width=10') : undefined; window.open('./other.html', 'named'); if (value === 'again') api.send('blank', blank === null); }); api.on('go', () => { location.href = './other.html'; });",
         ),
         ("other.ts", "api.send('opened', 'other');"),
     ]);
@@ -845,7 +847,7 @@ fn pages_open_windows_and_navigate() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "asked true named foreground-tab\ncreated true true\npage other\nwill-navigate true\npage other\n",
+        "asked true named foreground-tab\nblank true\ncreated true true\npage other\nwill-navigate true\npage other\n",
         "{}",
         String::from_utf8_lossy(&executed.stderr)
     );
@@ -8180,7 +8182,8 @@ setTimeout(() => console.log('timeout', out.join('|')), 10000).unref();
 /// A page compiles the package scripts its code names by package and file,
 /// and loads one, as a classic script, when it imports its URL; a URL no
 /// compiled script ends rejects with `ERR_MODULE_NOT_FOUND`. A file the page
-/// also imports stays a module there.
+/// also imports stays a module there. A module loaded by a URL has that URL
+/// as its `import.meta.url`.
 #[test]
 fn pages_load_the_package_scripts_they_name() {
     let fixture = Fixture::new(&[
@@ -8210,8 +8213,9 @@ fn pages_load_the_package_scripts_they_name() {
              const before = globalThis.count;\n\
              const load = (pkg, file) => import(['.', 'node_modules', pkg, file].join('/'));\n\
              load('umd-sample', 'dist/main.js')\n\
-               .then(() => load('esm-sample', 'dist/index.js'))\n\
-               .then((esm) => load('nothing-here', 'x.js').then(() => 'unexpected', (error) => `${esm.value} ${error.code}`))\n\
+               .then(() => import(new URL('./node_modules/esm-sample/dist/index.js?v=1', location.href).href))\n\
+               .then((esm) => load('esm-sample', 'dist/index.js').then(() => esm))\n\
+               .then((esm) => load('nothing-here', 'x.js').then(() => 'unexpected', (error) => `${esm.value} ${esm.url.endsWith('/dist/index.js?v=1')} ${error.code}`))\n\
                .then((code) => load('cjs-sample', 'lib.js').then(() => code))\n\
                .then((code) => api.send('seen', `${globalThis.umdValue} ${code} ${cjs.count} ${before} ${globalThis.count}`));",
         ),
@@ -8237,7 +8241,7 @@ fn pages_load_the_package_scripts_they_name() {
         ),
         (
             "node_modules/esm-sample/dist/index.js",
-            "const seven = 7; export { seven as value };",
+            "const seven = 7; export { seven as value }; export const url = import.meta.url;",
         ),
     ]);
     let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
@@ -8248,7 +8252,7 @@ fn pages_load_the_package_scripts_they_name() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "seen 42 7 ERR_MODULE_NOT_FOUND 1 undefined 1\n"
+        "seen 42 7 true ERR_MODULE_NOT_FOUND 1 undefined 1\n"
     );
 }
 

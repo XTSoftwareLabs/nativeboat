@@ -2263,7 +2263,21 @@ fn resolve_folder_scripts(
         let mut found = Vec::new();
         for (start, end) in requests {
             let (folder, stem) = start.rsplit_once('/').unwrap_or((".", ""));
-            let Some(directory) = from.parent().map(|parent| parent.join(folder)) else {
+            // `.` and `..` resolve here, as the program's paths do, so that
+            // the keys name the files as it does.
+            let Some(directory) = from.parent().map(|parent| {
+                let mut directory = parent.to_path_buf();
+                for part in folder.split('/') {
+                    match part {
+                        "" | "." => {}
+                        ".." => {
+                            directory.pop();
+                        }
+                        part => directory.push(part),
+                    }
+                }
+                directory
+            }) else {
                 continue;
             };
             let Ok(listing) = std::fs::read_dir(&directory) else {
@@ -3439,6 +3453,12 @@ fn entry_point(graph: &Graph) -> String {
     );
     for (entry, root) in graph.entries.iter().enumerate() {
         let _ = writeln!(code, "{entry} => {{");
+        // An entry a page loads by a URL has it as its `import.meta.url`.
+        let _ = writeln!(
+            code,
+            "if self.states[{root}].get() == 0 {{ realm.claim_loading_url({}); }}",
+            emit::rust_str(&graph.records[*root].path.to_string_lossy())
+        );
         let _ = writeln!(code, "self.evaluate_{root}(realm)?;");
         let _ = writeln!(
             code,
