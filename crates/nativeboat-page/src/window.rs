@@ -61,6 +61,10 @@ pub struct PageWindow {
     covers: RefCell<Covers>,
     /// For a frame, where the page it is in places it.
     placed: Cell<Option<(f32, f32, f32, f32)>>,
+    /// The frame whose `<iframe>` element the pointer last reached this
+    /// window over, where the frame's window shows nothing, and whether a
+    /// press began there: the frame takes that input.
+    frame_pointer: Cell<Option<(NodeId, bool)>>,
 }
 
 /// The overlap of two rectangles given as `(x, y, width, height)`.
@@ -233,6 +237,7 @@ impl PageWindow {
             parent,
             covers: RefCell::new((Vec::new(), None, None)),
             placed: Cell::new(None),
+            frame_pointer: Cell::new(None),
         }
     }
 
@@ -654,7 +659,85 @@ impl PageWindow {
         }
     }
 
+    /// Passes pointer and wheel input over an `<iframe>` element to its
+    /// frame, as where the frame's page paints nothing its window lets the
+    /// input through to this one; a press there holds the pointer for the
+    /// frame until its buttons are released. `None` for input this page
+    /// takes, which tells a frame the pointer was over that it left.
+    fn forward_to_frame(&self, event: &Event) -> Option<bool> {
+        let (x, y, kind, buttons) = match event {
+            Event::Pointer {
+                x,
+                y,
+                kind,
+                buttons,
+                ..
+            } => (*x, *y, Some(*kind), *buttons),
+            Event::Wheel { x, y, .. } => (*x, *y, None, 0),
+            _ => return None,
+        };
+        let held = self
+            .frame_pointer
+            .get()
+            .filter(|(_, pressed)| *pressed)
+            .map(|(node, _)| node);
+        let over = if kind == Some(PointerKind::Leave) {
+            None
+        } else {
+            held.or_else(|| self.page.element_from_point(x, y))
+        };
+        let frame = over.and_then(|node| {
+            self.frames
+                .borrow()
+                .iter()
+                .find(|(known, _)| *known == node)
+                .map(|(_, frame)| frame.clone())
+        });
+        let placed = frame.as_ref().and_then(|frame| frame.placed.get());
+        let (Some(node), Some(frame), Some(placed)) = (over, frame, placed) else {
+            // The pointer left the frame it was over.
+            if let Some((node, _)) = self.frame_pointer.take() {
+                let left = self
+                    .frames
+                    .borrow()
+                    .iter()
+                    .find(|(known, _)| *known == node)
+                    .map(|(_, frame)| frame.clone());
+                if let Some(left) = left {
+                    left.handle(&Event::Pointer {
+                        kind: PointerKind::Leave,
+                        button: -1,
+                        buttons: 0,
+                        count: 0,
+                        x: 0.0,
+                        y: 0.0,
+                        modifiers: Modifiers::default(),
+                    });
+                }
+            }
+            return None;
+        };
+        let pressed = match kind {
+            Some(PointerKind::Down) => {
+                nativeboat_win32::focus_frame(self.window, frame.window);
+                true
+            }
+            Some(PointerKind::Up) => buttons != 0,
+            _ => held.is_some(),
+        };
+        self.frame_pointer.set(Some((node, pressed)));
+        let mut inner = event.clone();
+        if let Event::Pointer { x, y, .. } | Event::Wheel { x, y, .. } = &mut inner {
+            *x -= placed.0;
+            *y -= placed.1;
+        }
+        Some(frame.handle(&inner))
+    }
+
     fn deliver(&self, event: &Event) -> bool {
+        if let Some(cancelled) = self.forward_to_frame(event) {
+            return cancelled;
+        }
         match event {
             Event::Pointer {
                 kind,

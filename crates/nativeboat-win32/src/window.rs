@@ -2362,6 +2362,8 @@ fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
             }
         }
     }
+    // SAFETY: reads this thread's focus; the handle is compared only.
+    let before = unsafe { GetFocus() };
     let cancelled = dispatch(
         window,
         Event::Pointer {
@@ -2374,9 +2376,22 @@ fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
             modifiers,
         },
     );
-    // Pressing on painted content takes the focus from native controls.
+    // Pressing on painted content takes the focus from native controls,
+    // unless the page gave it to a frame inside the window, as a press on
+    // a frame that lets it through does.
+    // SAFETY: reads this thread's focus; the handle is compared only.
+    let now = unsafe { GetFocus() };
+    let into_frame = now != before
+        && self::hwnd(window).is_some_and(|root| {
+            STATE.with_borrow(|state| {
+                state.windows.values().any(|data| {
+                    data.hwnd != root && within(data.hwnd, now) && within(root, data.hwnd)
+                })
+            })
+        });
     if kind == PointerKind::Down
         && !cancelled
+        && !into_frame
         && let Some(root) = self::hwnd(window)
     {
         STATE.with_borrow_mut(|state| {
