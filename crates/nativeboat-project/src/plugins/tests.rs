@@ -214,7 +214,7 @@ fn named_scripts_are_found_from_their_sources() {
         "ext/media/missing.js"
     ]);
     let mut warnings = Vec::new();
-    let scripts = crate::named_scripts(root, items.as_array().unwrap(), &mut warnings);
+    let (scripts, _) = crate::named_scripts(root, items.as_array().unwrap(), &mut warnings);
     let named: Vec<(String, String)> = scripts
         .iter()
         .map(|(path, source)| (path.clone(), crate::relative(root, source)))

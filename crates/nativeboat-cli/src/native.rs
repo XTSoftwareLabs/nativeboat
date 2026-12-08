@@ -578,7 +578,7 @@ fn compile_with(
     // Pages may load package scripts with script elements while they run,
     // and the scripts the project names by the URLs pages build.
     renderer_options.package_scripts = true;
-    renderer_options.named_scripts = project.scripts.clone();
+    let mut named_scripts = project.scripts.clone();
     errors.extend(renderer_option_errors);
     let mut renderers: Vec<CompiledContext> = Vec::new();
     // Script templates the renderer sources hold are compiled into every
@@ -600,11 +600,28 @@ fn compile_with(
                         if web {
                             entries.insert(0, crate::web_prelude::path(&project.root));
                         }
+                        // The named scripts this page may load: those whose
+                        // setting names no pages, or names this one.
+                        let page_key = comparable_path(&page.source);
+                        let named = named_scripts
+                            .iter()
+                            .filter(|(key, _)| {
+                                project.script_pages.iter().all(|(script, pages)| {
+                                    script != key
+                                        || pages
+                                            .iter()
+                                            .any(|known| comparable_path(known) == page_key)
+                                })
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        renderer_options.named_scripts = named.clone();
+                        let entries = (entries, named);
                         // Pages that load the same scripts share one compiled
                         // graph instead of compiling it again.
                         if let Some(shared) = renderer_entries
                             .iter()
-                            .position(|compiled: &Vec<PathBuf>| *compiled == entries)
+                            .position(|compiled| *compiled == entries)
                         {
                             let pages = &mut renderers[shared].pages;
                             if !pages.contains(&page.source) {
@@ -612,12 +629,12 @@ fn compile_with(
                             }
                             continue;
                         }
-                        let entry_count = entries.len();
+                        let entry_count = entries.0.len();
                         // Script entries from one page share this compiled graph,
                         // while each page gets its own runtime context/cache.
                         match graph_entries_with_stylesheets(
                             project,
-                            &entries,
+                            &entries.0,
                             &project.renderer_aliases,
                             Target::RendererImport,
                             false,
@@ -649,7 +666,7 @@ fn compile_with(
             break;
         }
         templates = crate::script_templates::count();
-        renderer_options.named_scripts = project
+        named_scripts = project
             .scripts
             .iter()
             .cloned()
@@ -667,6 +684,14 @@ fn compile_with(
         stylesheets,
         errors,
     }
+}
+
+/// A path as pages and settings name it, to compare: `/` separators,
+/// lowercase.
+fn comparable_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase()
 }
 
 /// Finds local JavaScript entry points in a renderer page. The host still
