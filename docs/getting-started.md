@@ -184,6 +184,15 @@ when the application's own build makes the file:
 }
 ```
 
+Every page can load a named script, so each script is compiled with the
+scripts of every page. Add `pages`, file globs of the HTML pages and
+documents that load it, and it is compiled only with theirs. This keeps a
+large library that only one document loads out of the other pages:
+
+```json
+{ "path": "extensions/markdown/media/index.js", "source": "extensions/markdown/preview-src/index.ts", "pages": ["src/webview/pre/*.html"] }
+```
+
 `forks` takes the paths of modules that the application starts with
 `fork()` by paths it builds while it runs, such as a plugin's language
 server. A path may leave out `.js` and may name a file that a

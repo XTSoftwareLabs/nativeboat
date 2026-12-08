@@ -99,6 +99,10 @@ pub struct Project {
     /// `scripts` setting: the path their URLs end with, and the source each
     /// is compiled from.
     pub scripts: Vec<(String, PathBuf)>,
+    /// The pages that load a script of `scripts`, by its path, when its
+    /// setting names them with `pages` globs: such a script is compiled
+    /// only for those pages, and one without `pages` for every page.
+    pub script_pages: Vec<(String, Vec<PathBuf>)>,
     /// The main modules of plugin packages (see [`plugins`]): entries the
     /// program loads when it requires or imports their paths.
     pub plugins: Vec<Entry>,
@@ -818,7 +822,7 @@ fn load_package(
             .get("scripts")
             .and_then(scripts_setting)
     });
-    let scripts = named_scripts(
+    let (scripts, script_pages) = named_scripts(
         root,
         script_settings.as_deref().unwrap_or_default(),
         &mut warnings,
@@ -932,6 +936,7 @@ fn load_package(
         preloads,
         forks,
         scripts,
+        script_pages,
         plugins,
         plugin_packages,
         pages,
@@ -968,21 +973,26 @@ mod tests;
 /// a `source`.
 pub(crate) fn scripts_setting(value: &Value) -> Option<Vec<Value>> {
     let items = value.as_array()?;
-    let valid = items
-        .iter()
-        .all(|item| item.is_string() || (item["path"].is_string() && item["source"].is_string()));
+    let valid = items.iter().all(|item| {
+        item.is_string()
+            || (item["path"].is_string()
+                && item["source"].is_string()
+                && (item["pages"].is_null() || plugins::patterns(&item["pages"]).is_some()))
+    });
     valid.then(|| items.clone())
 }
 
 /// The scripts a `scripts` setting names: the path their URLs end with,
 /// and the file each is compiled from, which may be the TypeScript source
-/// of a path's emitted file. A warning for each that has no file.
+/// of a path's emitted file, with the pages the `pages` globs of those
+/// that have them name. A warning for each that has no file.
 fn named_scripts(
     root: &Path,
     items: &[Value],
     warnings: &mut Vec<String>,
-) -> Vec<(String, PathBuf)> {
+) -> (Vec<(String, PathBuf)>, Vec<(String, Vec<PathBuf>)>) {
     let mut scripts = Vec::new();
+    let mut pages = Vec::new();
     for item in items {
         let (path, source) = match item {
             Value::String(path) => (path.as_str(), path.as_str()),
@@ -992,10 +1002,14 @@ fn named_scripts(
             ),
         };
         let file = nativeboat_bundler::resolve::normalize(&root.join(source));
+        let key = path.trim_start_matches("./").replace('\\', "/");
         match plugins::existing(&file) {
-            Some(found) => scripts.push((path.trim_start_matches("./").replace('\\', "/"), found)),
+            Some(found) => scripts.push((key.clone(), found)),
             None => warnings.push(format!("the script \"{path}\" has no file at {source}")),
         }
+        if let Some(patterns) = plugins::patterns(&item["pages"]) {
+            pages.push((key, documents::files(root, &patterns)));
+        }
     }
-    scripts
+    (scripts, pages)
 }

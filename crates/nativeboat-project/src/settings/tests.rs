@@ -110,4 +110,15 @@ fn settings_files_name_scripts_pages_load() {
         error.contains("must be a list of paths or of objects"),
         "{error}"
     );
+    let paged = file(
+        "paged-scripts",
+        "{\"scripts\": [{\"path\": \"a.js\", \"source\": \"a.ts\", \"pages\": [\"pre/*.html\"]}]}",
+    );
+    assert_eq!(Settings::read(&paged).unwrap().scripts.unwrap().len(), 1);
+    let error = Settings::read(&file(
+        "bad-pages",
+        "{\"scripts\": [{\"path\": \"a.js\", \"source\": \"a.ts\", \"pages\": \"pre\"}]}",
+    ))
+    .unwrap_err();
+    assert!(error.contains("\"pages\" globs"), "{error}");
 }
