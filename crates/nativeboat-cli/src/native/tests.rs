@@ -9698,3 +9698,16 @@ fn package_folders_of_module_paths() {
     assert_eq!(package_folder("src/main.js"), None);
     assert_eq!(package_folder("node_modules/pkg"), None);
 }
+
+/// A compiler that aborts, as one out of memory does, is told apart from a
+/// compile error, so that its chunk is compiled again unoptimized.
+#[test]
+fn aborted_compilers_are_told_from_compile_errors() {
+    assert!(aborted(
+        "native toolchain failed (exit code: 0xc0000409), command []:\nmemory allocation of 9664 bytes failed"
+    ));
+    assert!(aborted("memory allocation of 1 bytes failed"));
+    assert!(!aborted(
+        "native toolchain failed (exit code: 1), command []:\nerror[E0308]: mismatched types"
+    ));
+}

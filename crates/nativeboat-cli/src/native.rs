@@ -4521,10 +4521,30 @@ fn compile_generated_rlib(
     staging_dependencies.push(staging);
     arguments.push(staging_dependencies);
     arguments.push(remap_staging(staging, "nativeboat-generated"));
-    toolchain(rustc, &arguments, staging)?;
+    if let Err(error) = toolchain(rustc, &arguments, staging) {
+        // Optimizing a chunk of giant functions, as a parser generator's
+        // tables make, can exhaust memory; unoptimized it compiles.
+        if opt_level == "0" || !aborted(&error) {
+            return Err(error);
+        }
+        let level = OsString::from(format!("-Copt-level={opt_level}"));
+        for argument in &mut arguments {
+            if *argument == level {
+                *argument = OsString::from("-Copt-level=0");
+            }
+        }
+        toolchain(rustc, &arguments, staging)?;
+    }
     let source_name = generated.source_name;
     std::fs::remove_file(staging.join(source_name))
         .map_err(|error| format!("cannot remove compiled source {source_name}: {error}"))
+}
+
+/// Whether a toolchain failure is the compiler aborting, as when it runs
+/// out of memory, rather than an error in the source: Windows ends it with
+/// an NTSTATUS code (`0xc...`), and the allocator says so.
+fn aborted(error: &str) -> bool {
+    error.contains("exit code: 0xc") || error.contains("memory allocation of")
 }
 
 /// Compiles a generated crate once for a source/toolchain/dependency identity.
