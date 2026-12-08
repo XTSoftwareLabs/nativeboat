@@ -2194,3 +2194,48 @@ fn child_windows_leave_holes_for_what_covers_them() {
     destroy(child);
     destroy(parent);
 }
+
+/// Windows learn when the keyboard focus enters them, their controls or
+/// windows inside them, and when it leaves them all: those it leaves first,
+/// innermost first, then those it enters, outermost first.
+#[test]
+fn windows_learn_when_the_focus_enters_and_leaves_them() {
+    let parent = window();
+    let child = create_child(parent).unwrap();
+    let inner = create_child(child).unwrap();
+    let other = window();
+    let events = crate::tests::support::record();
+    let within = |window: WindowId, inside: bool| (window, Event::FocusWithin(inside));
+    focus_moved(handle(inner));
+    assert_eq!(
+        events.take_from(),
+        [
+            within(other, false),
+            within(parent, true),
+            within(child, true),
+            within(inner, true)
+        ]
+    );
+    focus_moved(handle(parent));
+    assert_eq!(
+        events.take_from(),
+        [within(inner, false), within(child, false)]
+    );
+    // Moving within a window it holds tells nothing.
+    focus_moved(handle(parent));
+    assert_eq!(events.take_from(), []);
+    focus_moved(handle(other));
+    assert_eq!(
+        events.take_from(),
+        [within(parent, false), within(other, true)]
+    );
+    // Losing it to a window of this thread leaves it to that window to tell.
+    focus_lost(handle(parent));
+    assert_eq!(events.take_from(), []);
+    focus_lost(null_mut());
+    assert_eq!(events.take_from(), [within(other, false)]);
+    crate::event_loop::take_handler();
+    for window in [inner, child, parent, other] {
+        destroy(window);
+    }
+}

@@ -294,6 +294,19 @@ impl PageWindow {
     }
 
     /// Delivers the input that waited for the realm.
+    /// The frame the page's `<iframe>` element `node` shows took the
+    /// keyboard focus, so the element becomes the page's focused one.
+    fn frame_focused(&self, node: NodeId) {
+        // A page that is running keeps the focus it moves to.
+        if self.busy.get() {
+            return;
+        }
+        self.busy.set(true);
+        self.call("focusFrame", &[Value::Number(f64::from(node.0))]);
+        self.busy.set(false);
+        self.flush();
+    }
+
     fn flush(&self) {
         loop {
             let queued = core::mem::take(&mut *self.queued.borrow_mut());
@@ -398,7 +411,21 @@ impl PageWindow {
         }
         // Controls exist once applied, so focus moves to them afterwards.
         if let Some(focused) = self.page.take_focus_request() {
-            nativeboat_win32::follow_focus(self.window, focused.map(|node| u64::from(node.0)));
+            // Focusing an `<iframe>` element focuses the frame it shows.
+            let frame = focused.and_then(|node| {
+                self.frames
+                    .borrow()
+                    .iter()
+                    .find(|(known, _)| *known == node)
+                    .map(|(_, frame)| frame.window)
+            });
+            match frame {
+                Some(frame) => nativeboat_win32::focus_frame(self.window, frame),
+                None => nativeboat_win32::follow_focus(
+                    self.window,
+                    focused.map(|node| u64::from(node.0)),
+                ),
+            }
         }
         self.deliver_transition_events();
         // Frames show at the content boxes of their elements, above the
@@ -775,6 +802,25 @@ impl PageWindow {
                         focused && self.call("focus", &[Value::Null])
                     }
                 };
+                false
+            }
+            // The window's document gains or loses the focus; a frame that
+            // gains it focuses its `<iframe>` element in the page it is in.
+            Event::FocusWithin(inside) => {
+                self.call("windowFocus", &[Value::Boolean(*inside)]);
+                if *inside
+                    && let Some(host) = self.parent.as_ref().and_then(alloc::rc::Weak::upgrade)
+                {
+                    let node = host
+                        .frames
+                        .borrow()
+                        .iter()
+                        .find(|(_, frame)| core::ptr::eq(frame.as_ref(), self))
+                        .map(|(node, _)| *node);
+                    if let Some(node) = node {
+                        host.frame_focused(node);
+                    }
+                }
                 false
             }
             Event::Resized { width, height } => {

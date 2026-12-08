@@ -124,6 +124,9 @@ pub(crate) struct WindowData {
     /// Whether the window shows what lies behind it where its page paints
     /// nothing, as its host asked with [`TRANSPARENT_PROPERTY`].
     pub transparent: bool,
+    /// Whether the keyboard focus was last in this window, one of its
+    /// controls or a window inside it, as [`Event::FocusWithin`] told.
+    pub focus_within: Option<bool>,
     ime: ime::State,
 }
 
@@ -468,6 +471,7 @@ fn register(hwnd: HWND, min_size: Option<(f32, f32)>, max_size: Option<(f32, f32
                 controls: HashMap::new(),
                 caret_on: true,
                 transparent: is_marked_transparent(hwnd),
+                focus_within: None,
                 ime: ime::State::default(),
             },
         );
@@ -609,6 +613,77 @@ pub fn follow_focus(window: WindowId, control: Option<u64>) {
     }
     // SAFETY: the handle belongs to a live window of this thread.
     unsafe { SetFocus(target) };
+}
+
+/// Whether `inner` is the window `outer` or a window inside it.
+fn within(outer: HWND, inner: HWND) -> bool {
+    // SAFETY: both handles are compared only; IsChild accepts any handle.
+    !inner.is_null() && (inner == outer || unsafe { IsChild(outer, inner) } != 0)
+}
+
+/// Tells each window whose keyboard focus moved into or out of it, its
+/// controls and the windows inside it, now that the focus is on `focus`
+/// (null when it left the application): those it left first, innermost
+/// first, then those it entered, outermost first.
+pub(crate) fn focus_moved(focus: HWND) {
+    let mut changed: Vec<(WindowId, HWND, bool)> = STATE.with_borrow_mut(|state| {
+        state
+            .windows
+            .iter_mut()
+            .filter_map(|(id, data)| {
+                let inside = within(data.hwnd, focus);
+                (data.focus_within != Some(inside)).then(|| {
+                    data.focus_within = Some(inside);
+                    (*id, data.hwnd, inside)
+                })
+            })
+            .collect()
+    });
+    // A window inside another sorts after it.
+    let depth = |hwnd: HWND| {
+        let mut depth = 0i32;
+        let mut current = hwnd;
+        loop {
+            // SAFETY: walks the parents of a window of this thread.
+            current = unsafe { GetParent(current) };
+            if current.is_null() {
+                return depth;
+            }
+            depth += 1;
+        }
+    };
+    changed.sort_by_key(|(_, hwnd, inside)| {
+        (*inside, if *inside { depth(*hwnd) } else { -depth(*hwnd) })
+    });
+    for (window, _, inside) in changed {
+        dispatch(window, Event::FocusWithin(inside));
+    }
+}
+
+/// After a window or control of this thread lost the keyboard focus to
+/// `next`: when the focus left the application's windows, they are told,
+/// as the window that takes it otherwise tells them.
+pub(crate) fn focus_lost(next: HWND) {
+    let ours =
+        STATE.with_borrow(|state| state.windows.values().any(|data| within(data.hwnd, next)));
+    if !ours {
+        focus_moved(null_mut());
+    }
+}
+
+/// Gives the keyboard focus to `frame`, a window inside `window`, when
+/// `window` holds it and the frame does not yet, as focusing an
+/// `<iframe>` element focuses its document.
+pub fn focus_frame(window: WindowId, frame: WindowId) {
+    let (Some(root), Some(inner)) = (hwnd(window), hwnd(frame)) else {
+        return;
+    };
+    // SAFETY: reads this thread's focus; the handle is compared only.
+    let focus = unsafe { GetFocus() };
+    if within(root, focus) && !within(inner, focus) {
+        // SAFETY: the handle belongs to a live window of this thread.
+        unsafe { SetFocus(inner) };
+    }
 }
 
 /// Types text into a window's text control at its caret, as when keys meant
@@ -2719,6 +2794,13 @@ fn handle(
             {
                 // SAFETY: the control belongs to this live window.
                 unsafe { SetFocus(control) };
+            }
+            if message == WM_SETFOCUS {
+                // SAFETY: reads this thread's focus, which a control the
+                // window passed it to may hold.
+                focus_moved(unsafe { GetFocus() });
+            } else {
+                focus_lost(wparam as HWND);
             }
             None
         }
