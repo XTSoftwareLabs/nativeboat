@@ -57,6 +57,11 @@ impl Events {
             .map(|(_, event)| event)
             .collect()
     }
+
+    /// Removes and returns the received events with their windows.
+    pub fn take_from(&self) -> Vec<(WindowId, Event)> {
+        self.list.borrow_mut().drain(..).collect()
+    }
 }
 
 struct Recorder(Events);

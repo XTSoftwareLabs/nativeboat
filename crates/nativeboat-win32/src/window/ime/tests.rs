@@ -341,7 +341,14 @@ fn canceled_start_and_lost_focus_end_composition_and_balance_contexts() {
     send(root, WM_IME_COMPOSITION, 0, GCS_COMPSTR as isize);
     events.take();
     send(root, WM_KILLFOCUS, 0, 0);
-    assert_eq!(events.take(), [event(CompositionKind::End, "ni", 2)]);
+    // Losing the focus to no window also tells the window it left.
+    assert_eq!(
+        events.take(),
+        [
+            event(CompositionKind::End, "ni", 2),
+            Event::FocusWithin(false)
+        ]
+    );
     assert_eq!(state.lock().unwrap().completed, 1);
     complete(id, root);
     assert!(events.take().is_empty());

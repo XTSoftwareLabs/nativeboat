@@ -1412,6 +1412,13 @@ reflect(HTMLAreaElement.prototype, [['href', null, 'url'], ['target'], ['alt'], 
 // Downloads of http(s) images under way, with the callbacks waiting on each.
 const imageDownloads = new Map();
 const downloadImage = (url, done) => {
+  // An object URL's image is the bytes of its blob, while it names one.
+  if (url.startsWith('blob:')) {
+    const blob = objectURLs.get(url);
+    const loaded = blob instanceof Blob && page.addImage(url, blob._bytes);
+    setTimeout(() => done(loaded), 0);
+    return;
+  }
   const waiting = imageDownloads.get(url);
   if (waiting) {
     waiting.push(done);
@@ -1448,9 +1455,9 @@ const imageEvents = (image) => {
   const source = image.getAttribute('src');
   if (source === null) return;
   const url = resolveURL(source);
-  // A network image fires its event once downloaded, unless the source
-  // changed meanwhile.
-  if (/^https?:/i.test(url) && !page.imageSize(url)) {
+  // A network or object URL's image fires its event once loaded, unless
+  // the source changed meanwhile.
+  if (/^(https?|blob):/i.test(url) && !page.imageSize(url)) {
     downloadImage(url, (loaded) => {
       if (image.getAttribute('src') === source) fire(image, Event, loaded ? 'load' : 'error');
     });

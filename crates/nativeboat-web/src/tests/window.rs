@@ -622,3 +622,37 @@ fn performance_observers_get_marks_and_measures_in_a_later_task() {
     page.settle();
     page.check("eq(performanceSeen.join('|'),'mark:a,measure:m|true','observed entries');");
 }
+
+/// An image whose source is an object URL loads the bytes of its blob; one
+/// whose URL names nothing, or not an image, fails.
+#[test]
+fn images_load_the_blobs_of_object_urls() {
+    let mut page = fixture("<img id=good><img id=bad><img id=gone>");
+    page.check(
+        r#"
+        globalThis.log = [];
+        for (const id of ['good', 'bad', 'gone']) {
+          const image = document.getElementById(id);
+          image.addEventListener('load', () => log.push(id + ' load'));
+          image.addEventListener('error', () => log.push(id + ' error'));
+        }
+        const png = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10])], { type: 'image/png' });
+        document.getElementById('good').src = URL.createObjectURL(png);
+        document.getElementById('bad').src = URL.createObjectURL(new Blob(['text']));
+        const gone = URL.createObjectURL(png); URL.revokeObjectURL(gone);
+        document.getElementById('gone').src = gone;
+        eq(log, [], 'loads later');
+        "#,
+    );
+    page.settle();
+    page.check("eq(log, ['good load', 'bad error', 'gone error'], 'loaded');");
+    let calls = page.page.calls.borrow().clone();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("image blob:"))
+            .count(),
+        2,
+        "{calls:?}"
+    );
+}

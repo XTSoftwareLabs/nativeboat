@@ -12,6 +12,12 @@ const languageTag = () => {
 
 // Focus. -----------------------------------------------------------------------
 
+// Whether the document has the keyboard focus, which its window tells as
+// the focus moves into it (its document, its controls or a frame in it) and
+// out of it. Until it tells, a page's document has it and a frame's not.
+let windowFocused = null;
+const documentHasFocus = () => windowFocused ?? global.parent === global;
+
 const edited = new WeakSet();
 const focusNode = (element, options = {}, visible = false) => {
   const target = element ? element[ID] : null;
@@ -3007,6 +3013,20 @@ const web = {
   // A native button, checkbox or radio button was activated.
   activate(id) {
     return activate(wrap(id), {});
+  },
+
+  // The window gained or lost the keyboard focus.
+  windowFocus(focused) {
+    const before = documentHasFocus();
+    windowFocused = !!focused;
+    if (windowFocused !== before) fire(global, FocusEvent, windowFocused ? 'focus' : 'blur', { view: global });
+  },
+
+  // A frame of the page took the keyboard focus, so its element is the
+  // page's focused one.
+  focusFrame(id) {
+    const element = wrap(id);
+    if (element && element !== wrap(native.focused())) focusNode(element, { preventScroll: true });
   },
 
   // A native control gained or lost the keyboard focus.

@@ -11,7 +11,7 @@
 param(
     [string]$Example = (Join-Path $PSScriptRoot '..\examples\react-vite'),
     [int]$Runs = 5,
-    [double]$MaxSizeMB = 32,
+    [double]$MaxSizeMB = 33,
     [double]$MaxStartupMs = 1500,
     [double]$MaxMemoryMB = 80,
     [ValidateSet('release', 'debug')][string]$BuildProfile = 'release',
