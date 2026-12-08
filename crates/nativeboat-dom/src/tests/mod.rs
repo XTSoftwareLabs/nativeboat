@@ -412,3 +412,42 @@ fn canvases_remember_their_bitmaps() {
     assert_eq!(dom.canvas(canvas), Some((7, 2)));
     assert_eq!(dom.version(), version + 2);
 }
+
+/// A tree may hold documents besides the first that pages show: their
+/// nodes are connected while one is shown, and each keeps its own focused,
+/// hovered and pressed elements while another is the current document.
+#[test]
+fn documents_a_page_shows_keep_their_own_state() {
+    let mut dom = Dom::new();
+    let html = element(&mut dom, "html");
+    dom.append_child(Dom::DOCUMENT, html).unwrap();
+    let main = element(&mut dom, "input");
+    dom.append_child(html, main).unwrap();
+    let other = dom.clone_node(Dom::DOCUMENT, false);
+    let other_html = element(&mut dom, "html");
+    dom.append_child(other, other_html).unwrap();
+    let field = element(&mut dom, "input");
+    dom.append_child(other_html, field).unwrap();
+    assert!(!dom.is_connected(field));
+    dom.show_document(other, true);
+    assert!(dom.is_connected(field) && dom.is_connected(main));
+    assert_eq!(dom.set_focus(Some(main), false), Some(None));
+    dom.set_hovered(Some(html));
+    assert_eq!(dom.document(), Dom::DOCUMENT);
+    assert_eq!(dom.switch_document(other), Dom::DOCUMENT);
+    assert_eq!(dom.document(), other);
+    assert_eq!(dom.document_element(), Some(other_html));
+    assert_eq!((dom.focused(), dom.hovered()), (None, None));
+    assert_eq!(dom.set_focus(Some(field), true), Some(None));
+    assert_eq!(dom.switch_document(other), other);
+    assert_eq!(dom.switch_document(Dom::DOCUMENT), other);
+    assert_eq!((dom.focused(), dom.hovered()), (Some(main), Some(html)));
+    dom.switch_document(other);
+    assert_eq!(dom.focused(), Some(field));
+    dom.switch_document(Dom::DOCUMENT);
+    dom.show_document(other, false);
+    assert!(!dom.is_connected(field));
+    // The first document is always shown.
+    dom.show_document(Dom::DOCUMENT, false);
+    assert!(dom.is_connected(main));
+}

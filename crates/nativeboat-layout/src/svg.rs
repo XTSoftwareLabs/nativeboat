@@ -493,7 +493,7 @@ pub fn clip_path_shape(
     id: &str,
     reference: Rect,
 ) -> Option<(Vec<PathSegment>, FillRule)> {
-    let clip = dom.get_element_by_id(Dom::DOCUMENT, id)?;
+    let clip = dom.get_element_by_id(dom.document(), id)?;
     if dom.local_name(clip) != Some("clipPath") {
         return None;
     }
@@ -886,7 +886,7 @@ impl Painter<'_> {
                 .0
                 .as_deref()
                 .and_then(|value| value.trim().strip_prefix('#'))
-                .and_then(|id| dom.get_element_by_id(nativeboat_dom::Dom::DOCUMENT, id))
+                .and_then(|id| dom.get_element_by_id(dom.document(), id))
                 .filter(|marker| dom.local_name(*marker) == Some("marker"));
             let Some(marker) = marker else {
                 continue;
@@ -1007,7 +1007,7 @@ impl Painter<'_> {
             .get_attribute(node, "href")
             .or_else(|| dom.get_attribute(node, "xlink:href"))
             .and_then(|href| href.strip_prefix('#'))
-            .and_then(|id| dom.get_element_by_id(nativeboat_dom::Dom::DOCUMENT, id));
+            .and_then(|id| dom.get_element_by_id(dom.document(), id));
         let Some(target) = target.filter(|_| depth < MAX_DEPTH) else {
             return;
         };
@@ -1499,9 +1499,11 @@ pub fn paint(
 /// draw it at that size. The file's own `<style>` sheets apply.
 pub fn image(source: &str) -> Option<((f32, f32), Vec<DisplayItem>)> {
     let dom = Dom::from_document(&nativeboat_html::parse_document(source));
-    let svg = *dom.get_elements_by_tag_name(Dom::DOCUMENT, "svg").first()?;
+    let svg = *dom
+        .get_elements_by_tag_name(dom.document(), "svg")
+        .first()?;
     let author: Vec<Stylesheet> = dom
-        .get_elements_by_tag_name(Dom::DOCUMENT, "style")
+        .get_elements_by_tag_name(dom.document(), "style")
         .into_iter()
         .map(|style| parse_stylesheet(&dom.text_content(style).unwrap_or_default()).0)
         .collect();

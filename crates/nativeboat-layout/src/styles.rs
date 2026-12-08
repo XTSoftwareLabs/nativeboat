@@ -443,11 +443,11 @@ fn places(dom: &Dom, children: &[NodeId], flags: u16) -> Vec<u64> {
 /// on.
 fn selector_state(dom: &Dom) -> u64 {
     let elements = if dom.has_shadow_roots() {
-        let mut nodes = dom.shadow_including_descendants(Dom::DOCUMENT);
+        let mut nodes = dom.shadow_including_descendants(dom.document());
         nodes.retain(|node| dom.is_element(*node));
         nodes
     } else {
-        dom.get_elements_by_tag_name(Dom::DOCUMENT, "*")
+        dom.get_elements_by_tag_name(dom.document(), "*")
     };
     elements
         .into_iter()
@@ -563,13 +563,13 @@ fn element_style(
 /// styled even inside hidden elements.
 fn shown_by_use(dom: &Dom) -> (HashSet<NodeId>, HashSet<NodeId>) {
     let targets: HashSet<NodeId> = dom
-        .get_elements_by_tag_name(Dom::DOCUMENT, "use")
+        .get_elements_by_tag_name(dom.document(), "use")
         .into_iter()
         .filter_map(|element| {
             let href = dom
                 .get_attribute(element, "href")
                 .or_else(|| dom.get_attribute(element, "xlink:href"))?;
-            dom.get_element_by_id(Dom::DOCUMENT, href.strip_prefix('#')?)
+            dom.get_element_by_id(dom.document(), href.strip_prefix('#')?)
         })
         .collect();
     let paths = targets
