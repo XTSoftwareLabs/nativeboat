@@ -25,7 +25,7 @@ fn inputs_and_text_areas() {
         t.selectionStart = 2; t.selectionEnd = 4; t.selectionDirection = 'backward';
         eq([t.selectionStart, t.selectionEnd, t.selectionDirection], [2, 4, 'backward'], 'set selection');
         t.setSelectionRange(9, -1); eq([t.selectionStart, t.selectionEnd], [5, 5], 'clamped'); t.setSelectionRange('x', 'y'); eq(t.selectionStart, 0, 'nan');
-        let selected = false; t.addEventListener('select', () => { selected = true; }); t.select(); assert(selected, 'select event'); eq(t.selectionEnd, 5, 'select all');
+        let selected = false; t.addEventListener('select', () => { selected = true; }); t.select(); assert(selected, 'select event'); eq(t.selectionEnd, 5, 'select all'); eq(document.activeElement, t, 'select focuses');
         t.setRangeText('J', 0, 1); eq(t.value, 'Jello', 'range text'); t.setRangeText('!'); eq(t.value.length, 6, 'range default');
         const num = ids('#num'); eq(num.valueAsNumber, 3, 'number'); num.stepUp(); eq(num.value, '5', 'step up'); num.stepDown(2); eq(num.value, '1', 'step down');
         num.valueAsNumber = 7; eq(num.value, '7', 'set number'); t.value = 'x'; assert(Number.isNaN(t.valueAsNumber), 'nan number'); eq(t.valueAsDate, null, 'date');
