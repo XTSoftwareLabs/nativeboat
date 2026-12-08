@@ -15,6 +15,10 @@ $ErrorActionPreference = 'Stop'
 $env:NATIVEBOAT_KEEP_GOING = '1'
 # The linker map names the frames of stack samples (scripts/sample-stacks.py).
 $env:NATIVEBOAT_LINK_MAP = Join-Path (Split-Path $Out) 'native.map'
+# The module map names the compiled modules (`mN`) in those frames; each
+# build appends to it, so it starts empty.
+$env:NATIVEBOAT_MODULE_MAP = Join-Path (Split-Path $Out) 'modules.txt'
+Remove-Item $env:NATIVEBOAT_MODULE_MAP -ErrorAction SilentlyContinue
 $config = Join-Path $PSScriptRoot 'vscode.json'
 if ($Extra) {
     $settings = Get-Content $config -Raw | ConvertFrom-Json
