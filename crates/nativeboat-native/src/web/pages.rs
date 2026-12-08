@@ -43,6 +43,16 @@ pub(crate) struct Pages {
     chosen: Cell<Option<NodeId>>,
 }
 
+impl core::fmt::Debug for Pages {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("Pages")
+            .field("others", &self.others.borrow().len())
+            .field("chosen", &self.chosen.get())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Pages {
     fn new(dom: Rc<RefCell<Dom>>, main: Rc<dyn Page>) -> Pages {
         Pages {
