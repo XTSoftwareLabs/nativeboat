@@ -16,13 +16,16 @@
     "src/vs/workbench/contrib/webview/browser/pre/*.html"
   ],
   "scripts": [
-    { "path": "extensions/markdown-language-features/media/index.js", "source": "extensions/markdown-language-features/preview-src/index.ts" },
-    { "path": "extensions/markdown-language-features/media/pre.js", "source": "extensions/markdown-language-features/preview-src/pre.ts" },
-    { "path": "extensions/simple-browser/media/index.js", "source": "extensions/simple-browser/preview-src/index.ts" },
-    "extensions/markdown-language-features/notebook-out/index.js",
-    "extensions/markdown-math/notebook-out/katex.js",
-    "extensions/notebook-renderers/renderer-out/index.js",
-    "extensions/ipynb/notebook-out/cellAttachmentRenderer.js"
+    { "path": "extensions/markdown-language-features/media/index.js", "source": "extensions/markdown-language-features/preview-src/index.ts", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/markdown-language-features/media/pre.js", "source": "extensions/markdown-language-features/preview-src/pre.ts", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/simple-browser/media/index.js", "source": "extensions/simple-browser/preview-src/index.ts", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/markdown-language-features/notebook-out/index.js", "source": "extensions/markdown-language-features/notebook-out/index.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/markdown-math/notebook-out/katex.js", "source": "extensions/markdown-math/notebook-out/katex.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/notebook-renderers/renderer-out/index.js", "source": "extensions/notebook-renderers/renderer-out/index.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/ipynb/notebook-out/cellAttachmentRenderer.js", "source": "extensions/ipynb/notebook-out/cellAttachmentRenderer.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/media-preview/media/imagePreview.js", "source": "extensions/media-preview/media/imagePreview.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/media-preview/media/audioPreview.js", "source": "extensions/media-preview/media/audioPreview.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/media-preview/media/videoPreview.js", "source": "extensions/media-preview/media/videoPreview.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] }
   ],
   "forks": [
     "extensions/markdown-language-features/node_modules/vscode-markdown-languageserver/dist/node/workerMain",

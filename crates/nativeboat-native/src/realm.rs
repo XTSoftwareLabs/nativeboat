@@ -123,6 +123,11 @@ pub struct Realm {
     /// the project root, with their entries: a script element or a computed
     /// `import()` whose URL a path ends loads that entry.
     scripts: &'static [(&'static str, usize)],
+    /// The URL a dynamic import is loading an entry by, while it loads.
+    loading_url: Option<String>,
+    /// The URLs entry modules were loaded by, by their build paths: their
+    /// `import.meta.url`.
+    module_urls: Vec<(&'static str, String)>,
     /// The functions whose text the program read, by that text, latest
     /// first made: a script the program makes from such text, as a worker's
     /// blob script, runs the compiled function. The page's workers share
@@ -630,10 +635,17 @@ impl Realm {
     /// Dynamically loads one compiler-assigned project entry and returns a
     /// Promise for its namespace. The entry uses this realm's project cache.
     pub fn dynamic_import(&mut self, entry: usize) -> Completion {
+        self.dynamic_import_by(entry, None)
+    }
+
+    /// [`Realm::dynamic_import`] of an entry a page or worker loads by a
+    /// URL, which becomes the `import.meta.url` of its module.
+    fn dynamic_import_by(&mut self, entry: usize, url: Option<String>) -> Completion {
         let (promise, resolve, reject) = crate::promise_builtin::capability(self);
         let loader = self.dynamic_import_loader.clone();
         self.enqueue(alloc::boxed::Box::new(move |realm| {
             let started = realm.async_evaluations.len();
+            realm.loading_url = url;
             let loaded = match loader {
                 Some(loader) => (loader.0)(realm, entry),
                 None => Err(realm.throw(
@@ -641,6 +653,7 @@ impl Realm {
                     "dynamic import is unavailable outside a compiled project",
                 )),
             };
+            realm.loading_url = None;
             let pending = realm.async_evaluations.split_off(started);
             match loaded {
                 Ok(namespace) => settle_after(realm, pending, namespace, resolve, reject),
@@ -724,7 +737,10 @@ impl Realm {
             })
         };
         if let Some((_, entry)) = found.or_else(registered) {
-            return self.dynamic_import(*entry);
+            // A module loaded by a URL, as a page's script is, has that URL
+            // as its `import.meta.url`.
+            let url = text.contains("://").then(|| text.clone());
+            return self.dynamic_import_by(*entry, url);
         }
         let (promise, _, reject) = crate::promise_builtin::capability(self);
         let error = self.error(
@@ -737,6 +753,24 @@ impl Realm {
         );
         crate::ops::call(self, &reject, Value::Undefined, &[Value::Object(error)])?;
         Ok(promise)
+    }
+
+    /// Gives the entry module at the build path `path`, which is about to
+    /// evaluate, the URL a dynamic import is loading it by, if any.
+    pub fn claim_loading_url(&mut self, path: &'static str) {
+        if let Some(url) = self.loading_url.take() {
+            self.module_urls.retain(|(known, _)| *known != path);
+            self.module_urls.push((path, url));
+        }
+    }
+
+    /// The URL the module at the build path `path` was loaded by, for its
+    /// `import.meta.url`.
+    pub fn module_url(&self, path: &str) -> Option<Value> {
+        self.module_urls
+            .iter()
+            .find(|(known, _)| *known == path)
+            .map(|(_, url)| Value::str(url))
     }
 
     /// Lets the functions made in this realm run in it when another realm
@@ -865,6 +899,8 @@ impl Realm {
             dynamic_import_loader: None,
             async_evaluations: Vec::new(),
             scripts: &[],
+            loading_url: None,
+            module_urls: Vec::new(),
             source_functions: Rc::default(),
             buffer_prototype: None,
             electron_version: None,

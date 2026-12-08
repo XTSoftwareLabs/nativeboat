@@ -1332,6 +1332,7 @@ fn control_message(
                     event: ControlEvent::Focus,
                 },
             );
+            crate::window::focus_moved(hwnd);
             None
         }
         WM_KILLFOCUS => {
@@ -1342,6 +1343,7 @@ fn control_message(
                     event: ControlEvent::Blur,
                 },
             );
+            crate::window::focus_lost(wparam as HWND);
             None
         }
         WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {

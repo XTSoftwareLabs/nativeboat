@@ -73,7 +73,7 @@ impl Settings {
                 "scripts" => {
                     settings.scripts = Some(crate::scripts_setting(&value).ok_or_else(|| {
                         format!(
-                            "\"scripts\" in the settings file {} must be a list of paths or of objects with \"path\" and \"source\"",
+                            "\"scripts\" in the settings file {} must be a list of paths or of objects with \"path\" and \"source\", and \"pages\" globs",
                             path.display()
                         )
                     })?)

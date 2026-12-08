@@ -957,3 +957,72 @@ fn finished_bodies_leave_their_fibers_to_later_ones() {
     step(&mut realm, &abandoned, "next", &[]);
     assert_eq!(realm.idle_fibers.0.len(), IDLE_FIBERS - 1);
 }
+
+#[repr(C)]
+struct MemoryInfo {
+    base: usize,
+    allocation_base: usize,
+    allocation_protect: u32,
+    partition: u16,
+    region_size: usize,
+    state: u32,
+    protect: u32,
+    kind: u32,
+}
+
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn VirtualQuery(address: *const core::ffi::c_void, info: *mut MemoryInfo, size: usize)
+    -> usize;
+}
+
+/// Whether the page holding `address` is committed.
+fn committed(address: usize) -> bool {
+    let mut info = core::mem::MaybeUninit::<MemoryInfo>::zeroed();
+    // SAFETY: VirtualQuery writes at most the size given.
+    let written = unsafe {
+        VirtualQuery(
+            address as *const core::ffi::c_void,
+            info.as_mut_ptr(),
+            core::mem::size_of::<MemoryInfo>(),
+        )
+    };
+    // SAFETY: a nonzero result filled the structure.
+    written != 0 && unsafe { info.assume_init() }.state == 0x1000
+}
+
+/// Takes about 16 KiB of stack per level and returns where the deepest
+/// level's stack was.
+#[inline(never)]
+fn deep(levels: u32) -> usize {
+    let frame = core::hint::black_box([levels as u8; 16 << 10]);
+    if levels == 0 {
+        return frame.as_ptr() as usize;
+    }
+    core::hint::black_box(deep(levels - 1)) + usize::from(frame[0] == 1)
+}
+
+/// A suspended body gives back the stack its deeper calls committed and
+/// left, and its stack grows again when it resumes.
+#[test]
+fn suspended_bodies_give_back_the_stack_they_left() {
+    let mut realm = Realm::new();
+    let deepest = Rc::new(Cell::new(0usize));
+    let seen = deepest.clone();
+    let function = generator(&realm, move |realm| {
+        seen.set(deep(100));
+        yield_value(realm, n(1.0))?;
+        seen.set(deep(100));
+        Ok(n(2.0))
+    });
+    let iterator = call(&mut realm, &function);
+    assert_eq!(
+        step(&mut realm, &iterator, "next", &[]),
+        "{ value: 1, done: false }"
+    );
+    assert!(deepest.get() != 0 && !committed(deepest.get()));
+    assert_eq!(
+        step(&mut realm, &iterator, "next", &[]),
+        "{ value: 2, done: true }"
+    );
+}

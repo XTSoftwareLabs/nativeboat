@@ -6322,11 +6322,19 @@ fn computed_requires_of_a_folder_compile_its_scripts() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, text).unwrap();
     }
+    // Plain paths, not verbatim (`\\?\`) ones, whose joins keep `.`.
+    let plain = |path: PathBuf| {
+        PathBuf::from(
+            path.to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .to_owned(),
+        )
+    };
     let module = compile_sources_with_options(
-        &std::fs::canonicalize(root.join("main.ts")).unwrap(),
+        &plain(std::fs::canonicalize(root.join("main.ts")).unwrap()),
         &mut |from, name, _| {
             let base = from.parent().unwrap_or(Path::new("."));
-            std::fs::canonicalize(base.join(name)).ok()
+            std::fs::canonicalize(base.join(name)).ok().map(plain)
         },
         &mut |path| {
             std::fs::read_to_string(path).ok().map(|text| ModuleSource {
