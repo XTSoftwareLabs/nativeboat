@@ -1541,7 +1541,7 @@ const WINDOW_OPEN_HANDLER: &str = "__nativeboatWindowOpenHandler";
 /// the details, and a window it allows, or opened without a handler, is a
 /// new `BrowserWindow` showing the URL (with the handler's options), which
 /// `did-create-window` reports. A web address is no page the build compiled,
-/// so it opens in the default browser instead.
+/// so it opens in the default browser instead, and a blank window none.
 #[cfg(feature = "dom")]
 pub(crate) fn page_open(
     realm: &mut Realm,
@@ -1597,6 +1597,12 @@ pub(crate) fn page_open(
     }
     if url.starts_with("http://") || url.starts_with("https://") {
         let _ = crate::electron_shell::execute(url, None, None);
+        return Ok(());
+    }
+    // A blank window is one its opener builds from its own page, which a
+    // page of this build cannot reach: as for a blocked popup, none opens
+    // and `window.open` gives the page null.
+    if url.is_empty() || url == "about:blank" {
         return Ok(());
     }
     let electron = Value::Object(crate::electron_builtin::module(realm));
