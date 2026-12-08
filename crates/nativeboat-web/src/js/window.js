@@ -2398,7 +2398,8 @@ host.onerror = (error, promise) => {
 
 let hovered = null;
 const targetOf = (id) => {
-  if (id !== null && id !== undefined) return wrap(id);
+  const node = wrap(id);
+  if (node) return node;
   const doc = currentWindow().document;
   return doc.body || doc.documentElement || doc;
 };
