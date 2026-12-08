@@ -244,6 +244,11 @@ pub(super) fn module(
         let url = emitter.fail(&format!(
             "::nativeboat_native::process_builtin::app_relative_url(realm, {relative:?})"
         ));
+        // A module a page loaded by a URL has that URL.
+        let url = format!(
+            "match realm.module_url({}) {{ Some(url) => url, None => {url} }}",
+            rust_str(&source.path.to_string_lossy())
+        );
         let filename = emitter.fail(&format!(
             "::nativeboat_native::process_builtin::app_relative(realm, {relative:?})"
         ));
