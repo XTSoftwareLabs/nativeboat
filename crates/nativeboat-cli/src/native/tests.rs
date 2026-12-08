@@ -8180,7 +8180,8 @@ setTimeout(() => console.log('timeout', out.join('|')), 10000).unref();
 /// A page compiles the package scripts its code names by package and file,
 /// and loads one, as a classic script, when it imports its URL; a URL no
 /// compiled script ends rejects with `ERR_MODULE_NOT_FOUND`. A file the page
-/// also imports stays a module there.
+/// also imports stays a module there. A module loaded by a URL has that URL
+/// as its `import.meta.url`.
 #[test]
 fn pages_load_the_package_scripts_they_name() {
     let fixture = Fixture::new(&[
@@ -8210,8 +8211,9 @@ fn pages_load_the_package_scripts_they_name() {
              const before = globalThis.count;\n\
              const load = (pkg, file) => import(['.', 'node_modules', pkg, file].join('/'));\n\
              load('umd-sample', 'dist/main.js')\n\
-               .then(() => load('esm-sample', 'dist/index.js'))\n\
-               .then((esm) => load('nothing-here', 'x.js').then(() => 'unexpected', (error) => `${esm.value} ${error.code}`))\n\
+               .then(() => import(new URL('./node_modules/esm-sample/dist/index.js?v=1', location.href).href))\n\
+               .then((esm) => load('esm-sample', 'dist/index.js').then(() => esm))\n\
+               .then((esm) => load('nothing-here', 'x.js').then(() => 'unexpected', (error) => `${esm.value} ${esm.url.endsWith('/dist/index.js?v=1')} ${error.code}`))\n\
                .then((code) => load('cjs-sample', 'lib.js').then(() => code))\n\
                .then((code) => api.send('seen', `${globalThis.umdValue} ${code} ${cjs.count} ${before} ${globalThis.count}`));",
         ),
@@ -8237,7 +8239,7 @@ fn pages_load_the_package_scripts_they_name() {
         ),
         (
             "node_modules/esm-sample/dist/index.js",
-            "const seven = 7; export { seven as value };",
+            "const seven = 7; export { seven as value }; export const url = import.meta.url;",
         ),
     ]);
     let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
@@ -8248,7 +8250,7 @@ fn pages_load_the_package_scripts_they_name() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "seen 42 7 ERR_MODULE_NOT_FOUND 1 undefined 1\n"
+        "seen 42 7 true ERR_MODULE_NOT_FOUND 1 undefined 1\n"
     );
 }
 

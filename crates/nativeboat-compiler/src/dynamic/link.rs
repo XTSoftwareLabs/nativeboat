@@ -3439,6 +3439,12 @@ fn entry_point(graph: &Graph) -> String {
     );
     for (entry, root) in graph.entries.iter().enumerate() {
         let _ = writeln!(code, "{entry} => {{");
+        // An entry a page loads by a URL has it as its `import.meta.url`.
+        let _ = writeln!(
+            code,
+            "if self.states[{root}].get() == 0 {{ realm.claim_loading_url({}); }}",
+            emit::rust_str(&graph.records[*root].path.to_string_lossy())
+        );
         let _ = writeln!(code, "self.evaluate_{root}(realm)?;");
         let _ = writeln!(
             code,
