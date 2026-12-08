@@ -626,7 +626,25 @@ pub(super) const OPERATIONS: &[(&str, DomOp)] = &[
         let found = dom.borrow().get_elements_by_class_name(root, &names);
         Ok(ids(realm, found))
     }),
-    ("focused", |dom, _, _| Ok(id(dom.borrow().focused()))),
+    // The focused element of the current document, or of the document
+    // given.
+    ("focused", |dom, realm, args| {
+        Ok(id(match optional_node(realm, dom, args, 0)? {
+            Some(root) => dom.borrow().focused_in(root),
+            None => dom.borrow().focused(),
+        }))
+    }),
+    // The document a page showing it made current, while it handles input
+    // or renders.
+    ("currentDocument", |dom, _, _| {
+        Ok(count(dom.borrow().document().0))
+    }),
+    // Makes a document of the tree one a window shows, or one none does.
+    ("showDocument", |dom, realm, args| {
+        let root = node(realm, dom, args, 0)?;
+        dom.borrow_mut().show_document(root, flag(args, 1));
+        unit()
+    }),
     // The page's own input tracing, as NATIVEBOAT_TRACE_INPUT asks for it.
     ("tracing", |_, _, _| {
         Ok(Value::Boolean(crate::platform::input_traced()))
@@ -786,11 +804,23 @@ pub(super) const OPERATIONS: &[(&str, DomOp)] = &[
             .collect();
         Ok(Value::Object(realm.array(pending)))
     }),
-    ("documentElement", |dom, _, _| {
-        Ok(id(dom.borrow().document_element()))
+    // The `<html>` element of the page's document, or of the document
+    // given.
+    ("documentElement", |dom, realm, args| {
+        let root = optional_node(realm, dom, args, 0)?.unwrap_or(Dom::DOCUMENT);
+        Ok(id(dom.borrow().child_elements(root).into_iter().next()))
     }),
+    // A child of `<html>` by name, of the page's document or of the one
+    // given.
     ("htmlChild", |dom, realm, args| {
         let name = text(realm, args, 0)?;
-        Ok(id(dom.borrow().html_child(&name)))
+        let root = optional_node(realm, dom, args, 1)?.unwrap_or(Dom::DOCUMENT);
+        let tree = dom.borrow();
+        let html = tree.child_elements(root).into_iter().next();
+        Ok(id(html.and_then(|html| {
+            tree.child_elements(html)
+                .into_iter()
+                .find(|child| tree.local_name(*child) == Some(name.as_str()))
+        })))
     }),
 ];

@@ -632,7 +632,7 @@ class MediaQueryList extends EventTarget {
   }
 
   get matches() {
-    return page.matchMedia(this.media);
+    return this._document ? inDocument(this._document, () => page.matchMedia(this.media)) : page.matchMedia(this.media);
   }
 
   addListener(listener) {
@@ -2149,7 +2149,9 @@ const globals = {
   confirm: (message = '') => (typeof host.web.onconfirm === 'function' ? !!host.web.onconfirm(String(message)) : false),
   prompt: (message = '', value = '') => (typeof host.web.onprompt === 'function' ? host.web.onprompt(String(message), String(value)) : null),
   open: (url = '', target = '_blank', features = '') => {
-    navigate(String(url), String(target) || '_blank', String(features));
+    url = String(url);
+    if (url === '' || url === 'about:blank') return openBlank(String(target), String(features));
+    navigate(url, String(target) || '_blank', String(features));
     return null;
   },
   close: () => {
@@ -2289,6 +2291,100 @@ for (const [name, read] of Object.entries({
   Object.defineProperty(global, name, { get: read, configurable: true, enumerable: true });
 }
 
+// Windows the page opens blank. A same-origin `about:blank` window is one
+// its opener builds from its own realm: it shows a document of the page's
+// tree, made of elements the opener's document created, and its window
+// object shares the opener's globals (constructors, timers), with its own
+// document, location, size, focus and events. The host shows the document
+// in a native window, or refuses, and then `open` gives null.
+const blankWindows = new Map();
+const BLANK = Symbol('blank window');
+// The window of the document a native window is handling input or
+// rendering for, or of the page's own.
+const currentWindow = () => (blankWindows.size ? blankWindows.get(native.currentDocument()) || global : global);
+// What `read` gives with the page natives asking the page of `doc`.
+const inDocument = (doc, read) => {
+  page.useDocument(doc[ID]);
+  try {
+    return read();
+  } finally {
+    page.useDocument(null);
+  }
+};
+const blankLocation = () =>
+  Object.freeze({
+    href: 'about:blank',
+    origin: location.origin,
+    protocol: 'about:',
+    host: '',
+    hostname: '',
+    port: '',
+    pathname: 'blank',
+    search: '',
+    hash: '',
+    ancestorOrigins: Object.freeze([]),
+    assign() {},
+    replace() {},
+    reload() {},
+    toString: () => 'about:blank',
+  });
+const openBlank = (name, features) => {
+  if (typeof host.openBlank !== 'function') return null;
+  const doc = detachedHTMLDocument('<!DOCTYPE html><html><head></head><body></body></html>');
+  native.showDocument(doc[ID], true);
+  const blank = Object.create(global);
+  adopt(native.createTarget(), blank);
+  const state = { document: doc, name, closed: false, focused: false };
+  hidden(blank, BLANK, state);
+  for (const key of ['window', 'self', 'top', 'parent', 'frames']) hidden(blank, key, blank);
+  hidden(blank, 'opener', global);
+  hidden(blank, 'document', doc);
+  hidden(blank, 'location', blankLocation());
+  hidden(blank, 'name', name === '_blank' ? '' : name);
+  hidden(blank, 'length', 0);
+  hidden(blank, 'close', () => {
+    if (!state.closed && typeof host.closeBlank === 'function') host.closeBlank(doc[ID]);
+  });
+  hidden(blank, 'focus', () => {
+    if (!state.closed && typeof host.focusBlank === 'function') host.focusBlank(doc[ID]);
+  });
+  hidden(blank, 'blur', () => {});
+  hidden(blank, 'matchMedia', (query) => {
+    const list = matchMedia(query);
+    hidden(list, '_document', doc);
+    hidden(list, '_last', list.matches);
+    return list;
+  });
+  hidden(blank, 'getSelection', () => selection);
+  for (const [key, read] of Object.entries({
+    closed: () => state.closed,
+    innerWidth: () => inDocument(doc, viewport)[0],
+    innerHeight: () => inDocument(doc, viewport)[1],
+    outerWidth: () => inDocument(doc, viewport)[0],
+    outerHeight: () => inDocument(doc, viewport)[1],
+    devicePixelRatio: () => inDocument(doc, viewport)[2],
+    scrollX: () => (doc.documentElement ? doc.documentElement.scrollLeft : 0),
+    scrollY: () => (doc.documentElement ? doc.documentElement.scrollTop : 0),
+  })) {
+    Object.defineProperty(blank, key, { get: read, configurable: true, enumerable: true });
+  }
+  blankWindows.set(doc[ID], blank);
+  eventParents.set(doc, blank);
+  if (!host.openBlank(doc[ID], name, features)) {
+    blankClosed(doc[ID]);
+    return null;
+  }
+  return blank;
+};
+// The native window of a blank window closed, or never opened.
+const blankClosed = (id) => {
+  const blank = blankWindows.get(id);
+  if (!blank) return;
+  blank[BLANK].closed = true;
+  blankWindows.delete(id);
+  native.showDocument(id, false);
+};
+
 // Uncaught errors become `error` and `unhandledrejection` events.
 host.onerror = (error, promise) => {
   if (promise) {
@@ -2301,7 +2397,11 @@ host.onerror = (error, promise) => {
 // The renderer's interface. ------------------------------------------------------
 
 let hovered = null;
-const targetOf = (id) => wrap(id) || document.body || document.documentElement || document;
+const targetOf = (id) => {
+  if (id !== null && id !== undefined) return wrap(id);
+  const doc = currentWindow().document;
+  return doc.body || doc.documentElement || doc;
+};
 const keyCodes = {
   Enter: 13, Tab: 9, Escape: 27, Backspace: 8, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
   Delete: 46, Insert: 45, Home: 36, End: 35, PageUp: 33, PageDown: 34, Shift: 16, Control: 17, Alt: 18, Meta: 91,
@@ -3017,6 +3117,15 @@ const web = {
 
   // The window gained or lost the keyboard focus.
   windowFocus(focused) {
+    const blank = currentWindow();
+    if (blank !== global) {
+      const state = blank[BLANK];
+      if (state.focused !== !!focused) {
+        state.focused = !!focused;
+        fire(blank, FocusEvent, state.focused ? 'focus' : 'blur', { view: blank });
+      }
+      return;
+    }
     const before = documentHasFocus();
     windowFocused = !!focused;
     if (windowFocused !== before) fire(global, FocusEvent, windowFocused ? 'focus' : 'blur', { view: global });
@@ -3037,8 +3146,9 @@ const web = {
   },
 
   resize() {
-    fire(visualViewport, Event, 'resize');
-    fire(global, Event, 'resize');
+    const view = currentWindow();
+    if (view === global) fire(visualViewport, Event, 'resize');
+    fire(view, Event, 'resize');
     for (const list of mediaLists) {
       const matches = list.matches;
       if (matches !== list._last) {
@@ -3117,12 +3227,18 @@ const web = {
 
   // Fires beforeunload; returns whether leaving is allowed.
   beforeUnload() {
-    return fire(global, Event, 'beforeunload', { cancelable: true }).allowed;
+    return fire(currentWindow(), Event, 'beforeunload', { cancelable: true }).allowed;
   },
 
   unload() {
-    fire(global, Event, 'pagehide');
-    fire(global, Event, 'unload');
+    const view = currentWindow();
+    fire(view, Event, 'pagehide');
+    fire(view, Event, 'unload');
+  },
+
+  // The native window of the blank window showing a document closed.
+  blankClosed(id) {
+    blankClosed(id);
   },
 };
 hidden(host, 'web', web);

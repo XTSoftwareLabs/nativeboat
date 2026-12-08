@@ -682,3 +682,59 @@ fn links_load_when_they_connect() {
     page.settle();
     page.check("eq(loads, ['copy'], 'loaded once');");
 }
+
+/// `window.open('about:blank')` gives a window the opener builds: its own
+/// document of the page's tree, the opener's classes and timers, its own
+/// events; the host shows it, or refuses, and then `open` gives null.
+#[test]
+fn blank_windows_show_documents_their_opener_builds() {
+    let mut page = fixture("<p id=first>first</p>");
+    let host = page.host.host_object();
+    page.host
+        .context()
+        .global_object()
+        .set(js_string!("nbhost"), host, false, page.host.context())
+        .unwrap();
+    page.check(
+        r#"
+        const opened = [];
+        nbhost.openBlank = (id, name, features) => { opened.push([id, name, features]); return true; };
+        nbhost.closeBlank = (id) => opened.push(['close', id]);
+        const blank = window.open('about:blank', undefined, 'popup=yes,width=300');
+        const id = opened[0][0];
+        eq(opened, [[id, '_blank', 'popup=yes,width=300']], 'the host opens it');
+        assert(blank.window === blank && blank.self === blank && blank.top === blank, 'its own window');
+        assert(blank.opener === window && blank instanceof Window, 'a window of the opener');
+        assert(blank.HTMLElement === HTMLElement && blank.setTimeout === setTimeout, 'the opener classes and timers');
+        eq(blank.location.href, 'about:blank', 'location');
+        const doc = blank.document;
+        assert(doc !== document && doc.defaultView === blank, 'its own document');
+        assert(doc.head && doc.body && doc.documentElement.localName === 'html', 'head and body');
+        eq(typeof blank.innerWidth, 'number', 'size');
+        const panel = document.createElement('div');
+        doc.body.appendChild(panel);
+        assert(panel.isConnected && !document.body.contains(panel), 'in its document');
+        eq(document.getElementById('first').textContent, 'first', 'the page document stays');
+        assert(document.body !== doc.body && document.activeElement === document.body, 'the page document is current');
+        eq(doc.activeElement === doc.body, true, 'its active element');
+        const reached = [];
+        doc.addEventListener('custom', (event) => reached.push(event.currentTarget === doc));
+        blank.addEventListener('custom', (event) => reached.push(event.currentTarget === blank));
+        window.addEventListener('custom', () => reached.push('opener'));
+        panel.dispatchEvent(new Event('custom', { bubbles: true }));
+        eq(reached, [true, true], 'events bubble to the blank window only');
+        const resized = [];
+        blank.addEventListener('resize', () => resized.push('blank'));
+        window.addEventListener('resize', () => resized.push('opener'));
+        web.resize();
+        eq(resized, ['opener'], 'the page window resized');
+        blank.close();
+        eq(opened[1], ['close', id], 'close asks the host');
+        eq(blank.closed, false, 'open until the host closes it');
+        web.blankClosed(id);
+        assert(blank.closed && !panel.isConnected, 'closed');
+        nbhost.openBlank = () => false;
+        eq(window.open(''), null, 'refused');
+    "#,
+    );
+}
