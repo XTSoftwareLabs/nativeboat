@@ -778,9 +778,15 @@ impl PageWindow {
                 false
             }
             Event::Resized { width, height } => {
+                let before = self.page.viewport();
                 self.page.set_viewport(*width, *height);
                 self.page
                     .set_scrollbar_room(nativeboat_win32::scrollbar_room(self.window));
+                // A page learns its window changed size from `resize`
+                // events, as VS Code lays its workbench out again.
+                if before != (*width, *height) {
+                    self.call("resize", &[]);
+                }
                 false
             }
             // Files dragged from Explorer: their paths while they hover,
