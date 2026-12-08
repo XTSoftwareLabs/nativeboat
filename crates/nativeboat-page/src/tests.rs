@@ -1032,3 +1032,85 @@ fn pages_show_other_documents_of_their_tree() {
     // Each page left the tree's current document the first.
     assert_eq!(dom.borrow().document(), Dom::DOCUMENT);
 }
+
+/// The `page` natives of a tree whose other document a second page shows
+/// ask that page about the document's nodes, and the page of the chosen
+/// or current document for the rest.
+#[test]
+fn page_natives_ask_the_page_showing_each_document() {
+    use nativeboat_native::{Key, Realm, Value, ops, web::PRELUDE_ARGUMENTS};
+    let mut realm = Realm::new();
+    let first = Rc::new(DocumentPage::new(
+        Rc::new(BlankPage {
+            url: "file:///editor.html".to_string(),
+            viewport: (800.0, 600.0),
+        }),
+        Rc::new(Measurer),
+    ));
+    let dom = realm.install_web("<main id='editor'>first</main>", first.clone());
+    first.set_document(dom.clone());
+    let (other, panel) = {
+        let mut tree = dom.borrow_mut();
+        let other = tree.clone_node(Dom::DOCUMENT, false);
+        let html = tree.create_element("html").unwrap();
+        let body = tree.create_element("body").unwrap();
+        let panel = tree.create_element("div").unwrap();
+        tree.append_child(other, html).unwrap();
+        tree.append_child(html, body).unwrap();
+        tree.append_child(body, panel).unwrap();
+        tree.set_attribute(panel, "style", "width: 120px; height: 40px")
+            .unwrap();
+        tree.show_document(other, true);
+        (other, panel)
+    };
+    let second = Rc::new(DocumentPage::new(
+        Rc::new(BlankPage {
+            url: "about:blank".to_string(),
+            viewport: (400.0, 300.0),
+        }),
+        Rc::new(Measurer),
+    ));
+    second.set_document(dom.clone());
+    second.set_root(other);
+    realm.show_document_page(other, second.clone());
+    let global = Value::Object(realm.global_object());
+    let arguments = ops::get(&mut realm, &global, &Key::name(PRELUDE_ARGUMENTS)).unwrap();
+    let natives = ops::get(&mut realm, &arguments, &Key::Index(2)).unwrap();
+    let call = |realm: &mut Realm, name: &str, args: &[Value]| {
+        let function = ops::get(realm, &natives, &Key::name(name)).unwrap();
+        ops::call(realm, &function, natives.clone(), args).unwrap()
+    };
+    let number = |realm: &mut Realm, value: &Value, index: u32| match ops::get(
+        realm,
+        value,
+        &Key::Index(index),
+    )
+    .unwrap()
+    {
+        Value::Number(number) => number,
+        other => panic!("not a number: {other:?}"),
+    };
+    let editor = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "editor")
+        .unwrap();
+    let bounds = call(&mut realm, "rect", &[Value::Number(f64::from(panel.0))]);
+    assert_eq!(number(&mut realm, &bounds, 2), 120.0);
+    let bounds = call(&mut realm, "rect", &[Value::Number(f64::from(editor.0))]);
+    assert!(!matches!(bounds, Value::Null));
+    let viewport = call(&mut realm, "viewport", &[]);
+    assert_eq!(number(&mut realm, &viewport, 0), 800.0);
+    call(
+        &mut realm,
+        "useDocument",
+        &[Value::Number(f64::from(other.0))],
+    );
+    let viewport = call(&mut realm, "viewport", &[]);
+    assert_eq!(number(&mut realm, &viewport, 0), 400.0);
+    call(&mut realm, "useDocument", &[Value::Null]);
+    let viewport = call(&mut realm, "viewport", &[]);
+    assert_eq!(number(&mut realm, &viewport, 0), 800.0);
+    realm.hide_document_page(other);
+    let bounds = call(&mut realm, "rect", &[Value::Number(f64::from(panel.0))]);
+    assert!(matches!(bounds, Value::Null));
+}

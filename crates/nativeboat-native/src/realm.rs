@@ -287,6 +287,9 @@ pub struct Realm {
     /// The host object of a renderer page's Web API prelude.
     #[cfg(feature = "dom")]
     pub(crate) web_host: Option<Object>,
+    /// The pages that show the documents of a renderer page's tree.
+    #[cfg(feature = "dom")]
+    pub(crate) web_pages: Option<Rc<crate::web::pages::Pages>>,
     /// What a worker's realm evaluates first, for a page that starts
     /// workers.
     #[cfg(feature = "dom")]
@@ -980,6 +983,8 @@ impl Realm {
             error_stack: None,
             #[cfg(feature = "dom")]
             web_host: None,
+            #[cfg(feature = "dom")]
+            web_pages: None,
             #[cfg(feature = "dom")]
             worker_scope: None,
             #[cfg(feature = "dom")]
