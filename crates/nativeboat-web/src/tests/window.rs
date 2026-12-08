@@ -656,3 +656,29 @@ fn images_load_the_blobs_of_object_urls() {
         "{calls:?}"
     );
 }
+
+/// A style sheet link starts loading when it connects, as a copy of a
+/// template's link put in a shadow root does; one that loaded does not again.
+#[test]
+fn links_load_when_they_connect() {
+    let mut page = fixture("<div id=host></div>");
+    page.check(
+        r#"
+        globalThis.loads = [];
+        const template = document.createElement('template');
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.setAttribute('href', 'style.css');
+        template.content.appendChild(link);
+        const root = document.getElementById('host').attachShadow({ mode: 'open' });
+        const copy = template.content.cloneNode(true);
+        copy.firstChild.addEventListener('load', () => loads.push('copy'));
+        root.appendChild(copy);
+        const again = root.firstChild;
+        root.removeChild(again);
+        root.appendChild(again);
+        "#,
+    );
+    page.settle();
+    page.check("eq(loads, ['copy'], 'loaded once');");
+}
