@@ -29,7 +29,9 @@ jobs:
       state: ${{ steps.build.outputs.state }}
     env:
       NATIVEBOAT_JOBS: 2
-      CACHE_PREFIX: vscode-crates-${{ inputs.ref }}-
+      # Per branch: a branch restores only its own caches (and the default
+      # branch's), and removing older caches leaves other branches' alone.
+      CACHE_PREFIX: vscode-crates-${{ inputs.ref }}-${{ github.ref_name }}-
       ROOT: D:\nb
     steps:
       - uses: actions/checkout@v5
