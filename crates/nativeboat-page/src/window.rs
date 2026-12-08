@@ -622,6 +622,34 @@ impl PageWindow {
         cancelled
     }
 
+    /// Gives the native control of a text field the value and selection
+    /// its element has now, before the control takes an edit: scripts
+    /// change them between renders (an editor empties its input after each
+    /// character), and typing that arrives first edits what the document
+    /// has, as in browsers.
+    fn sync_control(&self, node: NodeId) {
+        if self.busy.get() {
+            return;
+        }
+        let Some(document) = self.page.document() else {
+            return;
+        };
+        let value = {
+            let Ok(dom) = document.try_borrow() else {
+                return;
+            };
+            if !dom.exists(node) {
+                return;
+            }
+            dom.value(node)
+        };
+        let selection = self
+            .page
+            .take_selection(node)
+            .map(|(start, end)| (start as usize, end as usize));
+        nativeboat_win32::sync_text(self.window, node.index(), &value, selection);
+    }
+
     /// Shows the options of a select the page draws below it, the selected
     /// one checked; the one chosen reaches the page as the control's
     /// choice.
@@ -1488,6 +1516,12 @@ impl Handler for PageWindows {
             return false;
         };
         page.handle(&event)
+    }
+
+    fn before_edit(&mut self, window: WindowId, control: u64) {
+        if let Some(page) = self.get(window) {
+            page.sync_control(NodeId(control as u32));
+        }
     }
 
     fn idle(&mut self) -> Option<Duration> {

@@ -314,6 +314,12 @@ impl DocumentPage {
         Some(alloc::format!("{directory}\\idb-{hash:016x}.json"))
     }
 
+    /// The selection a script made in a text control since the last render,
+    /// taken to apply now.
+    pub fn take_selection(&self, node: NodeId) -> Option<(u32, u32)> {
+        self.selections.borrow_mut().remove(&node)
+    }
+
     /// The text selections scripts made in text controls since the last
     /// call, to apply once the controls show their text.
     pub fn take_selections(&self) -> Vec<(NodeId, (u32, u32))> {

@@ -387,6 +387,54 @@ fn native_offset(text: &[u16], dom: usize) -> usize {
     index
 }
 
+/// Gives a text control the text and selection its page's document has
+/// now, as the page asks before the control takes an edit: a script may
+/// have changed them since the page last rendered, and an edit applies to
+/// what the document has, as in browsers.
+pub fn sync_text(window: WindowId, control: u64, text: &str, selection: Option<(usize, usize)>) {
+    let Some((hwnd, kind, composing)) = STATE.with_borrow(|state| {
+        let data = state.windows.get(&window)?.controls.get(&control)?;
+        Some((data.hwnd, data.control.kind, data.composing))
+    }) else {
+        return;
+    };
+    // A composition in progress owns the text until it ends.
+    if composing
+        || !matches!(
+            kind,
+            ControlKind::TextBox | ControlKind::Password | ControlKind::TextArea
+        )
+    {
+        return;
+    }
+    let text = if kind == ControlKind::TextArea {
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        String::from(text)
+    };
+    let updating = UPDATING.replace(true);
+    set_text(hwnd, &text, true);
+    if let Some((start, end)) = selection {
+        select_text(window, control, start, end);
+    }
+    UPDATING.set(updating);
+}
+
+/// Whether a message edits a text control's text or moves its caret.
+fn edits(message: u32) -> bool {
+    matches!(
+        message,
+        WM_KEYDOWN
+            | WM_CHAR
+            | WM_IME_STARTCOMPOSITION
+            | WM_IME_CHAR
+            | WM_PASTE
+            | WM_CUT
+            | WM_CLEAR
+            | WM_UNDO
+    )
+}
+
 /// The selection of a text control in DOM offsets, as `(start, end)`.
 pub fn text_selection(window: WindowId, control: u64) -> Option<(usize, usize)> {
     let (hwnd, text) = text_control(window, control)?;
@@ -1437,6 +1485,16 @@ unsafe extern "system" fn subclass_proc(
     // A control kept out of sight takes the input where its image shows,
     // and its image repaints after what changes it.
     let lparam = proxy::input(hwnd, id as u64, message, lparam);
+    if edits(message)
+        && let Some(window) = STATE.with_borrow(|state| {
+            state
+                .handles
+                .get(&(hwnd as usize))
+                .map(|(window, _)| *window)
+        })
+    {
+        crate::event_loop::before_edit(window, id as u64);
+    }
     if let Some(result) = page_pointer(hwnd, id as u64, message, wparam, lparam) {
         return result;
     }
