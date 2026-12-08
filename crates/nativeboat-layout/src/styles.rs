@@ -252,6 +252,12 @@ pub struct Styles {
     /// and its pseudo-elements matched, with the state they depend on: the
     /// element's context and its parent's subtree.
     subject_relational: HashMap<NodeId, (u64, Vec<MatchedRules>)>,
+    /// The rules with `:has()` left of their subject compound that each
+    /// element and its pseudo-elements matched, with the element's context.
+    ancestral: HashMap<NodeId, (u64, Vec<MatchedRules>)>,
+    /// The `:has()` answers matching gave, by element and relative
+    /// selector key, which the next computation checks again.
+    has_answers: Vec<((NodeId, usize), bool)>,
     /// With `@container` rules, the rules each pseudo-element matched, the
     /// context and style of its element and its own style: the same rules
     /// on the same element give the same pseudo-element style.
@@ -727,8 +733,9 @@ impl Styles {
         let (targets, paths) = shown_by_use(dom);
         let mut environment = *environment;
         // Elements with their parent's style, whether they are inside an
-        // element a `<use>` shows, their context and their lineage.
-        type Pending = (NodeId, Option<Rc<ComputedStyle>>, bool, u64, u64);
+        // element a `<use>` shows, their context and their lineage, and
+        // whether a `:has()` answer above them may have changed.
+        type Pending = (NodeId, Option<Rc<ComputedStyle>>, bool, u64, u64, bool);
         let mut pending: Vec<Pending> = vec![(
             root,
             None,
@@ -741,11 +748,39 @@ impl Styles {
                 .word(u64::from(root.0))
                 .word(related_state(dom, root, &relations.ancestors))
                 .0,
+            false,
         )];
         // The DOM does not change while it is styled: each element's
         // `:has()` answers serve every rule and descendant that asks.
         let answers = nativeboat_dom::RelationalCache::default();
-        while let Some((node, parent, shown, context, lineage)) = pending.pop() {
+        // Where a `:has()` answer changed: the last computation's answers
+        // are asked again, and under the parent of an element whose answer
+        // changed, rules with `:has()` left of their subject compound are
+        // matched again. Elsewhere an element in the same context matches
+        // the same; the answers serve the matching below.
+        let mut stale_scopes: HashSet<NodeId> = HashSet::new();
+        if relational && let Some(previous) = previous {
+            for ((anchor, key), known) in &previous.has_answers {
+                // Answers of selectors these rules do not hold, as of style
+                // sheets parsed again, hold for nothing: all is matched again.
+                if !rules.knows_relative(*key) {
+                    pending[0].5 = true;
+                    continue;
+                }
+                // An element no longer in the document is asked nothing.
+                if !dom.is_connected(*anchor) {
+                    continue;
+                }
+                let element = ElementRef::new(dom, *anchor).remembering(&answers);
+                // SAFETY: the rules hold the selector the key names, whose
+                // style sheet they keep alive.
+                let answer = unsafe { nativeboat_css::selector::has_relative_key(&element, *key) };
+                if answer != *known {
+                    stale_scopes.insert(dom.parent_element(*anchor).unwrap_or(*anchor));
+                }
+            }
+        }
+        while let Some((node, parent, shown, context, lineage, stale)) = pending.pop() {
             let element = ElementRef::new(dom, node).remembering(&answers);
             let fields = matches!(dom.local_name(node), Some("input" | "textarea"));
             // List items and summaries show markers that `::marker` styles.
@@ -819,13 +854,26 @@ impl Styles {
                         .subject_relational
                         .insert(node, (key, subject.clone()));
                 }
-                subject
+                let ancestral: Vec<MatchedRules> = previous
+                    .filter(|_| !stale)
+                    .and_then(|previous| previous.ancestral.get(&node))
+                    .filter(|(known, matched)| *known == context && matched.len() == places.len())
+                    .map(|(_, matched)| matched.clone())
+                    .unwrap_or_else(|| {
+                        places
+                            .iter()
+                            .map(|part| {
+                                rules.matching_ancestral(&element, part.map(|part| (part, 0)))
+                            })
+                            .collect()
+                    });
+                let relational = subject
                     .iter()
+                    .zip(&ancestral)
                     .zip(places)
-                    .map(|(subject, part)| {
+                    .map(|((subject, ancestral), part)| {
                         let pseudo = part.map(|part| (part, 0));
-                        let relational =
-                            merge_matches(&rules.matching_ancestral(&element, pseudo), subject);
+                        let relational = merge_matches(ancestral, subject);
                         // Pseudo-elements query their element too, once its
                         // style is known, below.
                         if !conditional || part.is_some() {
@@ -834,7 +882,9 @@ impl Styles {
                         let conditional = rules.matching_conditional(&element, pseudo, &container);
                         merge_matches(&relational, &conditional)
                     })
-                    .collect()
+                    .collect();
+                styles.ancestral.insert(node, (context, ancestral));
+                relational
             } else {
                 Vec::new()
             };
@@ -1057,11 +1107,16 @@ impl Styles {
                         .word(place);
                 }
             }
+            let stale = stale || stale_scopes.contains(&node);
             for (child, context, lineage) in contexts.into_iter().rev() {
-                pending.push((child, Some(style.clone()), shown, context, lineage));
+                pending.push((child, Some(style.clone()), shown, context, lineage, stale));
             }
             styles.anchoring |= !style.anchoring.names.0.is_empty() || style.anchoring.anchored();
             styles.elements.insert(node, style);
+        }
+        // The answers asked again and those matching asked for.
+        if relational {
+            styles.has_answers = answers.entries();
         }
         styles
     }

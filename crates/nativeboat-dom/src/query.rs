@@ -44,6 +44,16 @@ impl RelationalCache {
         self.answers.borrow().len()
     }
 
+    /// The `:has()` answers it holds: the element, the key of the relative
+    /// selector and the answer.
+    pub fn entries(&self) -> Vec<((NodeId, usize), bool)> {
+        self.answers
+            .borrow()
+            .iter()
+            .map(|(key, answer)| (*key, *answer))
+            .collect()
+    }
+
     /// The features of an element's ancestors: its parent's, with the
     /// parent's own.
     fn filter(&self, dom: &Dom, node: NodeId) -> nativeboat_css::selector::AncestorFilter {
