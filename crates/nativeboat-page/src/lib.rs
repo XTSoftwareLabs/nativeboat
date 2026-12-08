@@ -144,6 +144,9 @@ type Checked = (String, Vec<(u32, u32)>);
 /// A renderer page whose Web API queries and painting share native geometry.
 pub struct DocumentPage {
     platform: Rc<dyn Page>,
+    /// The document of the tree the page shows, when not the first: a
+    /// window its opener builds shows a document of the opener's tree.
+    root: Cell<Option<NodeId>>,
     measurer: Rc<dyn TextMeasurer>,
     /// The native window showing the page, once one does.
     window: Cell<Option<nativeboat_win32::WindowId>>,
@@ -273,6 +276,7 @@ impl DocumentPage {
             fonts: RefCell::new(alloc::collections::BTreeSet::new()),
             font_data: RefCell::new(BTreeMap::new()),
             focus_request: Cell::new(None),
+            root: Cell::new(None),
             spelling: RefCell::new(BTreeMap::new()),
             spelling_due: Cell::new(None),
             spelling_version: Cell::new(0),
@@ -878,7 +882,43 @@ impl DocumentPage {
     }
 
     /// The document's computed styles, brought up to date.
+    /// Shows the document `root` of its tree, instead of the first.
+    pub fn set_root(&self, root: NodeId) {
+        self.root.set(Some(root));
+    }
+
+    /// The document of the tree the page shows.
+    pub fn root(&self) -> NodeId {
+        self.root.get().unwrap_or(Dom::DOCUMENT)
+    }
+
+    /// Runs `work` with the page's document the current one of its tree,
+    /// as its styles and layout are of that document.
+    fn in_own_document<T>(&self, work: impl FnOnce() -> T) -> T {
+        let Some(document) = self.document.borrow().clone() else {
+            return work();
+        };
+        let root = self.root();
+        // Callers may read the tree meanwhile when it is already current.
+        if document.borrow().document() == root {
+            return work();
+        }
+        let Ok(previous) = document
+            .try_borrow_mut()
+            .map(|mut dom| dom.switch_document(root))
+        else {
+            return work();
+        };
+        let result = work();
+        document.borrow_mut().switch_document(previous);
+        result
+    }
+
     fn styled(&self) -> Option<Rc<Styled>> {
+        self.in_own_document(|| self.styled_here())
+    }
+
+    fn styled_here(&self) -> Option<Rc<Styled>> {
         let document = self.document.borrow().clone()?;
         let version = document.borrow().version();
         let environment = self.environment.get();
@@ -1072,6 +1112,10 @@ impl DocumentPage {
     }
 
     fn rendered(&self) -> Option<Rc<Rendered>> {
+        self.in_own_document(|| self.rendered_here())
+    }
+
+    fn rendered_here(&self) -> Option<Rc<Rendered>> {
         let (styled, styles) = self.presented()?;
         let document = self.document.borrow().clone()?;
         let highlighted = {

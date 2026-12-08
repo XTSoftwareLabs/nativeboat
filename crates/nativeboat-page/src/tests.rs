@@ -989,3 +989,46 @@ fn hidden_frames_have_no_place() {
     assert_eq!(page.frame_rect(id("shown")), Some((0.0, 0.0, 200.0, 100.0)));
     assert_eq!(page.frame_rect(id("hidden")), None);
 }
+
+/// A page may show another document of its tree than the first, as a
+/// window its opener builds does: it lays out that document's elements,
+/// which the page of the first document does not.
+#[test]
+fn pages_show_other_documents_of_their_tree() {
+    let (first, dom) = page("<main id='editor'>first</main>");
+    let (other, panel) = {
+        let mut tree = dom.borrow_mut();
+        let other = tree.clone_node(Dom::DOCUMENT, false);
+        let html = tree.create_element("html").unwrap();
+        let body = tree.create_element("body").unwrap();
+        let panel = tree.create_element("div").unwrap();
+        tree.append_child(other, html).unwrap();
+        tree.append_child(html, body).unwrap();
+        tree.append_child(body, panel).unwrap();
+        tree.set_attribute(panel, "style", "width: 120px; height: 40px")
+            .unwrap();
+        tree.show_document(other, true);
+        (other, panel)
+    };
+    let second = DocumentPage::new(
+        Rc::new(BlankPage {
+            url: "about:blank".to_string(),
+            viewport: (400.0, 300.0),
+        }),
+        Rc::new(Measurer),
+    );
+    second.set_document(dom.clone());
+    second.set_root(other);
+    assert_eq!(second.root(), other);
+    let bounds = second.rect(panel).unwrap();
+    assert_eq!((bounds.width, bounds.height), (120.0, 40.0));
+    let editor = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "editor")
+        .unwrap();
+    assert!(first.rect(editor).is_some());
+    assert!(first.rect(panel).is_none());
+    assert!(second.rect(editor).is_none());
+    // Each page left the tree's current document the first.
+    assert_eq!(dom.borrow().document(), Dom::DOCUMENT);
+}
