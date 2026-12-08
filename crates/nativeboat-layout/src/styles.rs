@@ -252,6 +252,10 @@ pub struct Styles {
     /// and its pseudo-elements matched, with the state they depend on: the
     /// element's context and its parent's subtree.
     subject_relational: HashMap<NodeId, (u64, Vec<MatchedRules>)>,
+    /// With `@container` rules, the rules each pseudo-element matched, the
+    /// context and style of its element and its own style: the same rules
+    /// on the same element give the same pseudo-element style.
+    pseudo_matched: HashMap<(NodeId, u8), PseudoMatched>,
     /// How the last computation went: elements styled, those whose
     /// matched rules were reused and those whose computed style was.
     stats: [u32; 3],
@@ -259,6 +263,15 @@ pub struct Styles {
     /// (CSS anchor positioning), which layout then resolves.
     anchoring: bool,
 }
+
+/// The rules a pseudo-element matched, its element's context (whose
+/// attributes `attr()` reads) and style, and its own style.
+type PseudoMatched = (
+    MatchedRules,
+    u64,
+    Rc<ComputedStyle>,
+    Option<Rc<ComputedStyle>>,
+);
 
 /// A 64-bit FNV-1a hash of selector inputs.
 #[derive(Clone, Copy)]
@@ -936,15 +949,28 @@ impl Styles {
                             &merge_matches(&local, relational),
                             &rules.matching_conditional(&element, part, &container),
                         );
-                        rules
-                            .compute_pseudo_style_matched(
-                                &element,
-                                &pseudo,
-                                &matched,
-                                &style,
-                                &environment,
-                            )
-                            .map(Rc::new)
+                        let slot = (node, pseudo_key(&pseudo));
+                        let known = previous
+                            .and_then(|previous| previous.pseudo_matched.get(&slot))
+                            .filter(|(rules, known, owner, _)| {
+                                *rules == matched && *known == context && Rc::ptr_eq(owner, &style)
+                            })
+                            .map(|(_, _, _, computed)| computed.clone());
+                        let computed = known.unwrap_or_else(|| {
+                            rules
+                                .compute_pseudo_style_matched(
+                                    &element,
+                                    &pseudo,
+                                    &matched,
+                                    &style,
+                                    &environment,
+                                )
+                                .map(Rc::new)
+                        });
+                        styles
+                            .pseudo_matched
+                            .insert(slot, (matched, context, style.clone(), computed.clone()));
+                        computed
                     } else if let Some(previous) = retained {
                         previous.pseudo(node, &pseudo).cloned()
                     } else {

@@ -781,3 +781,32 @@ fn subject_has_matches_follow_their_subtrees() {
     let on = Styles::compute_reusing(&dom, &sheets, &environment, Some(&cleared));
     assert_eq!(on.get(icon).unwrap().color, Color::rgb(0, 0, 255));
 }
+
+/// With `@container` rules, pseudo-elements are matched every time, but an
+/// element that matches the same rules with the same style and attributes
+/// keeps its pseudo-elements' styles; `attr()` sees a changed attribute.
+#[test]
+fn pseudo_elements_keep_their_styles_under_container_rules() {
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<i id=icon data-glyph=a></i><b id=other></b>",
+    ));
+    let (sheet, diagnostics) = parse_stylesheet(
+        "i::before { content: attr(data-glyph) } @container (min-width: 1px) { b { color: red } }",
+    );
+    assert!(diagnostics.is_empty());
+    let sheets = [SheetRef {
+        sheet: &sheet,
+        origin: Origin::Author,
+    }];
+    let environment = StyleEnvironment::default();
+    let id = |dom: &Dom, name| dom.get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let (icon, other) = (id(&dom, "icon"), id(&dom, "other"));
+    let before = |styles: &Styles| styles.pseudo(icon, &PseudoElement::Before).unwrap().clone();
+    let first = Styles::compute(&dom, &sheets, &environment);
+    dom.set_attribute(other, "class", "changed").unwrap();
+    let second = Styles::compute_reusing(&dom, &sheets, &environment, Some(&first));
+    assert!(Rc::ptr_eq(&before(&first), &before(&second)));
+    dom.set_attribute(icon, "data-glyph", "b").unwrap();
+    let third = Styles::compute_reusing(&dom, &sheets, &environment, Some(&second));
+    assert!(!Rc::ptr_eq(&before(&second), &before(&third)));
+}
