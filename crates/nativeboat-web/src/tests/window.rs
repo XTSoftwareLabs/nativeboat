@@ -382,7 +382,7 @@ fn globals_and_hooks() {
         const calls = []; alert('no hook'); eq(confirm('no hook'), false, 'confirm default'); eq(prompt('no hook'), null, 'prompt default'); close();
         web.onalert = (message) => calls.push('alert ' + message); web.onconfirm = (message) => message === 'yes'; web.onprompt = (message, value) => message + value; web.onclose = () => calls.push('close');
         alert('hi'); alert(); assert(confirm('yes') && !confirm(), 'confirm'); eq(prompt('a', 'b'), 'ab', 'prompt'); eq(prompt(), '', 'prompt empty'); close();
-        const opened = []; web.onopen = (url, target) => opened.push(target); eq(open('x.html'), null, 'open'); open('y', ''); open(); eq(opened, ['_blank', '_blank', '_blank'], 'open targets');
+        const opened = []; web.onopen = (url, target) => opened.push(target); eq(open('x.html'), null, 'open'); open('y', ''); eq(open(), null, 'a blank window without a host'); eq(opened, ['_blank', '_blank'], 'open targets');
         eq(calls, ['alert hi', 'alert ', 'close'], 'hooks'); print(); focus(); blur(); stop(); moveTo(); resizeTo();
         customElements.define('x-y', class extends HTMLElement {}); assert(customElements.get('x-y') !== undefined, 'custom element');
         throws(() => customElements.define('x-y', class {}), 'NotSupportedError', 'redefine'); customElements.upgrade(document); customElements.whenDefined('x-y').then((c) => { globalThis.defined = !!c; });
