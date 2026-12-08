@@ -445,6 +445,12 @@ fn documents_a_page_shows_keep_their_own_state() {
     dom.switch_document(other);
     assert_eq!(dom.focused(), Some(field));
     dom.switch_document(Dom::DOCUMENT);
+    assert_eq!(dom.focused_in(other), Some(field));
+    // Focusing an element of another shown document is that document's.
+    dom.set_focus(Some(field), false);
+    dom.set_focus(None, false);
+    assert_eq!((dom.focused(), dom.focused_in(other)), (None, Some(field)));
+    assert_eq!(dom.focused_in(Dom::DOCUMENT), None);
     dom.show_document(other, false);
     assert!(!dom.is_connected(field));
     // The first document is always shown.

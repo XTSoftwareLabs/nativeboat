@@ -533,6 +533,15 @@ impl Dom {
         self.child_elements(self.document).into_iter().next()
     }
 
+    /// The focused element of the document `root`, current or not.
+    pub fn focused_in(&self, root: NodeId) -> Option<NodeId> {
+        if root == self.document {
+            self.focused
+        } else {
+            self.documents.get(&root).and_then(|state| state.focused)
+        }
+    }
+
     /// The current document: [`Dom::DOCUMENT`], unless a page showing
     /// another document of the tree switched to that one.
     pub fn document(&self) -> NodeId {
@@ -1045,6 +1054,16 @@ impl Dom {
 
     /// Moves focus; returns the previously focused element, or `None` if focus did not change.
     pub fn set_focus(&mut self, node: Option<NodeId>, visible: bool) -> Option<Option<NodeId>> {
+        // An element of another shown document takes that document's focus.
+        if let Some(node) = node {
+            let root = self.root_node(node, true);
+            if root != self.document && self.shown.contains(&root) {
+                let current = self.switch_document(root);
+                let moved = self.set_focus(Some(node), visible);
+                self.switch_document(current);
+                return moved;
+            }
+        }
         if let Some(node) = node
             && (!self.is_focusable(node) || !self.is_connected(node))
         {
