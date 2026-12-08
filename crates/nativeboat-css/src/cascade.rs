@@ -179,6 +179,10 @@ pub struct RuleMap<'a> {
     parsed: RefCell<Vec<Option<Parsed>>>,
     /// What the selectors test of elements' siblings and ancestors.
     relations: Relations,
+    /// The keys of the relative selectors of the rules' `:has()`s, which
+    /// name them while their style sheets live (see
+    /// [`crate::selector::has_relative_key`]).
+    relative_keys: alloc::collections::BTreeSet<usize>,
     /// Custom properties that `@property` registers: whether they inherit
     /// and their initial values. Later registrations win.
     registered: BTreeMap<String, (bool, Option<String>)>,
@@ -255,6 +259,7 @@ impl<'a> RuleMap<'a> {
             conditional_pseudo_elements: Buckets::default(),
             parsed: RefCell::default(),
             relations: Relations::default(),
+            relative_keys: alloc::collections::BTreeSet::new(),
             registered: BTreeMap::new(),
             unlayered: 0,
             slotted: Vec::new(),
@@ -313,6 +318,11 @@ impl<'a> RuleMap<'a> {
                         let position = self.selectors.len();
                         self.selectors.push((index, selector));
                         self.relations.add(selector);
+                        if selector.is_relational() {
+                            let mut keys = Vec::new();
+                            selector.relative_keys(&mut keys);
+                            self.relative_keys.extend(keys);
+                        }
                         if selector.pseudo_element == Some(PseudoElement::Slotted) {
                             self.slotted.push(position);
                             continue;
@@ -437,6 +447,12 @@ impl<'a> RuleMap<'a> {
     /// What the rules' selectors test of elements' siblings and ancestors.
     pub fn relations(&self) -> &Relations {
         &self.relations
+    }
+
+    /// Whether `key` names the relative selector of one of the rules'
+    /// `:has()`s, whose answers then still hold for them.
+    pub fn knows_relative(&self, key: usize) -> bool {
+        self.relative_keys.contains(&key)
     }
 
     /// Whether any rule targets a pseudo-element.

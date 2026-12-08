@@ -624,6 +624,28 @@ impl Selector {
         self.compounds.iter().any(Compound::is_relational)
     }
 
+    /// Adds the keys under which the answers of the selector's `:has()`s,
+    /// nested ones too, are kept (see [`Element::memoized_relative`]).
+    pub fn relative_keys(&self, keys: &mut Vec<usize>) {
+        for compound in &self.compounds {
+            for simple in &compound.simple {
+                if let SimpleSelector::PseudoClass(PseudoClass::Has(relatives))
+                | SimpleSelector::PartState(PseudoClass::Has(relatives)) = simple
+                {
+                    for relative in relatives {
+                        keys.push(core::ptr::from_ref(relative) as usize);
+                        relative.selector.relative_keys(keys);
+                    }
+                }
+                if let Some(list) = nested_list(simple) {
+                    for selector in &list.0 {
+                        selector.relative_keys(keys);
+                    }
+                }
+            }
+        }
+    }
+
     /// Whether the selector's `:has()` lies in its subject compound alone,
     /// directly or in lists of single compounds: whether an element
     /// matches then depends on the element, its siblings and ancestors, and
@@ -1097,6 +1119,19 @@ fn any_descendant<E: Element>(root: &E, test: &dyn Fn(&E) -> bool) -> bool {
 /// Whether an element matching a relative selector relates to `scope`:
 /// candidates are the scope's descendants, or its later siblings and their
 /// descendants.
+/// Whether `scope` has what the relative selector of a `:has()` whose
+/// answers [`Element::memoized_relative`] keeps under `key` looks for,
+/// answered as matching answers it.
+///
+/// # Safety
+/// `key` must be a key `memoized_relative` was given for a selector that is
+/// still alive: one of style sheets that were not dropped since.
+pub unsafe fn has_relative_key<E: Element>(scope: &E, key: usize) -> bool {
+    // SAFETY: the caller keeps the selector the key names alive.
+    let relative = unsafe { &*(key as *const Relative) };
+    scope.memoized_relative(key, &mut || has_relative(scope, relative))
+}
+
 fn has_relative<E: Element>(scope: &E, relative: &Relative) -> bool {
     let selector = &relative.selector;
     let last = selector.compounds.len() - 1;

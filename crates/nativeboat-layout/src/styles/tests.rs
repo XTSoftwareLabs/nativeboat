@@ -810,3 +810,52 @@ fn pseudo_elements_keep_their_styles_under_container_rules() {
     let third = Styles::compute_reusing(&dom, &sheets, &environment, Some(&second));
     assert!(!Rc::ptr_eq(&before(&second), &before(&third)));
 }
+
+/// Rules with `:has()` left of their subject compound are matched again
+/// where an answer changed, and elsewhere keep what they matched.
+#[test]
+fn ancestral_has_rules_follow_changed_answers() {
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<section><div class=box id=one><p id=p></p><span class=t id=t1></span></div></section>\
+         <section><div class=box><b></b><span class=t id=t2></span></div></section><i id=far></i>",
+    ));
+    let (sheet, diagnostics) =
+        parse_stylesheet(".box:has(.on) .t { color: red } .t ~ i, i { opacity: .5 }");
+    assert!(diagnostics.is_empty());
+    let sheets = [SheetRef {
+        sheet: &sheet,
+        origin: Origin::Author,
+    }];
+    let environment = StyleEnvironment::default();
+    let id = |dom: &Dom, name| dom.get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let (p, t1, t2, far) = (
+        id(&dom, "p"),
+        id(&dom, "t1"),
+        id(&dom, "t2"),
+        id(&dom, "far"),
+    );
+    let red = Color::rgb(255, 0, 0);
+    let color = |styles: &Styles, node| styles.get(node).unwrap().color;
+    let first = Styles::compute(&dom, &sheets, &environment);
+    assert_ne!(color(&first, t1), red);
+    dom.set_attribute(p, "class", "on").unwrap();
+    let on = Styles::compute_reusing(&dom, &sheets, &environment, Some(&first));
+    assert_eq!(color(&on, t1), red);
+    assert_ne!(color(&on, t2), red);
+    // A change no answer sees keeps what the others matched.
+    dom.set_attribute(far, "class", "x").unwrap();
+    let elsewhere = Styles::compute_reusing(&dom, &sheets, &environment, Some(&on));
+    assert_eq!(color(&elsewhere, t1), red);
+    dom.remove_attribute(p, "class");
+    let off = Styles::compute_reusing(&dom, &sheets, &environment, Some(&elsewhere));
+    assert_ne!(color(&off, t1), red);
+    // Answers of rules parsed again are not trusted.
+    let (again, _) = parse_stylesheet(".box:has(.on) .t { color: red }");
+    let fresh = [SheetRef {
+        sheet: &again,
+        origin: Origin::Author,
+    }];
+    dom.set_attribute(p, "class", "on").unwrap();
+    let reparsed = Styles::compute_reusing(&dom, &fresh, &environment, Some(&off));
+    assert_eq!(color(&reparsed, t1), red);
+}
