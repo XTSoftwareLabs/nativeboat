@@ -655,7 +655,11 @@ fn page_lifecycle_and_frames() {
         requestAnimationFrame(() => { throw new Error('frame failed'); }); web.frame(); throws(() => requestAnimationFrame(1), 'TypeError', 'bad frame');
         web.scroll(null); web.scroll(document.documentElement[Object.getOwnPropertySymbols(document.documentElement)[0]]); web.scroll(ids('#p')[Object.getOwnPropertySymbols(ids('#p'))[0]]);
         let leaving = true; window.addEventListener('beforeunload', (event) => { if (!leaving) event.preventDefault(); }); assert(web.beforeUnload(), 'leave');
-        leaving = false; assert(!web.beforeUnload(), 'stay'); const unloads = []; window.addEventListener('pagehide', () => unloads.push('hide')); window.onunload = () => unloads.push('unload');
+        leaving = false; assert(!web.beforeUnload(), 'stay'); leaving = true;
+        let asked = null; const ask = (event) => { asked = event; event.returnValue = 'unsaved'; }; window.addEventListener('beforeunload', ask);
+        assert(!web.beforeUnload() && asked instanceof BeforeUnloadEvent && asked.returnValue === 'unsaved', 'a return value stays');
+        window.removeEventListener('beforeunload', ask); window.onbeforeunload = () => 'unsaved'; assert(!web.beforeUnload(), 'a handler result stays');
+        window.onbeforeunload = () => undefined; assert(web.beforeUnload(), 'no handler result leaves'); window.onbeforeunload = null; const unloads = []; window.addEventListener('pagehide', () => unloads.push('hide')); window.onunload = () => unloads.push('unload');
         web.unload(); eq(unloads, ['hide', 'unload'], 'unload');
         "#,
     );

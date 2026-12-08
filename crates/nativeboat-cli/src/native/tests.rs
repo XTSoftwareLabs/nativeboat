@@ -857,8 +857,8 @@ fn pages_open_windows_and_navigate() {
 /// auxiliary windows: `window.open('about:blank')` asks the window open
 /// handler while the page waits and gives a window whose preload (the
 /// handler's) already exposed its API there, whose IPC comes from the new
-/// window's contents, whose document shows what the opener appends, and
-/// which unloads when it closes.
+/// window's contents, whose document shows what the opener appends, whose
+/// `beforeunload` can keep it open, and which unloads when it closes.
 #[test]
 #[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
 fn pages_build_the_blank_windows_they_open() {
@@ -878,7 +878,7 @@ fn pages_build_the_blank_windows_they_open() {
                console.log('asked', details.url, details.features);\n\
                return { action: 'allow', overrideBrowserWindowOptions: { show: false, webPreferences: { preload: './aux.ts' } } };\n\
              });\n\
-             window.webContents.on('did-create-window', (win) => { created = win; console.log('created', win instanceof BrowserWindow); win.on('closed', () => console.log('closed')); });\n\
+             window.webContents.on('did-create-window', (win) => { created = win; console.log('created', win instanceof BrowserWindow); win.on('closed', () => console.log('closed')); win.webContents.on('will-prevent-unload', () => console.log('will-prevent-unload')); });\n\
              ipcMain.handle('register', (event) => { console.log('register', BrowserWindow.fromWebContents(event.sender) === created); return event.sender.id; });\n\
              ipcMain.on('done', (_event, ...values) => { console.log(...values); app.quit(); });\n\
              setTimeout(() => { console.log('lost'); app.quit(); }, 5000);\n\
@@ -907,9 +907,13 @@ fn pages_build_the_blank_windows_they_open() {
              blank.document.body.append(panel);\n\
              let unloaded = false;\n\
              blank.addEventListener('unload', () => { unloaded = true; });\n\
+             let vetoes = 0;\n\
+             const veto = (event) => { vetoes++; event.preventDefault(); };\n\
+             blank.addEventListener('beforeunload', veto);\n\
              blank.close();\n\
-             const wait = () => (blank.closed ? api.send('done', typeof id, blank.document.body.textContent, typeof window.aux, unloaded) : setTimeout(wait, 20));\n\
-             wait();",
+             const wait = () => (blank.closed ? api.send('done', typeof id, blank.document.body.textContent, typeof window.aux, unloaded, vetoes) : setTimeout(wait, 20));\n\
+             const again = () => { if (!vetoes) return setTimeout(again, 20); blank.removeEventListener('beforeunload', veto); blank.close(); wait(); };\n\
+             again();",
         ),
     ]);
     let mut session = shimforge::Session::new();
@@ -930,7 +934,7 @@ fn pages_build_the_blank_windows_they_open() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "asked about:blank popup=yes,width=300,height=200\ncreated true\nregister true\nclosed\nnumber panel undefined true\n",
+        "asked about:blank popup=yes,width=300,height=200\ncreated true\nregister true\nwill-prevent-unload\nclosed\nnumber panel undefined true 1\n",
         "{}",
         String::from_utf8_lossy(&executed.stderr)
     );

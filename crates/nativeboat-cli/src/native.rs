@@ -5439,6 +5439,7 @@ const BLANK_WINDOW_SOURCE: &str = "fn _nativeboat_blank_window(realm: &mut Realm
     true
 }
 realm.set_blank_windows(_nativeboat_blank_window);
+realm.set_page_before_unload(::nativeboat_page::before_unload);
 ";
 
 /// The host keeps what blank windows opened since its last step, and tells

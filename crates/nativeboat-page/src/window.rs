@@ -295,6 +295,34 @@ pub fn forget_blank_pages(opener: *mut Realm) {
         .retain(|(_, _, window)| window.realm != opener);
 }
 
+/// Whether the page a native window shows may unload, as its
+/// `beforeunload` decides: true for a window without a page, or whose page
+/// is running.
+pub fn before_unload(window: usize) -> bool {
+    let Some(page) = registered(|page| {
+        nativeboat_win32::hwnd(page.window).is_some_and(|hwnd| hwnd as usize == window)
+    }) else {
+        return true;
+    };
+    if page.busy.get() {
+        return true;
+    }
+    page.busy.set(true);
+    // SAFETY: as in `run`.
+    let realm = unsafe { &mut *page.realm };
+    // A page without the Web APIs, or that throws, lets the window close.
+    let allowed = match page
+        .page
+        .in_own_document(|| realm.web_call("beforeUnload", &[]))
+    {
+        Ok(Value::Undefined) | Err(_) => true,
+        Ok(allowed) => nativeboat_native::ops::to_boolean(&allowed),
+    };
+    page.busy.set(false);
+    page.flush();
+    allowed
+}
+
 /// The pages [`open_blank_page`] made since the last call.
 pub fn take_blank_pages() -> Vec<BlankPage> {
     core::mem::take(&mut *BLANK_PAGES.0.borrow_mut())

@@ -1491,7 +1491,28 @@ pub unsafe extern "system" fn window_event(
             realm.closed_blank_windows.push((window, opener, document));
         }
     }
-    let refused = event == WindowEvent::Close && *prevented.borrow();
+    let mut refused = event == WindowEvent::Close && *prevented.borrow();
+    // As in Electron, a window that may close asks its page's
+    // `beforeunload` next; a page that cancels it keeps the window open
+    // unless a `will-prevent-unload` listener lets it close.
+    #[cfg(feature = "dom")]
+    if event == WindowEvent::Close
+        && !refused
+        && let Some(ask) = realm.page_before_unload
+        && !ask(window)
+        && let Some((_, contents)) = realm.electron_window_objects(window)
+    {
+        let (event_object, allowed) = preventable_event(realm);
+        if let Err(thrown) = emit(
+            realm,
+            &contents,
+            "will-prevent-unload",
+            &[Value::Object(event_object)],
+        ) {
+            realm.host_errors.push(thrown);
+        }
+        refused = !*allowed.borrow();
+    }
     if refused {
         // A window that refuses to close cancels a quit in progress.
         realm.electron_quitting = false;

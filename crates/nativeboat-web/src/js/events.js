@@ -575,6 +575,21 @@ const handlerNames = [
   'pointerover', 'pointerup', 'reset', 'resize', 'scroll', 'select', 'submit', 'toggle',
   'transitionrun', 'transitionstart', 'transitioncancel', 'transitionend', 'wheel',
 ];
+// The event a window gets before its page unloads: a listener that cancels
+// it, or sets a return value, asks to stay.
+const RETURN_TEXT = Symbol('return value');
+class BeforeUnloadEvent extends Event {
+  get returnValue() {
+    return this[RETURN_TEXT] ?? '';
+  }
+
+  set returnValue(value) {
+    const text = String(value);
+    hidden(this, RETURN_TEXT, text);
+    if (text !== '') this.preventDefault();
+  }
+}
+
 const defineHandlers = (prototype, names) => {
   for (const name of names) {
     Object.defineProperty(prototype, `on${name}`, {
@@ -597,7 +612,10 @@ const defineHandlers = (prototype, names) => {
               return;
             }
             const result = handlers[name].call(this, event);
-            if (result === false) event.preventDefault();
+            // An `onbeforeunload` handler that returns a value asks to stay.
+            if (event instanceof BeforeUnloadEvent) {
+              if (result !== undefined && result !== null) event.returnValue = result;
+            } else if (result === false) event.preventDefault();
           };
           handlers[`${name}:listener`] = listener;
           addListener(this, name, listener);
