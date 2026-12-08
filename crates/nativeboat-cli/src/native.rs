@@ -1790,6 +1790,7 @@ native_sources!(
     "web/history.rs",
     "web/media.rs",
     "web/page.rs",
+    "web/pages.rs",
     "worker.rs",
     "frame.rs",
     "service_worker.rs"

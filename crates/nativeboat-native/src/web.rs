@@ -12,6 +12,7 @@ mod dom_ops;
 mod history;
 mod media;
 mod page;
+pub(crate) mod pages;
 
 pub use media::{Frame, Media, MediaSource};
 pub use page::{BlankPage, Page, Rect, ScrollAlign};
@@ -159,13 +160,26 @@ fn natives<T: ?Sized + 'static>(
     target: &Rc<T>,
     operations: &[(&str, NativeOp<T>)],
 ) -> Object {
+    natives_with(realm, operations, |_, operation| {
+        let target = target.clone();
+        move |realm: &mut Realm, args: &[Value]| operation(&target, realm, args)
+    })
+}
+
+/// An object of named native functions, each the code `make` gives for an
+/// operation.
+fn natives_with<T: ?Sized + 'static, C>(
+    realm: &Realm,
+    operations: &[(&str, NativeOp<T>)],
+    mut make: impl FnMut(&str, NativeOp<T>) -> C,
+) -> Object
+where
+    C: Fn(&mut Realm, &[Value]) -> Completion + 'static,
+{
     let object = Object::new(None, crate::Kind::Ordinary);
     for (name, operation) in operations {
-        let target = target.clone();
-        let operation = *operation;
-        let function = realm.function(name, 0, false, move |realm, _, args| {
-            operation(&target, realm, args)
-        });
+        let code = make(name, *operation);
+        let function = realm.function(name, 0, false, move |realm, _, args| code(realm, args));
         object.define(Key::name(name), Property::data(Value::Object(function)));
     }
     object
@@ -573,7 +587,7 @@ impl Realm {
         document.set_pattern_matcher(input_pattern_matches);
         let dom = Rc::new(RefCell::new(document));
         let native = natives(self, &dom, dom_ops::OPERATIONS);
-        let page = natives(self, &page, page::OPERATIONS);
+        let page = self.install_pages(&dom, page);
         let host = host(self);
         self.web_host = Some(host.clone());
         let arguments = self.array(vec![
