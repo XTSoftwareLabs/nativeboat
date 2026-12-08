@@ -9,6 +9,8 @@ use crate::string::JsStr;
 use crate::symbol::WellKnown;
 use crate::table::HashMap;
 use crate::value::{Completion, Thrown, Value};
+#[cfg(feature = "dom")]
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
 use core::cell::RefCell;
