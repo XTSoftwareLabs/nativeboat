@@ -5319,7 +5319,7 @@ unsafe fn _nativeboat_print(context: *mut ::core::ffi::c_void, window: usize, re
     // A window loading another page navigates: its page, the page's realm
     // and the realms it started (frames, workers) end first.
     let page_end = if has_renderer_layout {
-        "_nativeboat_page_handler.remove(window); _nativeboat_page_windows.retain(|(attached, _)| *attached != window); _nativeboat_native_pages.retain(|(attached, _, _)| *attached != window); "
+        "if let Some(renderer) = _nativeboat_renderer_realms.iter().find(|renderer| renderer.0 == window) { let opener = &*renderer.1 as *const Realm as *mut Realm; ::nativeboat_page::forget_blank_pages(opener); for blank in realm.end_blank_windows(opener as usize) { _nativeboat_page_handler.remove(blank); _nativeboat_page_windows.retain(|(attached, _)| *attached != blank); _nativeboat_native_pages.retain(|(attached, _, _)| *attached != blank); _nativeboat_preload_realms.retain(|(attached, _)| *attached != blank); let _ = ::nativeboat_native::app_host::destroy_window(::nativeboat_native::app_host::Window::from_raw(blank)); } } _nativeboat_page_handler.remove(window); _nativeboat_page_windows.retain(|(attached, _)| *attached != window); _nativeboat_native_pages.retain(|(attached, _, _)| *attached != window); "
     } else {
         ""
     };
@@ -5430,14 +5430,13 @@ const BLANK_WINDOW_SOURCE: &str = "fn _nativeboat_blank_window(realm: &mut Realm
         // SAFETY: both realms live while the window is open, on this thread.
         unsafe { ::nativeboat_native::context_bridge::expose_onto(&**preload_realm as *const Realm as *mut Realm, opener, blank) };
     }
-    // SAFETY: the host keeps the opener's realm while it shows a page.
-    let shown = unsafe { ::nativeboat_page::open_blank_page(opener, document, window, _nativeboat_measurer(window, realm.electron_version)) };
-    if shown {
-        if let Some(preload_realm) = preload_realm {
-            realm.adopt_blank_preload(window, preload_realm);
-        }
+    // SAFETY: the host keeps the opener's realm while its blank windows are
+    // open, and closes them before it ends the realm.
+    unsafe { ::nativeboat_page::open_blank_page(opener, document, window, _nativeboat_measurer(window, realm.electron_version)) };
+    if let Some(preload_realm) = preload_realm {
+        realm.adopt_blank_preload(window, preload_realm);
     }
-    shown
+    true
 }
 realm.set_blank_windows(_nativeboat_blank_window);
 ";

@@ -131,6 +131,22 @@ fn register(window: &Rc<PageWindow>) {
     for (_, node, page, realm) in waiting {
         show_frame(window, node, page, realm);
     }
+    // So do the blank windows its page opened before.
+    if window.page.root() == Dom::DOCUMENT {
+        let blanks: Vec<WaitingBlank> = {
+            let mut waiting = WAITING_BLANKS.0.borrow_mut();
+            let (mine, others) = core::mem::take(&mut *waiting)
+                .into_iter()
+                .partition(|(opener, ..)| *opener == window.realm);
+            *waiting = others;
+            mine
+        };
+        for (_, root, hwnd, measurer) in blanks {
+            // SAFETY: `open_blank_page`'s caller keeps the window live and
+            // the realm valid.
+            unsafe { show_blank_page(window, root, hwnd, measurer) };
+        }
+    }
 }
 
 fn show_frame(host: &Rc<PageWindow>, node: u32, page: Rc<DocumentPage>, realm: *mut Realm) {
@@ -178,12 +194,30 @@ unsafe impl Sync for BlankPages {}
 
 static BLANK_PAGES: BlankPages = BlankPages(RefCell::new(Vec::new()));
 
+/// A blank window waiting for its opener's page window: the opener's
+/// realm, the document, the native window and its text measurer.
+type WaitingBlank = (
+    *mut Realm,
+    NodeId,
+    usize,
+    Rc<dyn nativeboat_layout::TextMeasurer>,
+);
+
+struct WaitingBlanks(RefCell<Vec<WaitingBlank>>);
+
+// SAFETY: as for the registry.
+unsafe impl Sync for WaitingBlanks {}
+
+static WAITING_BLANKS: WaitingBlanks = WaitingBlanks(RefCell::new(Vec::new()));
+
 /// Shows `root`, a document of the tree of the page whose realm is
 /// `opener`, in the native window `hwnd`, which the page opened blank and
 /// builds from its realm: a page of the same tree, at the opener's URL, with
 /// the style sheets the opener's scripts imported (which a page copies
 /// into a window it builds), whose input reaches the opener's realm.
-/// Whether it shows; [`take_blank_pages`] gives the host the page.
+/// [`take_blank_pages`] gives the host the page, at once or, for a page
+/// whose own window does not show it yet (its first scripts open the
+/// window), once it does.
 ///
 /// # Safety
 /// `opener` must stay valid while the window is open, and `hwnd` must be a
@@ -193,15 +227,30 @@ pub unsafe fn open_blank_page(
     root: u32,
     hwnd: usize,
     measurer: Rc<dyn nativeboat_layout::TextMeasurer>,
-) -> bool {
+) {
     let root = NodeId(root);
-    let Some(host) =
-        registered(|window| window.realm == opener && window.page.root() == Dom::DOCUMENT)
-    else {
-        return false;
-    };
+    match registered(|window| window.realm == opener && window.page.root() == Dom::DOCUMENT) {
+        // SAFETY: guaranteed by the caller.
+        Some(host) => unsafe { show_blank_page(&host, root, hwnd, measurer) },
+        None => WAITING_BLANKS
+            .0
+            .borrow_mut()
+            .push((opener, root, hwnd, measurer)),
+    }
+}
+
+/// Makes the page of a blank window of the page `host` shows.
+///
+/// # Safety
+/// As [`open_blank_page`].
+unsafe fn show_blank_page(
+    host: &PageWindow,
+    root: NodeId,
+    hwnd: usize,
+    measurer: Rc<dyn nativeboat_layout::TextMeasurer>,
+) {
     let Some(document) = host.page.document() else {
-        return false;
+        return;
     };
     let viewport = nativeboat_native::app_host::client_size(
         nativeboat_native::app_host::Window::from_raw(hwnd),
@@ -217,6 +266,7 @@ pub unsafe fn open_blank_page(
     page.set_document(document);
     page.set_root(root);
     page.extend_stylesheets(host.page.stylesheets());
+    let opener = host.realm;
     // SAFETY: guaranteed by the caller.
     unsafe { (*opener).show_document_page(root, page.clone()) };
     // SAFETY: guaranteed by the caller.
@@ -224,13 +274,25 @@ pub unsafe fn open_blank_page(
     else {
         // SAFETY: as above.
         unsafe { (*opener).hide_document_page(root.0) };
-        return false;
+        return;
     };
     BLANK_PAGES
         .0
         .borrow_mut()
         .push((hwnd, page, Rc::new(window)));
-    true
+}
+
+/// Forgets the blank windows of the page whose realm is `opener`, which
+/// ends, that wait for its window.
+pub fn forget_blank_pages(opener: *mut Realm) {
+    WAITING_BLANKS
+        .0
+        .borrow_mut()
+        .retain(|(waiting, ..)| *waiting != opener);
+    BLANK_PAGES
+        .0
+        .borrow_mut()
+        .retain(|(_, _, window)| window.realm != opener);
 }
 
 /// The pages [`open_blank_page`] made since the last call.

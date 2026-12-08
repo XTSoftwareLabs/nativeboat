@@ -38,8 +38,8 @@ mod assets;
 mod window;
 
 pub use window::{
-    PageWindow, PageWindows, attach_frame, detach_frame, electron_before_input, open_blank_page,
-    take_blank_pages,
+    PageWindow, PageWindows, attach_frame, detach_frame, electron_before_input, forget_blank_pages,
+    open_blank_page, take_blank_pages,
 };
 
 /// The document's selection and focused element, which the scene paints,

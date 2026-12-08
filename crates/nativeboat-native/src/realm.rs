@@ -582,6 +582,21 @@ impl Realm {
         core::mem::take(&mut self.blank_preloads)
     }
 
+    /// Ends the blank windows the page whose realm is `opener` opened, as
+    /// that realm ends: the windows, for the host to close.
+    #[cfg(feature = "dom")]
+    pub fn end_blank_windows(&mut self, opener: usize) -> Vec<usize> {
+        let mut ended = Vec::new();
+        self.blank_windows.retain(|(window, known, _)| {
+            let mine = *known == opener;
+            if mine {
+                ended.push(*window);
+            }
+            !mine
+        });
+        ended
+    }
+
     /// Keeps the preload realm a blank window started.
     #[cfg(feature = "dom")]
     pub fn adopt_blank_preload(&mut self, window: usize, preload: Box<Realm>) {
