@@ -826,7 +826,7 @@ class Document extends Node {
   }
 
   get defaultView() {
-    return this[ID] === 0 ? global : null;
+    return this[ID] === 0 ? global : blankWindows.get(this[ID]) || null;
   }
 
   get readyState() {
@@ -893,7 +893,8 @@ class Document extends Node {
 
   // Focus in a shadow tree is its host's, as the document sees it.
   get activeElement() {
-    return this[ID] === 0 ? retargetFor(wrap(native.focused()), this) || this.body : null;
+    if (this[ID] !== 0 && !blankWindows.has(this[ID])) return null;
+    return retargetFor(wrap(native.focused(this[ID])), this) || this.body;
   }
 
   get scrollingElement() {
@@ -947,7 +948,8 @@ class Document extends Node {
   }
 
   hasFocus() {
-    return this === document && documentHasFocus();
+    if (this === document) return documentHasFocus();
+    return !!blankWindows.get(this[ID])?.[BLANK].focused;
   }
 
   createElement(name, options) {
