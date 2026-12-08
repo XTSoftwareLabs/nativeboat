@@ -847,7 +847,7 @@ fn pages_open_windows_and_navigate() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "asked true named foreground-tab\ncreated true true\nblank true\npage other\nwill-navigate true\npage other\n",
+        "asked true named foreground-tab\nblank true\ncreated true true\npage other\nwill-navigate true\npage other\n",
         "{}",
         String::from_utf8_lossy(&executed.stderr)
     );
