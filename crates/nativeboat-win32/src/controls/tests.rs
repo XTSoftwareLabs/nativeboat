@@ -2053,3 +2053,62 @@ fn text_areas_hide_scrollbars_their_style_hides() {
     assert_ne!(style(get(window, 1)) & WS_VSCROLL, 0);
     destroy(window);
 }
+
+/// Before a text control takes an edit its page gives it the text and
+/// selection the document has now, which a script changed since the last
+/// render: the character typed next edits that text.
+#[test]
+fn text_controls_take_the_documents_text_before_an_edit() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    struct Emptying {
+        asked: Rc<RefCell<Vec<u64>>>,
+        events: Rc<RefCell<Vec<Event>>>,
+    }
+    impl crate::Handler for Emptying {
+        fn before_edit(&mut self, window: WindowId, control: u64) {
+            self.asked.borrow_mut().push(control);
+            crate::sync_text(window, control, "", Some((0, 0)));
+        }
+        fn event(&mut self, _window: WindowId, event: Event) -> bool {
+            self.events.borrow_mut().push(event);
+            false
+        }
+        fn idle(&mut self) -> Option<std::time::Duration> {
+            None
+        }
+    }
+    let window = window();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    crate::event_loop::set_handler(Box::new(Emptying {
+        asked: asked.clone(),
+        events: events.clone(),
+    }));
+    apply(
+        window,
+        &[Change::AddControl {
+            surface: 0,
+            control: control(1, ControlKind::TextArea, state("o")),
+        }],
+    );
+    let text = get(window, 1);
+    focus_control(window, 1);
+    send(text, WM_CHAR, 'g' as usize, 0);
+    assert_eq!(window_text(text), "g");
+    assert_eq!(asked.borrow().as_slice(), &[1]);
+    // Setting the text the page has reports no input of its own.
+    let inputs: Vec<_> = events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            Event::Control {
+                event: ControlEvent::Input(text),
+                ..
+            } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(inputs, ["g"]);
+    destroy(window);
+}

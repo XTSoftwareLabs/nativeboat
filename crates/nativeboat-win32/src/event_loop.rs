@@ -90,6 +90,18 @@ pub(crate) fn above_control(window: WindowId, control: u64, x: f32, y: f32) -> b
     })
 }
 
+/// A text control is about to take an edit: the handler gives it the text
+/// and selection its page has now. Skipped while the handler runs.
+pub(crate) fn before_edit(window: WindowId, control: u64) {
+    HANDLER.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut()
+            && let Some(handler) = slot.as_mut()
+        {
+            handler.before_edit(window, control);
+        }
+    });
+}
+
 fn idle() -> Option<Duration> {
     HANDLER.with_borrow_mut(|slot| {
         let handler = slot.as_mut()?;

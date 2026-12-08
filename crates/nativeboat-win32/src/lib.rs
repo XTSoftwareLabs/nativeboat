@@ -88,7 +88,7 @@ pub use clipboard::{
     write_clipboard_image,
 };
 pub use controls::proxy::forward as forward_to_control;
-pub use controls::{hwnd as control_hwnd, text_selection};
+pub use controls::{hwnd as control_hwnd, sync_text, text_selection};
 pub use datetime::set_date_locale;
 pub use dialogs::{
     FileDialog, FileFilter, MessageBox, MessageKind, error_box, file_dialog, message_box,
@@ -419,6 +419,11 @@ pub trait Handler {
     fn above_control(&mut self, _window: WindowId, _control: u64, _x: f32, _y: f32) -> bool {
         false
     }
+
+    /// A text control is about to take an edit (a typed character, a key,
+    /// a paste): give it the text and selection its document has now, with
+    /// [`sync_text`]. Run no application behavior here.
+    fn before_edit(&mut self, _window: WindowId, _control: u64) {}
 
     /// Runs pending work between messages and returns how long the loop may
     /// wait for input before calling again; `None` waits for input.
