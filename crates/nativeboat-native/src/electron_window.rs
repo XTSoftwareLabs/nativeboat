@@ -1679,8 +1679,10 @@ pub(crate) fn page_open_blank(
     };
     let preload = realm.take_electron_window_preload(opened);
     if !make(realm, opener, opened, document, blank, preload.as_deref()) {
-        let close = ops::get_named(realm, &created, "destroy")?;
-        ops::call(realm, &close, created, &[])?;
+        let destroy = ops::get_named(realm, &created, "destroy")?;
+        if crate::array_builtin::is_callable(&destroy) {
+            ops::call(realm, &destroy, created, &[])?;
+        }
         return Ok(false);
     }
     realm

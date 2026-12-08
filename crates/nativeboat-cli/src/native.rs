@@ -5432,8 +5432,10 @@ const BLANK_WINDOW_SOURCE: &str = "fn _nativeboat_blank_window(realm: &mut Realm
     }
     // SAFETY: the host keeps the opener's realm while it shows a page.
     let shown = unsafe { ::nativeboat_page::open_blank_page(opener, document, window, _nativeboat_measurer(window, realm.electron_version)) };
-    if shown && let Some(preload_realm) = preload_realm {
-        realm.adopt_blank_preload(window, preload_realm);
+    if shown {
+        if let Some(preload_realm) = preload_realm {
+            realm.adopt_blank_preload(window, preload_realm);
+        }
     }
     shown
 }
