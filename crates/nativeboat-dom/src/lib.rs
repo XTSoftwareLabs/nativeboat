@@ -162,10 +162,30 @@ pub(crate) struct NodeData {
 /// scroll container and a code for the part.
 pub type ScrollbarParts = (Option<(NodeId, u8)>, Option<(NodeId, u8)>);
 
+/// What a document of the tree keeps while another is the current one:
+/// its focused, hovered and pressed elements, scrollbar parts and whether
+/// its focus shows a ring.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct DocumentState {
+    focused: Option<NodeId>,
+    hovered: Option<NodeId>,
+    active: Option<NodeId>,
+    scrollbar_parts: ScrollbarParts,
+    focus_visible: bool,
+}
+
 /// The document tree.
 #[derive(Debug, Clone)]
 pub struct Dom {
     pub(crate) nodes: Vec<NodeData>,
+    /// The document the tree's state is of, and that pages show: the first
+    /// one unless a page of another switched to it.
+    pub(crate) document: NodeId,
+    /// The state of the documents that are not the current one.
+    pub(crate) documents: HashMap<NodeId, DocumentState>,
+    /// The documents besides the first that pages show, whose nodes are
+    /// connected as the first's are.
+    pub(crate) shown: Vec<NodeId>,
     pub(crate) focused: Option<NodeId>,
     pub(crate) hovered: Option<NodeId>,
     pub(crate) active: Option<NodeId>,
@@ -235,6 +255,9 @@ impl Dom {
     pub fn new() -> Dom {
         let mut dom = Dom {
             nodes: Vec::new(),
+            document: Self::DOCUMENT,
+            documents: HashMap::new(),
+            shown: Vec::new(),
             focused: None,
             hovered: None,
             active: None,
@@ -507,7 +530,48 @@ impl Dom {
 
     /// The `<html>` element.
     pub fn document_element(&self) -> Option<NodeId> {
-        self.child_elements(Dom::DOCUMENT).into_iter().next()
+        self.child_elements(self.document).into_iter().next()
+    }
+
+    /// The focused element of the document `root`, current or not.
+    pub fn focused_in(&self, root: NodeId) -> Option<NodeId> {
+        if root == self.document {
+            self.focused
+        } else {
+            self.documents.get(&root).and_then(|state| state.focused)
+        }
+    }
+
+    /// The current document: [`Dom::DOCUMENT`], unless a page showing
+    /// another document of the tree switched to that one.
+    pub fn document(&self) -> NodeId {
+        self.document
+    }
+
+    /// Makes `root`, a document node of the tree, the current one, whose
+    /// focused, hovered and pressed elements the tree's then are, keeping
+    /// those of the one it was; returns the one it was.
+    pub fn switch_document(&mut self, root: NodeId) -> NodeId {
+        let previous = self.document;
+        if root == previous {
+            return previous;
+        }
+        let kept = DocumentState {
+            focused: self.focused.take(),
+            hovered: self.hovered.take(),
+            active: self.active.take(),
+            scrollbar_parts: core::mem::take(&mut self.scrollbar_parts),
+            focus_visible: core::mem::take(&mut self.focus_visible),
+        };
+        self.documents.insert(previous, kept);
+        let state = self.documents.remove(&root).unwrap_or_default();
+        self.focused = state.focused;
+        self.hovered = state.hovered;
+        self.active = state.active;
+        self.scrollbar_parts = state.scrollbar_parts;
+        self.focus_visible = state.focus_visible;
+        self.document = root;
+        previous
     }
 
     /// The child of `<html>` with the given name, such as `head` or `body`.
@@ -533,7 +597,18 @@ impl Dom {
     /// Whether the node is in the document tree, or in a shadow tree of an
     /// element that is.
     pub fn is_connected(&self, node: NodeId) -> bool {
-        self.shadow_including_contains(Dom::DOCUMENT, node)
+        let root = self.root_node(node, true);
+        root == Dom::DOCUMENT || self.shown.contains(&root)
+    }
+
+    /// Makes `root`, a document node of the tree, one a page shows, or one
+    /// none shows any more: the nodes in a shown document are connected.
+    pub fn show_document(&mut self, root: NodeId, shown: bool) {
+        self.shown.retain(|known| *known != root);
+        if shown && root != Dom::DOCUMENT {
+            self.shown.push(root);
+        }
+        self.touch();
     }
 
     /// Descendants of `root` in tree order, excluding `root`.
@@ -979,6 +1054,16 @@ impl Dom {
 
     /// Moves focus; returns the previously focused element, or `None` if focus did not change.
     pub fn set_focus(&mut self, node: Option<NodeId>, visible: bool) -> Option<Option<NodeId>> {
+        // An element of another shown document takes that document's focus.
+        if let Some(node) = node {
+            let root = self.root_node(node, true);
+            if root != self.document && self.shown.contains(&root) {
+                let current = self.switch_document(root);
+                let moved = self.set_focus(Some(node), visible);
+                self.switch_document(current);
+                return moved;
+            }
+        }
         if let Some(node) = node
             && (!self.is_focusable(node) || !self.is_connected(node))
         {

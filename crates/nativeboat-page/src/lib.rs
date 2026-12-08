@@ -897,7 +897,7 @@ impl DocumentPage {
         // `<style>` elements and style sheet `<link>`s, in document order,
         // then those of each connected shadow tree, which apply in that tree
         // alone.
-        let mut trees = alloc::vec![(Dom::DOCUMENT, 0)];
+        let mut trees = alloc::vec![(dom.document(), 0)];
         trees.extend(
             dom.shadow_roots()
                 .into_iter()
@@ -1257,7 +1257,7 @@ impl DocumentPage {
         };
         let dom = document.borrow();
         let mut text = String::new();
-        let mut stack = alloc::vec![(Dom::DOCUMENT, 0usize)];
+        let mut stack = alloc::vec![(dom.document(), 0usize)];
         while let Some((node, depth)) = stack.pop() {
             let indent = "  ".repeat(depth);
             match dom.local_name(node) {

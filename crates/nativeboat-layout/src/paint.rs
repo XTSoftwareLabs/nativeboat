@@ -802,7 +802,7 @@ fn lcd_backdrop(
     if !layout.boxes.keys().any(fringes) {
         return None;
     }
-    dom.descendants(Dom::DOCUMENT)
+    dom.descendants(dom.document())
         .into_iter()
         .filter(|node| layout.boxes.contains_key(node))
         .rfind(fringes)
@@ -3339,7 +3339,7 @@ pub fn scene_over(
     } else {
         layout.height.max(height)
     };
-    let (left, top) = dom.scroll(html.unwrap_or(Dom::DOCUMENT));
+    let (left, top) = dom.scroll(html.unwrap_or(dom.document()));
     let scroll = (
         clamp(left, content_width - width),
         clamp(top, content_height - height),

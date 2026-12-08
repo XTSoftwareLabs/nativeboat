@@ -4101,7 +4101,7 @@ fn layout_pass(
         &tree,
         viewport,
         (0.0, 0.0),
-        (Dom::DOCUMENT, None),
+        (dom.document(), None),
         &mut result,
         (&builder.generated, &builder.anchored, &builder.statics),
         &mut HashMap::new(),
