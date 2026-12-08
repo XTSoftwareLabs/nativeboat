@@ -95,6 +95,10 @@ pub trait Page {
     fn scroll_into_view(&self, node: NodeId, block: ScrollAlign, inline: ScrollAlign);
     /// The natural size of an image.
     fn image_size(&self, url: &str) -> Option<(f32, f32)>;
+    /// Takes the bytes of an image for a URL; whether they are an image.
+    fn add_image(&self, _url: &str, _bytes: &[u8]) -> bool {
+        false
+    }
     /// The media at a URL as a media element loads it; `None` when it
     /// cannot be read.
     fn load_media(&self, _url: &str) -> Option<LoadedMedia> {
