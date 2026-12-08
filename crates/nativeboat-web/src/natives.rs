@@ -900,6 +900,12 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
     }),
     // This environment loads no network images.
     ("takeWantedImages", |_, _, _| Ok(JsValue::null())),
+    ("addImage", |page, args, context| {
+        let url = text(args, 0, context)?;
+        let bytes = args.get_or_undefined(1).to_object(context)?;
+        let bytes = JsUint8Array::from_object(bytes)?.to_vec(context)?;
+        Ok(JsValue::from(page.add_image(&url, &bytes)))
+    }),
     // It reads media as it is asked for, calling back at once.
     ("loadMedia", |page, args, context| {
         let url = text(args, 0, context)?;
