@@ -772,7 +772,8 @@ fn windows_load_another_page_with_a_new_preload_run() {
 
 /// A page's `window.open` asks its contents' window open handler, as in
 /// Electron: a denied window does not open; without a handler the page
-/// opens in a new window, which `did-create-window` reports. A page that
+/// opens in a new window, which `did-create-window` reports, and a blank
+/// window, which its opener could not build, none. A page that
 /// sets `location.href` navigates its window after `will-navigate`.
 #[test]
 #[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
@@ -797,6 +798,7 @@ fn pages_open_windows_and_navigate() {
              window.webContents.on('did-create-window', (created, details) => console.log('created', created instanceof BrowserWindow, details.url.endsWith('/other.html')));\n\
              window.webContents.on('will-navigate', (_event, url) => console.log('will-navigate', url.endsWith('/other.html')));\n\
              let opened = 0;\n\
+             ipcMain.on('blank', (_event, blocked) => console.log('blank', blocked));\n\
              ipcMain.on('opened', (_event, page) => {\n\
                console.log('page', page);\n\
                if (++opened === 1) window.webContents.send('go'); else app.quit();\n\
@@ -823,7 +825,7 @@ fn pages_open_windows_and_navigate() {
         ),
         (
             "opener.ts",
-            "api.on('open', () => window.open('./other.html', 'named')); api.on('go', () => { location.href = './other.html'; });",
+            "api.on('open', (value) => { const blank = value === 'again' ? window.open('about:blank', '', 'width=10') : undefined; window.open('./other.html', 'named'); if (value === 'again') api.send('blank', blank === null); }); api.on('go', () => { location.href = './other.html'; });",
         ),
         ("other.ts", "api.send('opened', 'other');"),
     ]);
@@ -845,7 +847,7 @@ fn pages_open_windows_and_navigate() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "asked true named foreground-tab\ncreated true true\npage other\nwill-navigate true\npage other\n",
+        "asked true named foreground-tab\ncreated true true\nblank true\npage other\nwill-navigate true\npage other\n",
         "{}",
         String::from_utf8_lossy(&executed.stderr)
     );
