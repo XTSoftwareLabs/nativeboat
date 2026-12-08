@@ -38,6 +38,8 @@ unsafe extern "system" {
     ) -> *mut c_void;
     fn SwitchToFiber(fiber: *mut c_void);
     fn DeleteFiber(fiber: *mut c_void);
+    fn VirtualFree(address: *mut c_void, size: usize, kind: u32) -> i32;
+    fn VirtualProtect(address: *mut c_void, size: usize, protect: u32, old: *mut u32) -> i32;
 }
 
 /// Saves floating-point state across switches.
@@ -45,6 +47,56 @@ const FIBER_FLAG_FLOAT_SWITCH: u32 = 1;
 /// Each body's stack: committed on demand within this reservation, which
 /// matches the depth the native call limit allows.
 const STACK_RESERVE: usize = 64 << 20;
+
+const PAGE: usize = 4096;
+const MEM_DECOMMIT: u32 = 0x4000;
+const PAGE_READWRITE: u32 = 0x04;
+const PAGE_GUARD: u32 = 0x100;
+/// The stack a suspended body keeps below where it stopped, for what runs
+/// when it resumes before the stack grows again.
+const STACK_KEPT: usize = 64 << 10;
+
+/// Gives back the stack pages below the running fiber's stack pointer,
+/// which deeper calls committed and left, as the body suspends: a body that
+/// laid a page out or ran a deep call keeps megabytes committed otherwise,
+/// for as long as it waits, and bodies that wait on promises that never
+/// settle wait for good. The page below the kept stack becomes its guard
+/// page, so the stack grows again on demand.
+fn trim_stack() {
+    // SAFETY: reads the running fiber's stack limit from its thread block
+    // (gs:[0x10] on x64) and the stack pointer.
+    let (limit, pointer): (usize, usize) = unsafe {
+        let limit: usize;
+        let pointer: usize;
+        core::arch::asm!("mov {}, gs:[0x10]", out(reg) limit, options(nostack, readonly, preserves_flags));
+        core::arch::asm!("mov {}, rsp", out(reg) pointer, options(nomem, nostack, preserves_flags));
+        (limit, pointer)
+    };
+    let kept = pointer.saturating_sub(STACK_KEPT) & !(PAGE - 1);
+    // Nothing worth giving back.
+    if kept < limit + 4 * PAGE {
+        return;
+    }
+    let guard = kept - PAGE;
+    let mut old = 0u32;
+    // SAFETY: the pages between the stack limit and the kept stack belong
+    // to this fiber's stack and hold nothing it uses: they lie well below
+    // the stack pointer. The guard page goes first, so the stack can grow
+    // into it before the pages below are gone.
+    unsafe {
+        if VirtualProtect(
+            guard as *mut c_void,
+            PAGE,
+            PAGE_READWRITE | PAGE_GUARD,
+            &mut old,
+        ) == 0
+        {
+            return;
+        }
+        core::arch::asm!("mov gs:[0x10], {}", in(reg) kept, options(nostack, preserves_flags));
+        VirtualFree(limit as *mut c_void, guard - limit, MEM_DECOMMIT);
+    }
+}
 
 /// The running fiber, converting the thread on first use.
 fn current_fiber() -> *mut c_void {
@@ -222,6 +274,7 @@ unsafe extern "system" fn start(parameter: *mut c_void) {
             realm.idle_fibers.0.push((coroutine.fiber.get(), slot));
             coroutine.fiber.set(core::ptr::null_mut());
             coroutine.slot.set(core::ptr::null_mut());
+            trim_stack();
             // SAFETY: the caller fiber is suspended in `resume`.
             unsafe { SwitchToFiber(caller) };
         } else {
@@ -294,6 +347,7 @@ fn suspend(realm: &mut Realm, output: Output) -> Result<Resumption, Thrown> {
     };
     coroutine.status.set(Status::Suspended);
     *coroutine.output.borrow_mut() = Some(output);
+    trim_stack();
     // SAFETY: the caller fiber is suspended in `resume`.
     unsafe { SwitchToFiber(coroutine.caller.get()) };
     Ok(coroutine
