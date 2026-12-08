@@ -982,6 +982,9 @@ pub(crate) fn scripts_setting(value: &Value) -> Option<Vec<Value>> {
     valid.then(|| items.clone())
 }
 
+/// The pages scripts of the `scripts` setting name, by script path.
+type ScriptPages = Vec<(String, Vec<PathBuf>)>;
+
 /// The scripts a `scripts` setting names: the path their URLs end with,
 /// and the file each is compiled from, which may be the TypeScript source
 /// of a path's emitted file, with the pages the `pages` globs of those
@@ -990,7 +993,7 @@ fn named_scripts(
     root: &Path,
     items: &[Value],
     warnings: &mut Vec<String>,
-) -> (Vec<(String, PathBuf)>, Vec<(String, Vec<PathBuf>)>) {
+) -> (Vec<(String, PathBuf)>, ScriptPages) {
     let mut scripts = Vec::new();
     let mut pages = Vec::new();
     for item in items {
