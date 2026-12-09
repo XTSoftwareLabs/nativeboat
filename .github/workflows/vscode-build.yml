@@ -106,9 +106,13 @@ jobs:
           name: vscode-app
           path: ${{ env.ROOT }}\out
           retention-days: 7
+      # With the module map, which names the modules each chunk compiles and
+      # their size, also when a chunk fails.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: vscode-build-log-${{ inputs.stage }}
-          path: ${{ env.ROOT }}\build-${{ inputs.stage }}.log
+          path: |
+            ${{ env.ROOT }}\build-${{ inputs.stage }}.log
+            ${{ env.ROOT }}\modules.txt
           if-no-files-found: ignore
