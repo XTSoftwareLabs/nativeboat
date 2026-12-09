@@ -56,6 +56,7 @@ impl Target<'_> {
 /// A reference a compiled closure holds, which its function object records
 /// weakly so the collector can count it: the closure holds exactly one
 /// strong reference to each.
+#[derive(Debug)]
 pub enum Edge {
     /// A captured variable.
     Cell(Weak<CellData>),
