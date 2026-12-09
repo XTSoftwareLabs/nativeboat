@@ -194,6 +194,6 @@ fn wrapper_tables_keep_only_reachable_wrappers() {
     assert!(shown_wrapper.alive(), "a wrapper of a shown node stays");
     assert!(!div_wrapper.alive() && !span_weak.alive());
     let size = ops::get_named(&mut realm, &map, "size").unwrap();
-    assert_eq!(size, Value::Number(1.0));
+    assert!(matches!(size, Value::Number(size) if size == 1.0));
     drop((map, set, realm));
 }
