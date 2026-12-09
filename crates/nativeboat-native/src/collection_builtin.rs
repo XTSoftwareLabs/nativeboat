@@ -97,6 +97,7 @@ impl Data {
     }
 
     /// The live entries, in insertion order.
+    #[cfg(feature = "dom")]
     pub(crate) fn pairs(&self) -> impl Iterator<Item = (&Value, &Value)> {
         self.entries
             .iter()
@@ -180,6 +181,7 @@ pub struct Collection {
 
 impl Collection {
     /// The collection's storage.
+    #[cfg(feature = "dom")]
     pub(crate) fn storage(&self) -> &Rc<RefCell<Data>> {
         &self.data
     }
