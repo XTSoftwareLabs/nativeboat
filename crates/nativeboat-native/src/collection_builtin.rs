@@ -54,7 +54,7 @@ impl Hash for NativeKey {
 }
 
 #[derive(Debug, Default)]
-struct Data {
+pub(crate) struct Data {
     entries: Vec<Option<(Value, Value)>>,
     positions: HashMap<NativeKey, usize>,
     removed: usize,
@@ -62,6 +62,36 @@ struct Data {
 }
 
 impl Data {
+    /// Calls `visit` with each key and value the storage holds, as many
+    /// times as it holds them.
+    pub(crate) fn trace(&self, visit: &mut dyn FnMut(crate::gc::Target<'_>)) {
+        for (key, value) in self.entries.iter().flatten() {
+            for held in [key, value] {
+                if let Some(target) = crate::gc::Target::of(held) {
+                    visit(target);
+                }
+            }
+        }
+        for key in self.positions.keys() {
+            if let Some(target) = crate::gc::Target::of(&key.0) {
+                visit(target);
+            }
+        }
+    }
+
+    /// Empties the storage of a garbage collection; what it held goes into
+    /// `dropped`.
+    pub(crate) fn clear_for_collection(&mut self, dropped: &mut Vec<Value>) {
+        for (key, value) in core::mem::take(&mut self.entries).into_iter().flatten() {
+            dropped.push(key);
+            dropped.push(value);
+        }
+        for (key, _) in self.positions.drain() {
+            dropped.push(key.0);
+        }
+        self.removed = 0;
+    }
+
     fn size(&self) -> usize {
         self.entries.len() - self.removed
     }
@@ -132,6 +162,11 @@ pub struct Collection {
 }
 
 impl Collection {
+    /// Leads the cycle collector to the collection's storage.
+    pub(crate) fn trace(&self, visit: &mut dyn FnMut(crate::gc::Target<'_>)) {
+        visit(crate::gc::Target::Entries(&self.data));
+    }
+
     /// The live entry count, independent of own properties named `size`.
     pub(crate) fn size(&self) -> usize {
         self.data.borrow().size()

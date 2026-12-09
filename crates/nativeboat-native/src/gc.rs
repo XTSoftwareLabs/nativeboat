@@ -1,0 +1,366 @@
+//! Cycle collection. Objects and the variables closures capture are
+//! reference counted, which frees acyclic garbage at once but never a cycle
+//! (an object whose listener's closure captures the object). The collector
+//! finds such cycles by trial deletion over the objects and cells this
+//! thread made:
+//!
+//! 1. Each one counts the references the others hold to it, along the edges
+//!    the collector can see (properties, prototypes, array elements, Map and
+//!    Set entries, captured variables' values).
+//! 2. One with more references than that is held from outside (a Rust
+//!    local, a realm's field, a closure the collector cannot look into):
+//!    it, and everything it reaches, is alive.
+//! 3. The rest are garbage cycles: their edges are cleared, so reference
+//!    counting frees them.
+//!
+//! An edge the collector does not see only makes its target look held from
+//! outside, so it may leak but never frees what is reachable. Collection
+//! runs when no script is running, between tasks.
+
+#[allow(unused_imports)]
+use crate::prelude::*;
+
+use crate::object::ObjectData;
+use crate::value::Value;
+use alloc::rc::{Rc, Weak};
+use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
+
+/// A captured variable's cell.
+pub(crate) type CellData = RefCell<Option<Value>>;
+
+/// The shared storage of a Map or Set.
+pub(crate) type Entries = RefCell<crate::collection_builtin::Data>;
+
+/// What a traced edge leads to.
+pub(crate) enum Target<'a> {
+    Object(&'a Rc<RefCell<ObjectData>>),
+    Cell(&'a Rc<CellData>),
+    Entries(&'a Rc<Entries>),
+}
+
+impl Target<'_> {
+    /// The value's target, if it is an object.
+    pub(crate) fn of(value: &Value) -> Option<Target<'_>> {
+        match value {
+            Value::Object(object) => Some(Target::Object(&object.0)),
+            _ => None,
+        }
+    }
+}
+
+/// A traced node, held for the length of a collection.
+enum Vertex {
+    Object(Rc<RefCell<ObjectData>>),
+    Cell(Rc<CellData>),
+    Entries(Rc<Entries>),
+}
+
+impl Vertex {
+    fn address(&self) -> usize {
+        match self {
+            Vertex::Object(object) => Rc::as_ptr(object) as *const u8 as usize,
+            Vertex::Cell(cell) => Rc::as_ptr(cell) as *const u8 as usize,
+            Vertex::Entries(entries) => Rc::as_ptr(entries) as *const u8 as usize,
+        }
+    }
+
+    fn strong(&self) -> usize {
+        match self {
+            Vertex::Object(object) => Rc::strong_count(object),
+            Vertex::Cell(cell) => Rc::strong_count(cell),
+            Vertex::Entries(entries) => Rc::strong_count(entries),
+        }
+    }
+
+    /// Calls `visit` with each edge; false when the vertex is borrowed, so
+    /// it cannot be looked into and counts as held from outside.
+    fn trace(&self, visit: &mut dyn FnMut(Target<'_>)) -> bool {
+        match self {
+            Vertex::Object(object) => match object.try_borrow() {
+                Ok(data) => {
+                    data.trace(visit);
+                    true
+                }
+                Err(_) => false,
+            },
+            Vertex::Cell(cell) => match cell.try_borrow() {
+                Ok(value) => {
+                    if let Some(target) = value.as_ref().and_then(Target::of) {
+                        visit(target);
+                    }
+                    true
+                }
+                Err(_) => false,
+            },
+            Vertex::Entries(entries) => match entries.try_borrow() {
+                Ok(data) => {
+                    data.trace(visit);
+                    true
+                }
+                Err(_) => false,
+            },
+        }
+    }
+
+    /// Drops the vertex's edges; what they held goes into `dropped`, to be
+    /// freed once every garbage vertex is cleared.
+    fn clear(&self, dropped: &mut Vec<Value>) {
+        match self {
+            Vertex::Object(object) => {
+                if let Ok(mut data) = object.try_borrow_mut() {
+                    data.clear(dropped);
+                }
+            }
+            Vertex::Cell(cell) => {
+                if let Ok(mut value) = cell.try_borrow_mut()
+                    && let Some(value) = value.take()
+                {
+                    dropped.push(value);
+                }
+            }
+            Vertex::Entries(entries) => {
+                if let Ok(mut data) = entries.try_borrow_mut() {
+                    data.clear_for_collection(dropped);
+                }
+            }
+        }
+    }
+}
+
+/// The objects and cells the collecting thread made, weakly.
+struct Registry {
+    objects: RefCell<Vec<Weak<RefCell<ObjectData>>>>,
+    cells: RefCell<Vec<Weak<CellData>>>,
+    /// How many were made since the last collection.
+    made: Cell<usize>,
+    /// The fewest new ones that make a collection due.
+    threshold: Cell<usize>,
+}
+
+impl Registry {
+    const fn new() -> Registry {
+        Registry {
+            objects: RefCell::new(Vec::new()),
+            cells: RefCell::new(Vec::new()),
+            made: Cell::new(0),
+            threshold: Cell::new(FIRST_THRESHOLD),
+        }
+    }
+}
+
+/// New objects and cells before the first collection.
+const FIRST_THRESHOLD: usize = 200_000;
+
+#[cfg(test)]
+std::thread_local! {
+    static REGISTRY: Registry = const { Registry::new() };
+}
+
+#[cfg(test)]
+fn with_registry<R>(work: impl FnOnce(&Registry) -> R) -> Option<R> {
+    Some(REGISTRY.with(work))
+}
+
+#[cfg(not(test))]
+struct Shared(Registry, Cell<u64>);
+
+// SAFETY: only the thread recorded as the owner, the first one to register,
+// ever touches the registry; others are refused by `with_registry`.
+#[cfg(not(test))]
+unsafe impl Sync for Shared {}
+
+#[cfg(not(test))]
+static REGISTRY: Shared = Shared(Registry::new(), Cell::new(0));
+
+/// The running thread's id, from its thread environment block.
+#[cfg(not(test))]
+fn thread_id() -> u64 {
+    let id: u64;
+    // SAFETY: on x64 Windows `gs` addresses the running thread's TEB, whose
+    // client id's thread half is at 0x48.
+    unsafe {
+        core::arch::asm!("mov {}, gs:[0x48]", out(reg) id, options(nostack, readonly, preserves_flags));
+    }
+    id
+}
+
+/// Runs `work` with the registry on the thread that owns it: the first
+/// thread that made an object, which runs the application's windows.
+/// Other threads' objects are not collected.
+#[cfg(not(test))]
+fn with_registry<R>(work: impl FnOnce(&Registry) -> R) -> Option<R> {
+    let current = thread_id();
+    let owner = REGISTRY.1.get();
+    if owner == 0 {
+        REGISTRY.1.set(current);
+    } else if owner != current {
+        return None;
+    }
+    Some(work(&REGISTRY.0))
+}
+
+/// Records a new object.
+pub(crate) fn register_object(object: &Rc<RefCell<ObjectData>>) {
+    with_registry(|registry| {
+        registry.objects.borrow_mut().push(Rc::downgrade(object));
+        registry.made.set(registry.made.get() + 1);
+    });
+}
+
+/// Records a new captured variable's cell.
+pub(crate) fn register_cell(cell: &Rc<CellData>) {
+    with_registry(|registry| {
+        registry.cells.borrow_mut().push(Rc::downgrade(cell));
+        registry.made.set(registry.made.get() + 1);
+    });
+}
+
+/// Whether enough objects were made since the last collection for another.
+pub fn due() -> bool {
+    with_registry(|registry| registry.made.get() >= registry.threshold.get()).unwrap_or(false)
+}
+
+/// What a collection did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Collected {
+    /// The objects, cells and collection storages looked at.
+    pub scanned: usize,
+    /// Those found to be garbage and cleared.
+    pub freed: usize,
+}
+
+/// Collects when enough objects were made since the last collection, as
+/// the host does between its steps; `NATIVEBOAT_TRACE_GC` reports each
+/// collection on standard error.
+pub fn collect_when_due() {
+    if !due() {
+        return;
+    }
+    let start = crate::platform::now();
+    let collected = collect();
+    if crate::platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_GC")).is_some() {
+        crate::platform::write_stderr(&alloc::format!(
+            "nativeboat: gc scanned {}, freed {} in {:.1} ms\n",
+            collected.scanned,
+            collected.freed,
+            crate::platform::now() - start
+        ));
+    }
+}
+
+/// Finds and frees the garbage cycles of this thread's objects. Call it
+/// only while no script runs and nothing borrows an object.
+pub fn collect() -> Collected {
+    with_registry(collect_in).unwrap_or_default()
+}
+
+fn collect_in(registry: &Registry) -> Collected {
+    // The live vertices, each held once more for the collection.
+    let mut vertices: Vec<Vertex> = Vec::new();
+    {
+        let mut objects = registry.objects.borrow_mut();
+        objects.retain(|weak| match weak.upgrade() {
+            Some(object) => {
+                vertices.push(Vertex::Object(object));
+                true
+            }
+            None => false,
+        });
+        let mut cells = registry.cells.borrow_mut();
+        cells.retain(|weak| match weak.upgrade() {
+            Some(cell) => {
+                vertices.push(Vertex::Cell(cell));
+                true
+            }
+            None => false,
+        });
+    }
+    let mut index: crate::table::HashMap<usize, usize> = crate::table::HashMap::new();
+    for (position, vertex) in vertices.iter().enumerate() {
+        index.insert(vertex.address(), position);
+    }
+    // Edges, and the references each vertex gets along them. Map and Set
+    // storages become vertices as their collections lead to them.
+    let mut edges: Vec<Vec<usize>> = Vec::with_capacity(vertices.len());
+    let mut opaque: Vec<bool> = Vec::with_capacity(vertices.len());
+    let mut next = 0;
+    while next < vertices.len() {
+        let mut found = Vec::new();
+        let mut discovered = Vec::new();
+        let traced = vertices[next].trace(&mut |target| {
+            let address = match &target {
+                Target::Object(object) => Rc::as_ptr(object) as *const u8 as usize,
+                Target::Cell(cell) => Rc::as_ptr(cell) as *const u8 as usize,
+                Target::Entries(entries) => Rc::as_ptr(entries) as *const u8 as usize,
+            };
+            match index.get(&address) {
+                Some(position) => found.push(*position),
+                None => {
+                    if let Target::Entries(entries) = target {
+                        discovered.push((address, Rc::clone(entries)));
+                    }
+                }
+            }
+        });
+        for (address, entries) in discovered {
+            let position = match index.get(&address) {
+                Some(position) => *position,
+                None => {
+                    vertices.push(Vertex::Entries(entries));
+                    index.insert(address, vertices.len() - 1);
+                    vertices.len() - 1
+                }
+            };
+            found.push(position);
+        }
+        edges.push(found);
+        opaque.push(!traced);
+        next += 1;
+    }
+    let mut internal = alloc::vec![0_usize; vertices.len()];
+    for found in &edges {
+        for target in found {
+            internal[*target] += 1;
+        }
+    }
+    // Held from outside: more references than the traced ones, beyond the
+    // one this collection holds.
+    let mut live = alloc::vec![false; vertices.len()];
+    let mut pending: Vec<usize> = Vec::new();
+    for (position, vertex) in vertices.iter().enumerate() {
+        if opaque[position] || vertex.strong().saturating_sub(1) > internal[position] {
+            live[position] = true;
+            pending.push(position);
+        }
+    }
+    while let Some(position) = pending.pop() {
+        for target in &edges[position] {
+            if !live[*target] {
+                live[*target] = true;
+                pending.push(*target);
+            }
+        }
+    }
+    let scanned = vertices.len();
+    let mut dropped = Vec::new();
+    let mut freed = 0;
+    for (position, vertex) in vertices.iter().enumerate() {
+        if !live[position] {
+            vertex.clear(&mut dropped);
+            freed += 1;
+        }
+    }
+    drop(vertices);
+    drop(dropped);
+    registry.made.set(0);
+    // Collect again after as many new ones as survived, at least the first
+    // threshold, so the cost stays in proportion to the allocations.
+    registry
+        .threshold
+        .set((scanned - freed).max(FIRST_THRESHOLD));
+    Collected { scanned, freed }
+}
+
+#[cfg(test)]
+mod tests;

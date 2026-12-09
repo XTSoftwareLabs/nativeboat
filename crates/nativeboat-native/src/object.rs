@@ -483,9 +483,84 @@ impl Drop for ObjectData {
     }
 }
 
+impl ObjectData {
+    /// Calls `visit` with each reference the object holds that the cycle
+    /// collector follows, each once: its prototype, property values and
+    /// accessors, mapped arguments' bindings, array elements and its Map
+    /// or Set storage.
+    pub(crate) fn trace(&self, visit: &mut dyn FnMut(crate::gc::Target<'_>)) {
+        use crate::gc::Target;
+        if let Some(prototype) = &self.prototype {
+            visit(Target::Object(&prototype.0));
+        }
+        let property = |property: &Property, visit: &mut dyn FnMut(Target<'_>)| match &property.slot
+        {
+            Slot::Data { value, .. } => {
+                if let Some(target) = Target::of(value) {
+                    visit(target);
+                }
+            }
+            Slot::Accessor { get, set } => {
+                for function in [get, set].into_iter().flatten() {
+                    visit(Target::Object(&function.0));
+                }
+            }
+        };
+        for (_, own) in self.properties.entries.iter().flatten() {
+            property(own, visit);
+        }
+        for (_, own) in &self.private {
+            property(own, visit);
+        }
+        for binding in self.mapped_arguments.values() {
+            visit(Target::Cell(binding));
+        }
+        match &self.kind {
+            Kind::Array(array) => {
+                for element in array.elements.iter().flatten() {
+                    if let Some(target) = Target::of(element) {
+                        visit(target);
+                    }
+                }
+            }
+            Kind::Collection(collection) => collection.trace(visit),
+            _ => {}
+        }
+    }
+
+    /// Drops what the object holds, as the cycle collector does to garbage;
+    /// the values it held go into `dropped`.
+    pub(crate) fn clear(&mut self, dropped: &mut Vec<Value>) {
+        if let Some(prototype) = self.prototype.take() {
+            dropped.push(Value::Object(prototype));
+        }
+        let properties = core::mem::take(&mut self.properties);
+        let private = core::mem::take(&mut self.private);
+        let held = properties
+            .entries
+            .into_iter()
+            .flatten()
+            .map(|(_, property)| property)
+            .chain(private.into_iter().map(|(_, property)| property));
+        for property in held {
+            match property.slot {
+                Slot::Data { value, .. } => dropped.push(value),
+                Slot::Accessor { get, set } => {
+                    dropped.extend([get, set].into_iter().flatten().map(Value::Object));
+                }
+            }
+        }
+        self.mapped_arguments.drain().for_each(drop);
+        let kind = core::mem::replace(&mut self.kind, Kind::Ordinary);
+        if let Kind::Array(array) = kind {
+            dropped.extend(array.elements.into_iter().flatten());
+        }
+    }
+}
+
 /// A shared handle to an object. Equality is identity.
 #[derive(Clone)]
-pub struct Object(Rc<RefCell<ObjectData>>);
+pub struct Object(pub(crate) Rc<RefCell<ObjectData>>);
 
 impl PartialEq for Object {
     fn eq(&self, other: &Object) -> bool {
@@ -680,14 +755,16 @@ impl Object {
     /// literal knows it needs.
     pub fn with_capacity(prototype: Option<Object>, kind: Kind, properties: usize) -> Object {
         LIVE_OBJECTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        Object(Rc::new(RefCell::new(ObjectData {
+        let object = Rc::new(RefCell::new(ObjectData {
             prototype,
             extensible: true,
             kind,
             properties: Properties::with_capacity(properties),
             mapped_arguments: HashMap::new(),
             private: Vec::new(),
-        })))
+        }));
+        crate::gc::register_object(&object);
+        Object(object)
     }
 
     /// A handle that does not keep the object alive.
