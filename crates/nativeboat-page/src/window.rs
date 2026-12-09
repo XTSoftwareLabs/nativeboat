@@ -51,6 +51,8 @@ pub struct PageWindow {
     dump: Option<alloc::string::String>,
     /// The revision and time of the last description written.
     dumped: Cell<Option<((u64, u64), f64)>>,
+    /// When memory was last reported, with `NATIVEBOAT_TRACE_MEMORY` set.
+    memory_reported: Cell<Option<f64>>,
     /// The frames the page's `<iframe>` elements show, each in a window of
     /// its own inside this one.
     frames: RefCell<Vec<(NodeId, Rc<PageWindow>)>>,
@@ -405,6 +407,12 @@ impl PageWindow {
             ))
             .map(|path| path.to_rust_lossy()),
             dumped: Cell::new(None),
+            memory_reported: Cell::new(
+                nativeboat_native::platform::environment_value(&nativeboat_native::JsStr::from(
+                    "NATIVEBOAT_TRACE_MEMORY",
+                ))
+                .map(|_| f64::MIN),
+            ),
             frames: RefCell::new(Vec::new()),
             parent,
             covers: RefCell::new((Vec::new(), None, None)),
@@ -556,6 +564,7 @@ impl PageWindow {
         self.page.set_scrollbar_room((size[2], size[3]));
         self.page.refresh_spelling();
         self.dump();
+        self.report_memory(now);
         self.rendered.set(Some((self.page.render_state(), size)));
         let Some(scene) = self.page.scene() else {
             return;
@@ -792,6 +801,35 @@ impl PageWindow {
             self.show_options(select);
         }
         cancelled
+    }
+
+    /// Reports on standard error, at most every ten seconds, how many
+    /// objects are alive, how many nodes the page's tree made, and what the
+    /// prelude keeps for nodes, as `NATIVEBOAT_TRACE_MEMORY` asks.
+    fn report_memory(&self, now: f64) {
+        let Some(last) = self.memory_reported.get() else {
+            return;
+        };
+        if now - last < 10_000.0 || self.busy.get() || self.parent.is_some() {
+            return;
+        }
+        self.memory_reported.set(Some(now));
+        let nodes = self
+            .page
+            .document()
+            .and_then(|document| document.try_borrow().ok().map(|dom| dom.node_count()))
+            .unwrap_or_default();
+        // SAFETY: as in `run`; the page's realm is not running.
+        let realm = unsafe { &mut *self.realm };
+        let kept = match realm.web_call("memoryStats", &[]) {
+            Ok(Value::String(text)) => text.to_rust_lossy(),
+            _ => alloc::string::String::new(),
+        };
+        nativeboat_native::platform::write_stderr(&alloc::format!(
+            "nativeboat: memory at {:.0} s: objects {}, nodes {nodes}, {kept}\n",
+            now / 1000.0,
+            nativeboat_native::live_objects()
+        ));
     }
 
     /// Gives the native control of a text field the value and selection

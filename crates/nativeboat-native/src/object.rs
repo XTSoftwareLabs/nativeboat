@@ -469,6 +469,20 @@ pub struct ObjectData {
     private: Vec<(Symbol, Property)>,
 }
 
+/// How many objects are alive, as `NATIVEBOAT_TRACE_MEMORY` reports.
+static LIVE_OBJECTS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// How many objects are alive on all threads.
+pub fn live_objects() -> usize {
+    LIVE_OBJECTS.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+impl Drop for ObjectData {
+    fn drop(&mut self) {
+        LIVE_OBJECTS.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// A shared handle to an object. Equality is identity.
 #[derive(Clone)]
 pub struct Object(Rc<RefCell<ObjectData>>);
@@ -665,6 +679,7 @@ impl Object {
     /// A new object with room for `properties` properties, as an object
     /// literal knows it needs.
     pub fn with_capacity(prototype: Option<Object>, kind: Kind, properties: usize) -> Object {
+        LIVE_OBJECTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         Object(Rc::new(RefCell::new(ObjectData {
             prototype,
             extensible: true,
