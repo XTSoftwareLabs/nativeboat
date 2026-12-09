@@ -32,11 +32,15 @@ pub(crate) type CellData = RefCell<Option<Value>>;
 /// The shared storage of a Map or Set.
 pub(crate) type Entries = RefCell<crate::collection_builtin::Data>;
 
+/// The shared state of a promise.
+pub(crate) type PromiseState = RefCell<crate::promise_builtin::PromiseData>;
+
 /// What a traced edge leads to.
 pub(crate) enum Target<'a> {
     Object(&'a Rc<RefCell<ObjectData>>),
     Cell(&'a Rc<CellData>),
     Entries(&'a Rc<Entries>),
+    Promise(&'a Rc<PromiseState>),
 }
 
 impl Target<'_> {
@@ -105,6 +109,7 @@ enum Vertex {
     Object(Rc<RefCell<ObjectData>>),
     Cell(Rc<CellData>),
     Entries(Rc<Entries>),
+    Promise(Rc<PromiseState>),
 }
 
 impl Vertex {
@@ -113,6 +118,7 @@ impl Vertex {
             Vertex::Object(object) => Rc::as_ptr(object) as *const u8 as usize,
             Vertex::Cell(cell) => Rc::as_ptr(cell) as *const u8 as usize,
             Vertex::Entries(entries) => Rc::as_ptr(entries) as *const u8 as usize,
+            Vertex::Promise(promise) => Rc::as_ptr(promise) as *const u8 as usize,
         }
     }
 
@@ -121,6 +127,7 @@ impl Vertex {
             Vertex::Object(object) => Rc::strong_count(object),
             Vertex::Cell(cell) => Rc::strong_count(cell),
             Vertex::Entries(entries) => Rc::strong_count(entries),
+            Vertex::Promise(promise) => Rc::strong_count(promise),
         }
     }
 
@@ -151,6 +158,13 @@ impl Vertex {
                 }
                 Err(_) => false,
             },
+            Vertex::Promise(promise) => match promise.try_borrow() {
+                Ok(data) => {
+                    data.trace(visit);
+                    true
+                }
+                Err(_) => false,
+            },
         }
     }
 
@@ -172,6 +186,11 @@ impl Vertex {
             }
             Vertex::Entries(entries) => {
                 if let Ok(mut data) = entries.try_borrow_mut() {
+                    data.clear_for_collection(dropped);
+                }
+            }
+            Vertex::Promise(promise) => {
+                if let Ok(mut data) = promise.try_borrow_mut() {
                     data.clear_for_collection(dropped);
                 }
             }
@@ -344,21 +363,26 @@ fn collect_in(registry: &Registry) -> Collected {
                 Target::Object(object) => Rc::as_ptr(object) as *const u8 as usize,
                 Target::Cell(cell) => Rc::as_ptr(cell) as *const u8 as usize,
                 Target::Entries(entries) => Rc::as_ptr(entries) as *const u8 as usize,
+                Target::Promise(promise) => Rc::as_ptr(promise) as *const u8 as usize,
             };
             match index.get(&address) {
                 Some(position) => found.push(*position),
-                None => {
-                    if let Target::Entries(entries) = target {
-                        discovered.push((address, Rc::clone(entries)));
+                None => match target {
+                    Target::Entries(entries) => {
+                        discovered.push((address, Vertex::Entries(Rc::clone(entries))));
                     }
-                }
+                    Target::Promise(promise) => {
+                        discovered.push((address, Vertex::Promise(Rc::clone(promise))));
+                    }
+                    _ => {}
+                },
             }
         });
-        for (address, entries) in discovered {
+        for (address, vertex) in discovered {
             let position = match index.get(&address) {
                 Some(position) => *position,
                 None => {
-                    vertices.push(Vertex::Entries(entries));
+                    vertices.push(vertex);
                     index.insert(address, vertices.len() - 1);
                     vertices.len() - 1
                 }

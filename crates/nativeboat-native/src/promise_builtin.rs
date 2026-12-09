@@ -28,6 +28,50 @@ pub struct PromiseData {
     handled: bool,
 }
 
+impl PromiseData {
+    /// Calls `visit` with each value the promise holds: its result and its
+    /// reactions' capabilities, handlers and contexts.
+    pub(crate) fn trace(&self, visit: &mut dyn FnMut(crate::gc::Target<'_>)) {
+        let mut value = |held: &Value| {
+            if let Some(target) = crate::gc::Target::of(held) {
+                visit(target);
+            }
+        };
+        if let State::Fulfilled(result) | State::Rejected(result) = &self.state {
+            value(result);
+        }
+        for reaction in self.fulfill.iter().chain(&self.reject) {
+            if let Some(capability) = &reaction.capability {
+                value(&capability.promise);
+                value(&capability.resolve);
+                value(&capability.reject);
+            }
+            if let Some(handler) = &reaction.handler {
+                value(handler);
+            }
+            value(&reaction.context);
+        }
+    }
+
+    /// Drops what a garbage promise holds; its values go into `dropped`.
+    pub(crate) fn clear_for_collection(&mut self, dropped: &mut Vec<Value>) {
+        if let State::Fulfilled(result) | State::Rejected(result) = core::mem::take(&mut self.state)
+        {
+            dropped.push(result);
+        }
+        for reaction in core::mem::take(&mut self.fulfill)
+            .into_iter()
+            .chain(core::mem::take(&mut self.reject))
+        {
+            if let Some(capability) = reaction.capability {
+                dropped.extend([capability.promise, capability.resolve, capability.reject]);
+            }
+            dropped.extend(reaction.handler);
+            dropped.push(reaction.context);
+        }
+    }
+}
+
 /// `[[PromiseState]]` with `[[PromiseResult]]`.
 #[derive(Debug, Default, Clone)]
 pub enum State {

@@ -540,6 +540,7 @@ impl ObjectData {
                 }
             }
             Kind::Collection(collection) => collection.trace(visit),
+            Kind::Promise(shared) => visit(Target::Promise(shared)),
             _ => {}
         }
     }
