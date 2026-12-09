@@ -643,6 +643,18 @@ impl Realm {
         document.set_pattern_matcher(input_pattern_matches);
         let dom = Rc::new(RefCell::new(document));
         let native = natives(self, &dom, dom_ops::OPERATIONS);
+        // The prelude's table of node wrappers keeps only reachable ones.
+        let tree = dom.clone();
+        let wrapper_table = self.function("wrapperTable", 1, false, move |_, _, args| {
+            if let Value::Object(map) = arg(args, 0) {
+                crate::gc::register_wrapper_table(map, &tree);
+            }
+            Ok(Value::Undefined)
+        });
+        native.define(
+            Key::name("wrapperTable"),
+            Property::hidden(Value::Object(wrapper_table)),
+        );
         let page = self.install_pages(&dom, page);
         let host = host(self);
         self.web_host = Some(host.clone());

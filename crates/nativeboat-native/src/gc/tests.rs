@@ -142,3 +142,58 @@ fn cycles_through_promise_results_are_freed() {
     assert!(weak.iter().all(|weak| !weak.alive()));
     drop(realm);
 }
+
+/// A page's table of node wrappers keeps the wrappers of nodes in its
+/// document; the wrappers of a detached tree go together once no script
+/// holds one of them, and leave the table.
+#[cfg(feature = "dom")]
+#[test]
+fn wrapper_tables_keep_only_reachable_wrappers() {
+    use nativeboat_dom::Dom;
+    let mut realm = Realm::new();
+    let dom = Rc::new(RefCell::new(Dom::from_document(
+        &nativeboat_html::parse_document("<p id=shown>text</p>"),
+    )));
+    let (shown, div, span) = {
+        let mut tree = dom.borrow_mut();
+        let shown = tree.get_element_by_id(Dom::DOCUMENT, "shown").unwrap();
+        let div = tree.create_element("div").unwrap();
+        let span = tree.create_element("span").unwrap();
+        tree.append_child(div, span).unwrap();
+        (shown, div, span)
+    };
+    let global = Value::Object(realm.global_object());
+    let constructor = ops::get_named(&mut realm, &global, "Map").unwrap();
+    let map = ops::construct(&mut realm, &constructor, &[]).unwrap();
+    register_wrapper_table(map.as_object().unwrap(), &dom);
+    let set = ops::get_named(&mut realm, &map, "set").unwrap();
+    let wrap = |realm: &mut Realm, node: nativeboat_dom::NodeId| {
+        let wrapper = object();
+        link(&wrapper, "me", &wrapper);
+        ops::call(
+            realm,
+            &set,
+            map.clone(),
+            &[
+                Value::Number(f64::from(node.0)),
+                Value::Object(wrapper.clone()),
+            ],
+        )
+        .unwrap();
+        wrapper
+    };
+    let shown_wrapper = wrap(&mut realm, shown).downgrade();
+    let div_wrapper = wrap(&mut realm, div).downgrade();
+    let span_wrapper = wrap(&mut realm, span);
+    let span_weak = span_wrapper.downgrade();
+    // A script holding one wrapper of the detached tree keeps all of them.
+    collect();
+    assert!(shown_wrapper.alive() && div_wrapper.alive() && span_weak.alive());
+    drop(span_wrapper);
+    collect();
+    assert!(shown_wrapper.alive(), "a wrapper of a shown node stays");
+    assert!(!div_wrapper.alive() && !span_weak.alive());
+    let size = ops::get_named(&mut realm, &map, "size").unwrap();
+    assert_eq!(size, Value::Number(1.0));
+    drop((map, set, realm));
+}

@@ -207,8 +207,20 @@ impl Vertex {
     }
 }
 
+/// A page's table of node wrappers, by node id, and the tree of those
+/// nodes: a wrapper of a node in a document is kept, and the wrappers of
+/// one detached tree live as long as one of them does (scripts walk the
+/// tree from any of them); the table itself keeps none.
+#[cfg(feature = "dom")]
+struct WrapperTable {
+    map: Weak<RefCell<ObjectData>>,
+    dom: Weak<RefCell<nativeboat_dom::Dom>>,
+}
+
 /// The objects and cells the collecting thread made, weakly.
 struct Registry {
+    #[cfg(feature = "dom")]
+    tables: RefCell<Vec<WrapperTable>>,
     objects: RefCell<Vec<Weak<RefCell<ObjectData>>>>,
     cells: RefCell<Vec<Weak<CellData>>>,
     /// How many were made since the last collection.
@@ -220,6 +232,8 @@ struct Registry {
 impl Registry {
     const fn new() -> Registry {
         Registry {
+            #[cfg(feature = "dom")]
+            tables: RefCell::new(Vec::new()),
             objects: RefCell::new(Vec::new()),
             cells: RefCell::new(Vec::new()),
             made: Cell::new(0),
@@ -284,6 +298,18 @@ pub(crate) fn register_object(object: &Rc<RefCell<ObjectData>>) {
     with_registry(|registry| {
         registry.objects.borrow_mut().push(Rc::downgrade(object));
         registry.made.set(registry.made.get() + 1);
+    });
+}
+
+/// Makes `map`, a Map from node ids of `dom` to their wrappers, a table of
+/// node wrappers, which keeps only the wrappers a script could still reach.
+#[cfg(feature = "dom")]
+pub fn register_wrapper_table(map: &crate::object::Object, dom: &Rc<RefCell<nativeboat_dom::Dom>>) {
+    with_registry(|registry| {
+        registry.tables.borrow_mut().push(WrapperTable {
+            map: Rc::downgrade(&map.0),
+            dom: Rc::downgrade(dom),
+        });
     });
 }
 
@@ -418,16 +444,68 @@ fn collect_in(registry: &Registry) -> Collected {
             pending.push(position);
         }
     }
+    let tables = wrapper_tables(registry, &vertices, &index);
+    for table in &tables {
+        for root in &table.roots {
+            if !live[*root] {
+                live[*root] = true;
+                pending.push(*root);
+            }
+        }
+    }
+    // The group each wrapper of a detached tree is in, by vertex.
+    let mut group_of: crate::table::HashMap<usize, (usize, usize)> = crate::table::HashMap::new();
+    for (table_index, table) in tables.iter().enumerate() {
+        for (group_index, group) in table.groups.iter().enumerate() {
+            for member in group {
+                group_of.insert(*member, (table_index, group_index));
+            }
+        }
+    }
+    let mut woken: crate::table::HashMap<(usize, usize), ()> = crate::table::HashMap::new();
+    let mut wake = |position: usize, live: &mut Vec<bool>, pending: &mut Vec<usize>| {
+        if let Some(group) = group_of.get(&position)
+            && woken.insert(*group, ()).is_none()
+        {
+            for member in &tables[group.0].groups[group.1] {
+                if !live[*member] {
+                    live[*member] = true;
+                    pending.push(*member);
+                }
+            }
+        }
+    };
+    for position in pending.clone() {
+        wake(position, &mut live, &mut pending);
+    }
     while let Some(position) = pending.pop() {
+        // A wrapper table's entries do not keep the wrappers.
+        if tables.iter().any(|table| table.storage == position) {
+            continue;
+        }
         for target in &edges[position] {
             if !live[*target] {
                 live[*target] = true;
                 pending.push(*target);
+                wake(*target, &mut live, &mut pending);
             }
         }
     }
     let scanned = vertices.len();
     let mut dropped = Vec::new();
+    // Garbage wrappers leave their tables.
+    for table in &tables {
+        let Vertex::Entries(storage) = &vertices[table.storage] else {
+            continue;
+        };
+        if let Ok(mut data) = storage.try_borrow_mut() {
+            for (key, member) in &table.members {
+                if !live[*member] {
+                    data.delete_for_collection(key, &mut dropped);
+                }
+            }
+        }
+    }
     let mut freed = 0;
     for (position, vertex) in vertices.iter().enumerate() {
         if !live[position] {
@@ -444,6 +522,98 @@ fn collect_in(registry: &Registry) -> Collected {
         .threshold
         .set((scanned - freed).max(FIRST_THRESHOLD));
     Collected { scanned, freed }
+}
+
+/// What the collector knows of a wrapper table: the vertex of its
+/// storage, the wrappers that are roots (of nodes in documents, or of
+/// nodes it cannot place), the wrappers of each detached tree, and each
+/// wrapper's key and vertex.
+#[cfg_attr(not(feature = "dom"), allow(dead_code))]
+struct TableView {
+    storage: usize,
+    roots: Vec<usize>,
+    groups: Vec<Vec<usize>>,
+    members: Vec<(Value, usize)>,
+}
+
+#[cfg(feature = "dom")]
+fn wrapper_tables(
+    registry: &Registry,
+    vertices: &[Vertex],
+    index: &crate::table::HashMap<usize, usize>,
+) -> Vec<TableView> {
+    let mut views = Vec::new();
+    let mut tables = registry.tables.borrow_mut();
+    tables.retain(|table| table.map.strong_count() > 0 && table.dom.strong_count() > 0);
+    for table in tables.iter() {
+        let (Some(map), Some(dom)) = (table.map.upgrade(), table.dom.upgrade()) else {
+            continue;
+        };
+        let Ok(map) = map.try_borrow() else {
+            continue;
+        };
+        let crate::object::Kind::Collection(collection) = &map.kind else {
+            continue;
+        };
+        let storage = collection.storage();
+        let Some(&storage_index) = index.get(&(Rc::as_ptr(storage) as *const u8 as usize)) else {
+            continue;
+        };
+        let (Ok(data), Ok(dom)) = (storage.try_borrow(), dom.try_borrow()) else {
+            continue;
+        };
+        let mut view = TableView {
+            storage: storage_index,
+            roots: Vec::new(),
+            groups: Vec::new(),
+            members: Vec::new(),
+        };
+        let mut group_by_root: crate::table::HashMap<u32, usize> = crate::table::HashMap::new();
+        for (key, wrapper) in data.pairs() {
+            let Value::Object(object) = wrapper else {
+                continue;
+            };
+            let Some(&member) = index.get(&(Rc::as_ptr(&object.0) as *const u8 as usize)) else {
+                continue;
+            };
+            view.members.push((key.clone(), member));
+            let node = match key {
+                Value::Number(id) if *id >= 0.0 && *id <= f64::from(u32::MAX) => {
+                    nativeboat_dom::NodeId(*id as u32)
+                }
+                _ => {
+                    view.roots.push(member);
+                    continue;
+                }
+            };
+            if !dom.exists(node) || dom.is_connected(node) {
+                view.roots.push(member);
+                continue;
+            }
+            let root = dom.root_node(node, true).0;
+            let group = match group_by_root.get(&root) {
+                Some(group) => *group,
+                None => {
+                    view.groups.push(Vec::new());
+                    group_by_root.insert(root, view.groups.len() - 1);
+                    view.groups.len() - 1
+                }
+            };
+            view.groups[group].push(member);
+        }
+        let _ = vertices;
+        views.push(view);
+    }
+    views
+}
+
+#[cfg(not(feature = "dom"))]
+fn wrapper_tables(
+    _: &Registry,
+    _: &[Vertex],
+    _: &crate::table::HashMap<usize, usize>,
+) -> Vec<TableView> {
+    Vec::new()
 }
 
 #[cfg(test)]

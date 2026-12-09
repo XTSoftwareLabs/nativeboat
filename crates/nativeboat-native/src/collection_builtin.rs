@@ -96,6 +96,23 @@ impl Data {
         self.entries.len() - self.removed
     }
 
+    /// The live entries, in insertion order.
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (&Value, &Value)> {
+        self.entries
+            .iter()
+            .flatten()
+            .map(|(key, value)| (key, value))
+    }
+
+    /// Removes an entry the collector found garbage; what it held goes into
+    /// `dropped`.
+    pub(crate) fn delete_for_collection(&mut self, key: &Value, dropped: &mut Vec<Value>) {
+        if let Some((key, value)) = self.delete(key) {
+            dropped.push(key);
+            dropped.push(value);
+        }
+    }
+
     fn compact(&mut self) {
         if self.active == 0 && self.removed > self.entries.len() / 2 {
             self.entries.retain(Option::is_some);
@@ -162,6 +179,11 @@ pub struct Collection {
 }
 
 impl Collection {
+    /// The collection's storage.
+    pub(crate) fn storage(&self) -> &Rc<RefCell<Data>> {
+        &self.data
+    }
+
     /// Leads the cycle collector to the collection's storage.
     pub(crate) fn trace(&self, visit: &mut dyn FnMut(crate::gc::Target<'_>)) {
         visit(crate::gc::Target::Entries(&self.data));
