@@ -26,6 +26,12 @@ pub enum Hint {
 
 /// `ToBoolean`.
 #[inline]
+/// The values of a large constant array or object literal, which the
+/// compiler keeps as JSON text rather than code building each value.
+pub fn constant(realm: &mut Realm, json: &str) -> Completion {
+    crate::json_builtin::constant(realm, json)
+}
+
 pub fn to_boolean(value: &Value) -> bool {
     match value {
         Value::Undefined | Value::Null => false,
