@@ -1491,7 +1491,8 @@ pub unsafe extern "system" fn window_event(
             realm.closed_blank_windows.push((window, opener, document));
         }
     }
-    let refused = event == WindowEvent::Close && *prevented.borrow();
+    let refused =
+        event == WindowEvent::Close && (*prevented.borrow() || !page_unloads(realm, window));
     if refused {
         // A window that refuses to close cancels a quit in progress.
         realm.electron_quitting = false;
@@ -1515,6 +1516,38 @@ pub unsafe extern "system" fn window_event(
         }
     }
     !refused
+}
+
+/// As in Electron, a window that may close asks its page's `beforeunload`
+/// next: a page that cancels it keeps the window open unless a
+/// `will-prevent-unload` listener lets it close. Whether it may close.
+#[cfg(feature = "dom")]
+fn page_unloads(realm: &mut Realm, window: usize) -> bool {
+    let Some(ask) = realm.page_before_unload else {
+        return true;
+    };
+    if ask(window) {
+        return true;
+    }
+    let Some((_, contents)) = realm.electron_window_objects(window) else {
+        return true;
+    };
+    let (event_object, allowed) = preventable_event(realm);
+    if let Err(thrown) = emit(
+        realm,
+        &contents,
+        "will-prevent-unload",
+        &[Value::Object(event_object)],
+    ) {
+        realm.host_errors.push(thrown);
+    }
+    *allowed.borrow()
+}
+
+/// Without pages, a window's close asks nothing more.
+#[cfg(not(feature = "dom"))]
+fn page_unloads(_: &mut Realm, _: usize) -> bool {
+    true
 }
 
 /// A window's page changed its title: `page-title-updated` on its web

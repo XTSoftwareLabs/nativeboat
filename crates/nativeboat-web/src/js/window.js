@@ -2189,6 +2189,7 @@ const globals = {
   CompositionEvent,
   ErrorEvent,
   PromiseRejectionEvent,
+  BeforeUnloadEvent,
   SubmitEvent,
   ProgressEvent,
   XMLHttpRequest,
@@ -3233,7 +3234,7 @@ const web = {
 
   // Fires beforeunload; returns whether leaving is allowed.
   beforeUnload() {
-    return fire(currentWindow(), Event, 'beforeunload', { cancelable: true }).allowed;
+    return fire(currentWindow(), BeforeUnloadEvent, 'beforeunload', { cancelable: true }).allowed;
   },
 
   unload() {

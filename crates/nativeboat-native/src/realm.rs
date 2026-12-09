@@ -306,6 +306,10 @@ pub struct Realm {
     /// The preload realms blank windows started, for the host to step.
     #[cfg(feature = "dom")]
     pub(crate) blank_preloads: Vec<(usize, Box<Realm>)>,
+    /// Asks the page a native window shows whether it may unload, as its
+    /// `beforeunload` decides.
+    #[cfg(feature = "dom")]
+    pub(crate) page_before_unload: Option<fn(usize) -> bool>,
     /// What a worker's realm evaluates first, for a page that starts
     /// workers.
     #[cfg(feature = "dom")]
@@ -595,6 +599,13 @@ impl Realm {
             !mine
         });
         ended
+    }
+
+    /// Lets closing windows ask their pages' `beforeunload` with `ask`,
+    /// which is false for a page that cancels it.
+    #[cfg(feature = "dom")]
+    pub fn set_page_before_unload(&mut self, ask: fn(usize) -> bool) {
+        self.page_before_unload = Some(ask);
     }
 
     /// Keeps the preload realm a blank window started.
@@ -1062,6 +1073,8 @@ impl Realm {
             closed_blank_windows: Vec::new(),
             #[cfg(feature = "dom")]
             blank_preloads: Vec::new(),
+            #[cfg(feature = "dom")]
+            page_before_unload: None,
             #[cfg(feature = "dom")]
             worker_scope: None,
             #[cfg(feature = "dom")]
