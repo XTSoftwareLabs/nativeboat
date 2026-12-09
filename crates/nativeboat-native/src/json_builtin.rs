@@ -305,6 +305,18 @@ fn internalize(
     )
 }
 
+/// The values of a constant array or object literal the compiler kept as
+/// JSON text, as the literal makes them.
+pub(crate) fn constant(realm: &mut Realm, json: &str) -> Completion {
+    let text: Vec<u16> = json.encode_utf16().collect();
+    let mut parser = Parser {
+        text: &text,
+        position: 0,
+        depth: 0,
+    };
+    parser.value(realm)
+}
+
 pub(crate) fn parse(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
     let text = ops::to_string(realm, &arg(args, 0))?;
     let mut parser = Parser {

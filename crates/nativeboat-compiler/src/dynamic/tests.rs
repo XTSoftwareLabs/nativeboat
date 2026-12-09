@@ -6512,3 +6512,29 @@ fn top_level_await_suspends_module_bodies_and_dynamic_imports() {
         "main start\nlazy start\nlazy end\nmain got 42 settled\nfor await 1\nfor await 2\nmain end"
     );
 }
+
+/// Large constant literals, as parser tables are, compile to data their
+/// program parses when they run; they make the same values: fresh objects
+/// each time, numbers, strings with escapes, index keys in order, -0.
+#[test]
+fn large_constant_literals_make_the_values_their_code_would() {
+    let output = result(
+        r#"
+        const make = () => ({ table: [{ 3: 1, 1: [2, -0, 1.5e-7], 'a"b\n': 'q\\x' }, { 2: [1, 2, 3, 4, 5, 6], k: true, n: null }],
+          rows: [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]] });
+        const many = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, {x: [1]}, Math.max(1, 2)];
+        const first = make(), second = make();
+        const t = first.table[0];
+        export const result = [
+          first !== second && first.table[0] !== second.table[0],
+          Object.keys(t).join(','), Object.is(t[1][1], -0), t[1][2], t['a"b\n'], first.table[1][2].length,
+          first.table[1].n === null, first.rows[4][1], many[31].x[0], many[32], many.length,
+          Object.getPrototypeOf(t) === Object.prototype && Array.isArray(first.rows),
+        ].join('|');
+    "#,
+    );
+    assert_eq!(
+        output,
+        "true|1,3,a\"b\n|true|1.5e-7|q\\x|6|true|10|1|2|33|true"
+    );
+}

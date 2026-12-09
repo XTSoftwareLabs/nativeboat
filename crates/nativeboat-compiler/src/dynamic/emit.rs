@@ -479,6 +479,140 @@ pub(super) fn call_site_text(callee: &Expression<'_>) -> String {
 }
 
 /// A Rust string literal for Rust text.
+/// How many values a constant array or object literal holds before it
+/// compiles to data its program parses when it runs, rather than to code
+/// building each value: parser tables and the like, whose code would be a
+/// giant function.
+const CONSTANT_LITERAL_VALUES: usize = 16;
+
+/// How many elements an array literal holds before its constant array and
+/// object elements compile to data each.
+const CONSTANT_ELEMENTS: usize = 32;
+
+/// Appends a JSON string for `text`.
+fn json_string(text: &str, out: &mut String) {
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            character if (character as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", character as u32);
+            }
+            character => out.push(character),
+        }
+    }
+    out.push('"');
+}
+
+/// A constant array or object literal, or a value in one, as JSON, which
+/// `JSON.parse` turns into the same values the literal makes: numbers,
+/// strings, booleans, null, and arrays and plain objects of them. Appends
+/// it to `out` and gives how many values it holds; `None` for anything else.
+fn constant_json(expression: &Expression<'_>, out: &mut String) -> Option<usize> {
+    match expression {
+        Expression::NumericLiteral(number) if number.value.is_finite() => {
+            let _ = write!(out, "{}", number.value);
+            Some(1)
+        }
+        Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::UnaryNegation => {
+            match &unary.argument {
+                Expression::NumericLiteral(number) if number.value.is_finite() => {
+                    let _ = write!(out, "{}", -number.value);
+                    Some(1)
+                }
+                _ => None,
+            }
+        }
+        Expression::StringLiteral(text) if !text.lone_surrogates => {
+            json_string(&text.value, out);
+            Some(1)
+        }
+        Expression::BooleanLiteral(boolean) => {
+            out.push_str(if boolean.value { "true" } else { "false" });
+            Some(1)
+        }
+        Expression::NullLiteral(_) => {
+            out.push_str("null");
+            Some(1)
+        }
+        Expression::ArrayExpression(array) => {
+            let mut elements = Vec::new();
+            for element in &array.elements {
+                if matches!(
+                    element,
+                    ArrayExpressionElement::SpreadElement(_) | ArrayExpressionElement::Elision(_)
+                ) {
+                    return None;
+                }
+                elements.push(element.to_expression());
+            }
+            constant_json_list(&elements, out)
+        }
+        Expression::ObjectExpression(object) => constant_object_json(object, out),
+        Expression::ParenthesizedExpression(inner) => constant_json(&inner.expression, out),
+        _ => None,
+    }
+}
+
+/// Constant array elements as a JSON array.
+fn constant_json_list(elements: &[&Expression<'_>], out: &mut String) -> Option<usize> {
+    out.push('[');
+    let mut count = 1;
+    for (index, element) in elements.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        count += constant_json(element, out)?;
+    }
+    out.push(']');
+    Some(count)
+}
+
+/// A constant object literal as a JSON object.
+fn constant_object_json(object: &ObjectExpression<'_>, out: &mut String) -> Option<usize> {
+    out.push('{');
+    let mut count = 1;
+    for (index, property) in object.properties.iter().enumerate() {
+        let ObjectPropertyKind::ObjectProperty(property) = property else {
+            return None;
+        };
+        if property.kind != PropertyKind::Init
+            || property.computed
+            || property.method
+            || property.shorthand
+        {
+            return None;
+        }
+        if index > 0 {
+            out.push(',');
+        }
+        match &property.key {
+            PropertyKey::StaticIdentifier(name) if name.name != "__proto__" => {
+                json_string(&name.name, out);
+            }
+            PropertyKey::StringLiteral(name)
+                if !name.lone_surrogates && name.value != "__proto__" =>
+            {
+                json_string(&name.value, out);
+            }
+            // An array index's key is its decimal digits.
+            PropertyKey::NumericLiteral(number)
+                if number.value >= 0.0
+                    && number.value < 4_294_967_295.0
+                    && number.value.fract() == 0.0 =>
+            {
+                let _ = write!(out, "\"{}\"", number.value as u32);
+            }
+            _ => return None,
+        }
+        out.push(':');
+        count += constant_json(&property.value, out)?;
+    }
+    out.push('}');
+    Some(count)
+}
+
 pub(super) fn rust_str(text: &str) -> String {
     format!("{text:?}")
 }
@@ -2818,6 +2952,14 @@ impl Emitter<'_> {
         code
     }
 
+    /// A constant literal holding at least `least` values, as the call
+    /// making it from data.
+    fn constant_literal(&mut self, expression: &Expression<'_>, least: usize) -> Option<String> {
+        let mut json = String::new();
+        let count = constant_json(expression, &mut json)?;
+        (count >= least).then(|| self.fail(&format!("ops::constant(realm, {})", rust_str(&json))))
+    }
+
     fn array(&mut self, array: &ArrayExpression<'_>) -> String {
         // Without spreads or holes the elements are a list of values.
         if array.elements.iter().all(|element| {
@@ -2826,10 +2968,27 @@ impl Emitter<'_> {
                 ArrayExpressionElement::SpreadElement(_) | ArrayExpressionElement::Elision(_)
             )
         }) {
-            let values = array
+            // A large array of constant values, or constant arrays and
+            // objects among many elements, compile to data.
+            let elements = array
                 .elements
                 .iter()
-                .map(|element| self.expression(element.to_expression()))
+                .map(ArrayExpressionElement::to_expression)
+                .collect::<Vec<_>>();
+            let mut whole = String::new();
+            if let Some(count) = constant_json_list(&elements, &mut whole)
+                && count >= CONSTANT_LITERAL_VALUES
+            {
+                return self.fail(&format!("ops::constant(realm, {})", rust_str(&whole)));
+            }
+            let many = elements.len() >= CONSTANT_ELEMENTS;
+            let values = elements
+                .iter()
+                .map(|element| {
+                    many.then(|| self.constant_literal(element, 2))
+                        .flatten()
+                        .unwrap_or_else(|| self.expression(element))
+                })
                 .collect::<Vec<_>>();
             return format!(
                 "{{ let __elements = vec![{}]; Value::Object(realm.array(__elements)) }}",
@@ -2874,6 +3033,12 @@ impl Emitter<'_> {
     }
 
     fn object(&mut self, object: &ObjectExpression<'_>) -> String {
+        let mut whole = String::new();
+        if let Some(count) = constant_object_json(object, &mut whole)
+            && count >= CONSTANT_LITERAL_VALUES
+        {
+            return self.fail(&format!("ops::constant(realm, {})", rust_str(&whole)));
+        }
         // The literal's own properties are room enough for most.
         let mut code = match object.properties.len() {
             0 => String::from("{ let __target = realm.object(); "),
