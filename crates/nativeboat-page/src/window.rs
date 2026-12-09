@@ -53,6 +53,8 @@ pub struct PageWindow {
     dumped: Cell<Option<((u64, u64), f64)>>,
     /// When memory was last reported, with `NATIVEBOAT_TRACE_MEMORY` set.
     memory_reported: Cell<Option<f64>>,
+    /// The viewport the page last learned of from rendering.
+    rendered_viewport: Cell<Option<(f32, f32)>>,
     /// The frames the page's `<iframe>` elements show, each in a window of
     /// its own inside this one.
     frames: RefCell<Vec<(NodeId, Rc<PageWindow>)>>,
@@ -407,6 +409,7 @@ impl PageWindow {
             ))
             .map(|path| path.to_rust_lossy()),
             dumped: Cell::new(None),
+            rendered_viewport: Cell::new(None),
             memory_reported: Cell::new(
                 nativeboat_native::platform::environment_value(&nativeboat_native::JsStr::from(
                     "NATIVEBOAT_TRACE_MEMORY",
@@ -560,6 +563,17 @@ impl PageWindow {
         let size = self.size();
         if size[0] > 0.0 && size[1] > 0.0 {
             self.page.set_viewport(size[0], size[1]);
+            // A zoom changes the viewport in CSS pixels while the window
+            // keeps its size: the page learns of it from `resize`, as in
+            // Chromium, as VS Code lays its workbench out again.
+            let viewport = (size[0], size[1]);
+            let before = self.rendered_viewport.replace(Some(viewport));
+            if before.is_some_and(|before| before != viewport) && !self.busy.get() {
+                self.busy.set(true);
+                self.call("resize", &[]);
+                self.busy.set(false);
+                self.flush();
+            }
         }
         self.page.set_scrollbar_room((size[2], size[3]));
         self.page.refresh_spelling();
@@ -1154,6 +1168,8 @@ impl PageWindow {
                 if before != (*width, *height) {
                     self.call("resize", &[]);
                 }
+                // The next rendering takes this size as the one it knew.
+                self.rendered_viewport.set(None);
                 false
             }
             // Files dragged from Explorer: their paths while they hover,
