@@ -3243,6 +3243,12 @@ const web = {
     fire(view, Event, 'unload');
   },
 
+  // What the prelude keeps for nodes and targets, as the memory trace
+  // reports it.
+  memoryStats() {
+    return `wrappers ${wrappers.size}, listener targets ${listeners.size}, observers ${observers.size}`;
+  },
+
   // The native window of the blank window showing a document closed.
   blankClosed(id) {
     blankClosed(id, true);

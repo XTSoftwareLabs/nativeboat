@@ -21,6 +21,7 @@ read when the program starts.
 | Variable | Reports |
 | --- | --- |
 | `NATIVEBOAT_TRACE_INPUT` | Pointer, key and text input a page receives, its targets, and whether the page cancelled it; range rectangles scripts read, with the boxes around them. |
+| `NATIVEBOAT_TRACE_MEMORY` | Every ten seconds while a page renders: how many JavaScript objects are alive, how many nodes the page's tree made, and how many node wrappers, listener targets and observers the page keeps. |
 | `NATIVEBOAT_TRACE_LAYOUT` | Time spent on style (with elements styled and matches and styles reused), layout (boxes built and reused) and scene building. |
 | `NATIVEBOAT_TRACE_PAINT` | Each painted area of each surface, the time rendering it and copying it to the window. |
 | `NATIVEBOAT_TRACE_FRAMES` | Each frame an `<iframe>` starts: its URL and the compiled document it shows, or that the build compiled none for it; each service worker registered, with its scope, and the states it reaches. |

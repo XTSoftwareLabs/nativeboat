@@ -542,6 +542,11 @@ impl Dom {
         }
     }
 
+    /// How many nodes the tree ever made, which it keeps.
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
     /// The current document: [`Dom::DOCUMENT`], unless a page showing
     /// another document of the tree switched to that one.
     pub fn document(&self) -> NodeId {

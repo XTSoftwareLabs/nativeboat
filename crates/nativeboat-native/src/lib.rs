@@ -157,7 +157,8 @@ pub use encoding::base64_encode;
 pub use event_loop::HostWait;
 pub use function::with_source_text;
 pub use object::{
-    ArrayData, Descriptor, Key, Kind, Object, Property, Slot, WeakObject, Wrapped, same_value,
+    ArrayData, Descriptor, Key, Kind, Object, Property, Slot, WeakObject, Wrapped, live_objects,
+    same_value,
 };
 pub use realm::{ErrorKind, Realm};
 pub use regexp_builtin::literal as regexp_literal;
