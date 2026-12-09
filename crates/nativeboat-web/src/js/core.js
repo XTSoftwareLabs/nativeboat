@@ -9,6 +9,9 @@ const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 const global = globalThis;
 const wrappers = new Map();
+// The runtime keeps of the wrappers only those a script could still reach:
+// of nodes in a document, or of detached trees a script holds a node of.
+if (typeof native.wrapperTable === 'function') native.wrapperTable(wrappers);
 // The shadow roots attached so far, by id; until there is one, events and
 // focus need no retargeting.
 const shadowRootIds = [];

@@ -103,6 +103,34 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         self.len == 0
     }
 
+    /// The entries, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.slots
+            .iter()
+            .flatten()
+            .map(|(_, key, value)| (key, value))
+    }
+
+    /// The keys, in no particular order.
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.iter().map(|(key, _)| key)
+    }
+
+    /// The values, in no particular order.
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.iter().map(|(_, value)| value)
+    }
+
+    /// Removes every entry, giving them back in no particular order.
+    pub fn drain(&mut self) -> impl Iterator<Item = (K, V)> {
+        self.len = 0;
+        self.shift = 64;
+        core::mem::take(&mut self.slots)
+            .into_iter()
+            .flatten()
+            .map(|(_, key, value)| (key, value))
+    }
+
     /// The value for `key`.
     pub fn get(&self, key: &K) -> Option<&V> {
         if self.len == 0 {

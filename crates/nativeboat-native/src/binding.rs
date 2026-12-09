@@ -17,7 +17,9 @@ pub type Binding = Rc<RefCell<Option<Value>>>;
 
 /// A binding, initialized (`var`, parameters) or not yet (`let`, `const`).
 pub fn new(initial: Option<Value>) -> Binding {
-    Rc::new(RefCell::new(initial))
+    let binding = Rc::new(RefCell::new(initial));
+    crate::gc::register_cell(&binding);
+    binding
 }
 
 /// Reads a binding; before initialization this is a ReferenceError.

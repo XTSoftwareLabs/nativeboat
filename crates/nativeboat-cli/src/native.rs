@@ -1700,6 +1700,7 @@ native_sources!(
     "fs_binding/stat_watcher.rs",
     "fs_event_binding.rs",
     "function.rs",
+    "gc.rs",
     "global_number.rs",
     "global_uri.rs",
     "http_binding.rs",
@@ -5037,6 +5038,8 @@ fn application_source(
         if run_host {
             format!(
                 "if status == 0 {{ ::nativeboat_native::app_host::set_menu_command_handler((&mut realm as *mut Realm).cast(), Some(::nativeboat_native::electron_menu::dispatch_menu_command)); {}::nativeboat_native::app_host::set_window_event_handler((&mut realm as *mut Realm).cast(), Some(::nativeboat_native::electron_window::window_event)); ::nativeboat_native::app_host::set_notify_handler((&mut realm as *mut Realm).cast(), Some(::nativeboat_native::electron_notify::notify_event)); {}let host = ::nativeboat_native::app_host::run_host_loop(|| {{ let mut signals = ::alloc::vec::Vec::new(); let mut wait = realm.step_host()?; _nativeboat_open_windows!(); if status != 0 {{ return Err(status); }} {} {} // Another realm may have queued jobs here after this one's step.
+ // Garbage cycles go between steps, while no script runs.
+ ::nativeboat_native::gc::collect_when_due();
  // Realms call each other: one may have scheduled work in another after that one's step.
  let wake = [realm.next_wake()].into_iter().chain(_nativeboat_preload_realms.iter().map(|(_, preload)| preload.next_wake())){}.flatten().min(); wait.delay = match (wait.delay, wake) {{ (Some(delay), Some(wake)) => Some(delay.min(wake)), (delay, wake) => delay.or(wake) }};
  let busy = realm.has_queued_jobs() || realm.has_pending_electron_windows() || _nativeboat_preload_realms.iter().any(|(window, preload)| preload.has_queued_jobs() || realm.has_electron_messages(*window)){}; signals.extend(wait.signal); // Electron runs until it quits; with no window and nothing pending nothing could make it quit.

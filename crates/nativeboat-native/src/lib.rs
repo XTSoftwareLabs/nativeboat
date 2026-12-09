@@ -83,6 +83,7 @@ mod fs_event_binding;
 /// Native Windows filesystem operations; Node's source binding follows.
 pub mod fs_win;
 mod function;
+pub mod gc;
 mod global_number;
 mod global_uri;
 mod http_binding;
