@@ -49,6 +49,57 @@ impl Target<'_> {
     }
 }
 
+/// A reference a compiled closure holds, which its function object records
+/// weakly so the collector can count it: the closure holds exactly one
+/// strong reference to each.
+pub enum Edge {
+    /// A captured variable.
+    Cell(Weak<CellData>),
+    /// A captured object, such as `this`.
+    Object(Weak<RefCell<ObjectData>>),
+}
+
+/// What a closure may capture that the collector follows.
+pub trait Traced {
+    /// The edge to it, if it is a cell or an object.
+    fn edge(&self) -> Option<Edge>;
+}
+
+impl Traced for Rc<CellData> {
+    fn edge(&self) -> Option<Edge> {
+        Some(Edge::Cell(Rc::downgrade(self)))
+    }
+}
+
+impl Traced for crate::object::Object {
+    fn edge(&self) -> Option<Edge> {
+        Some(Edge::Object(Rc::downgrade(&self.0)))
+    }
+}
+
+impl Traced for Value {
+    fn edge(&self) -> Option<Edge> {
+        match self {
+            Value::Object(object) => object.edge(),
+            _ => None,
+        }
+    }
+}
+
+/// The edge to a captured variable or value, as compiled code records it
+/// before its closure takes the value.
+pub fn edge<T: Traced + ?Sized>(captured: &T) -> Option<Edge> {
+    captured.edge()
+}
+
+/// Records what the closure of the compiled function `function` captured.
+pub fn captured(function: &crate::object::Object, edges: &mut [Option<Edge>]) {
+    let edges: Vec<Edge> = edges.iter_mut().filter_map(Option::take).collect();
+    if !edges.is_empty() {
+        function.data_mut().set_captured(edges.into_boxed_slice());
+    }
+}
+
 /// A traced node, held for the length of a collection.
 enum Vertex {
     Object(Rc<RefCell<ObjectData>>),

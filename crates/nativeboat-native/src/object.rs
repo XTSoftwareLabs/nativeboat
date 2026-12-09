@@ -467,6 +467,8 @@ pub struct ObjectData {
     /// Private class elements, keyed by their class's private names. They are
     /// invisible to property operations and reflection.
     private: Vec<(Symbol, Property)>,
+    /// What a compiled function's closure captured, for the cycle collector.
+    captured: Option<alloc::boxed::Box<[crate::gc::Edge]>>,
 }
 
 /// How many objects are alive, as `NATIVEBOAT_TRACE_MEMORY` reports.
@@ -515,6 +517,20 @@ impl ObjectData {
         for binding in self.mapped_arguments.values() {
             visit(Target::Cell(binding));
         }
+        for edge in self.captured.iter().flatten() {
+            match edge {
+                crate::gc::Edge::Cell(cell) => {
+                    if let Some(cell) = cell.upgrade() {
+                        visit(Target::Cell(&cell));
+                    }
+                }
+                crate::gc::Edge::Object(object) => {
+                    if let Some(object) = object.upgrade() {
+                        visit(Target::Object(&object));
+                    }
+                }
+            }
+        }
         match &self.kind {
             Kind::Array(array) => {
                 for element in array.elements.iter().flatten() {
@@ -526,6 +542,11 @@ impl ObjectData {
             Kind::Collection(collection) => collection.trace(visit),
             _ => {}
         }
+    }
+
+    /// Records what a compiled function's closure captured.
+    pub(crate) fn set_captured(&mut self, edges: alloc::boxed::Box<[crate::gc::Edge]>) {
+        self.captured = Some(edges);
     }
 
     /// Drops what the object holds, as the cycle collector does to garbage;
@@ -551,6 +572,7 @@ impl ObjectData {
             }
         }
         self.mapped_arguments.drain().for_each(drop);
+        self.captured = None;
         let kind = core::mem::replace(&mut self.kind, Kind::Ordinary);
         if let Kind::Array(array) = kind {
             dropped.extend(array.elements.into_iter().flatten());
@@ -762,6 +784,7 @@ impl Object {
             properties: Properties::with_capacity(properties),
             mapped_arguments: HashMap::new(),
             private: Vec::new(),
+            captured: None,
         }));
         crate::gc::register_object(&object);
         Object(object)

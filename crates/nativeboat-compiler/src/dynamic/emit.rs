@@ -1823,6 +1823,57 @@ impl Emitter<'_> {
         captures
     }
 
+    /// What a closure for `scope` captures that the cycle collector follows:
+    /// captured variables' cells and `this`, `new.target`, home objects and
+    /// arguments objects, each once.
+    fn traced_captures(&self, scope: ScopeId, home: bool) -> Vec<String> {
+        let mut names = Vec::new();
+        let cells = self.analysis.own_names.get(&scope).into_iter();
+        for symbol in cells.chain(self.analysis.free.get(&scope).into_iter().flatten()) {
+            names.push(format!("c{}", symbol.index()));
+        }
+        for owner in self.analysis.this.get(&scope).into_iter().flatten() {
+            names.push(format!("this{}", owner.index()));
+            if self.homes.contains(owner) {
+                names.push(format!("home{}", owner.index()));
+            }
+            if self.constructors.contains_key(owner) || self.function_targets.contains(owner) {
+                names.push(format!("target{}", owner.index()));
+            }
+        }
+        for owner in self.analysis.arguments.get(&scope).into_iter().flatten() {
+            names.push(format!("a{}", owner.index()));
+        }
+        if home {
+            names.push(format!("home{}", scope.index()));
+        }
+        let mut seen = HashSet::new();
+        names.retain(|name| seen.insert(name.clone()));
+        names
+    }
+
+    /// The statement recording `names`' edges before a closure takes them,
+    /// and the one, at the start of the closure, that makes it take each.
+    fn capture_records(names: &[String]) -> (String, String) {
+        if names.is_empty() {
+            return (String::new(), String::new());
+        }
+        let edges = names
+            .iter()
+            .map(|name| format!("::nativeboat_native::gc::edge(&{name})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let taken = names
+            .iter()
+            .map(|name| format!("&{name}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        (
+            format!("let mut __edges = [{edges}];\n"),
+            format!("let _ = ({taken},);\n"),
+        )
+    }
+
     /// In a module split into parts, what a closure for `scope` captures, as
     /// the names and types of the parameters of the Rust function its body
     /// becomes. Closures capturing class state stay closures.
@@ -1889,10 +1940,22 @@ impl Emitter<'_> {
             .map(|(name, _)| format!(", &{name}"))
             .collect::<String>();
         let allow = "#[allow(unused_mut, unused_variables, unused_assignments, unused_labels, unreachable_code, unused_braces, unused_parens, non_snake_case, clippy::all)]";
+        // The closure passes each parameter on, so it holds each once.
+        let traced: Vec<String> = parameters
+            .iter()
+            .filter(|(_, kind)| matches!(*kind, "binding::Binding" | "Value"))
+            .map(|(name, _)| name.clone())
+            .collect();
+        let (record, _) = Self::capture_records(&traced);
+        let register = if traced.is_empty() {
+            ""
+        } else {
+            "::nativeboat_native::gc::captured(&__function, &mut __edges);\n"
+        };
         let _ = write!(
             self.functions,
             "\n{allow}\npub fn {function}(realm: &mut Realm, this: Value, args: &[Value]{declared}) -> {returns} {{\n{body}\n}}\n\
-             {allow}\npub fn {maker}(realm: &mut Realm{declared}) -> Value {{\n{captures}Value::Object({make}move |realm: &mut Realm, this: Value, args: &[Value]| -> {returns} {{ {function}(realm, this, args{passed}) }}))\n}}\n"
+             {allow}\npub fn {maker}(realm: &mut Realm{declared}) -> Value {{\n{captures}{record}let __function = {make}move |realm: &mut Realm, this: Value, args: &[Value]| -> {returns} {{ {function}(realm, this, args{passed}) }});\n{register}Value::Object(__function)\n}}\n"
         );
         if let Some(limit) = self.part_bytes
             && self.functions.len() + self.statics.len() >= limit
@@ -1988,12 +2051,22 @@ impl Emitter<'_> {
                 &format!("{sloppy_this}{head}{code}{result}"),
             );
         }
+        // The cycle collector follows what the closure captures: the
+        // function records each before the closure takes it, and the
+        // closure takes each, used or not, so it holds each exactly once.
+        let traced = self.traced_captures(scope, home.is_some());
+        let (record, taken) = Self::capture_records(&traced);
+        let register = if traced.is_empty() {
+            ""
+        } else {
+            "::nativeboat_native::gc::captured(&__function, &mut __edges);\n"
+        };
         // Generator and async bodies run as coroutines after the parameters
         // are bound at call time.
         let maker = match callable {
             Callable::Normal => {
                 return format!(
-                    "{{\n{captures}Value::Object(realm.function({name}, {length}, {constructor}, move |realm: &mut Realm, this: Value, args: &[Value]| -> ::nativeboat_native::Completion {{\n{sloppy_this}{head}{code}{result}\n}}))\n}}"
+                    "{{\n{captures}{record}let __function = realm.function({name}, {length}, {constructor}, move |realm: &mut Realm, this: Value, args: &[Value]| -> ::nativeboat_native::Completion {{\n{taken}{sloppy_this}{head}{code}{result}\n}});\n{register}Value::Object(__function)\n}}"
                 );
             }
             Callable::Generator => "generator_function",
@@ -2012,7 +2085,7 @@ impl Emitter<'_> {
             );
         }
         format!(
-            "{{\n{captures}Value::Object(::nativeboat_native::coroutine::{maker}(realm, {name}, {length}, move |realm: &mut Realm, this: Value, args: &[Value]| -> Result<::nativeboat_native::coroutine::Body, Thrown> {{\n{sloppy_this}{head}{recaptured}Ok(::alloc::boxed::Box::new(move |realm: &mut Realm| -> ::nativeboat_native::Completion {{\n{code}{result}\n}}))\n}}))\n}}"
+            "{{\n{captures}{record}let __function = ::nativeboat_native::coroutine::{maker}(realm, {name}, {length}, move |realm: &mut Realm, this: Value, args: &[Value]| -> Result<::nativeboat_native::coroutine::Body, Thrown> {{\n{taken}{sloppy_this}{head}{recaptured}Ok(::alloc::boxed::Box::new(move |realm: &mut Realm| -> ::nativeboat_native::Completion {{\n{code}{result}\n}}))\n}});\n{register}Value::Object(__function)\n}}"
         )
     }
 
