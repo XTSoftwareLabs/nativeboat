@@ -82,6 +82,14 @@ impl Traced for crate::object::Object {
     }
 }
 
+/// A class's frame, which a method captures as its home: not followed, so
+/// what it holds counts as held from outside.
+impl Traced for Rc<crate::class::Frame> {
+    fn edge(&self) -> Option<Edge> {
+        None
+    }
+}
+
 impl Traced for Value {
     fn edge(&self) -> Option<Edge> {
         match self {
