@@ -513,7 +513,7 @@ class IDBOpenDBRequest extends IDBRequest {}
 defineHandlers(IDBOpenDBRequest.prototype, ['blocked', 'upgradeneeded']);
 const makeRequest = (prototype, source, transaction) => {
   const request = Object.create(prototype);
-  adopt(native.createTarget(), request);
+
   hidden(request, IDB, { source, transaction, readyState: 'pending', result: undefined, error: null });
   return request;
 };
@@ -596,7 +596,7 @@ const running = [];
 const makeTransaction = (connection, scope, mode, durability) => {
   const database = idbState(connection).database;
   const transaction = Object.create(IDBTransaction.prototype);
-  adopt(native.createTarget(), transaction);
+
   const state = {
     connection,
     database,
@@ -1357,7 +1357,7 @@ defineHandlers(IDBDatabase.prototype, ['abort', 'close', 'error', 'versionchange
 
 const makeConnection = (database) => {
   const connection = Object.create(IDBDatabase.prototype);
-  adopt(native.createTarget(), connection);
+
   hidden(connection, IDB, { database, version: database.version, names: [...database.stores.keys()], closePending: false, upgrade: null });
   database.connections.add(connection);
   return connection;

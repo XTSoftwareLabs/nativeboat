@@ -626,6 +626,14 @@ const cancelIdleCallback = (handle) => clearTimeout(handle);
 // Media queries and computed styles. --------------------------------------------
 
 const mediaLists = new Set();
+// The media query lists the page keeps, for their change events.
+const keptMediaLists = function* () {
+  for (const kept of mediaLists) {
+    const list = kept.deref();
+    if (list) yield list;
+    else mediaLists.delete(kept);
+  }
+};
 class MediaQueryList extends EventTarget {
   constructor() {
     illegal();
@@ -646,10 +654,10 @@ class MediaQueryList extends EventTarget {
 defineHandlers(MediaQueryList.prototype, ['change']);
 const matchMedia = (query) => {
   const list = Object.create(MediaQueryList.prototype);
-  adopt(native.createTarget(), list);
+
   hidden(list, 'media', String(query));
   hidden(list, '_last', list.matches);
-  mediaLists.add(list);
+  mediaLists.add(new WeakRef(list));
   return list;
 };
 const getComputedStyle = (element) => computedStyle(element);
@@ -1068,7 +1076,7 @@ const { crypto } = globalThis;
 // `start()` or setting `onmessage` starts it.
 const PORT = Symbol('nativeboat.port');
 const makePort = () => {
-  const port = adopt(native.createTarget(), Object.create(MessagePort.prototype));
+  const port = Object.create(MessagePort.prototype);
   hidden(port, PORT, { other: null, handle: null, queue: [], started: false, closed: false, draining: false });
   return port;
 };
@@ -1734,7 +1742,7 @@ class FontFace {
   }
 }
 const fonts = Object.create(EventTarget.prototype);
-adopt(native.createTarget(), fonts);
+
 Object.assign(fonts, {
   status: 'loaded',
   ready: Promise.resolve(fonts),
@@ -3156,7 +3164,7 @@ const web = {
     const view = currentWindow();
     if (view === global) fire(visualViewport, Event, 'resize');
     fire(view, Event, 'resize');
-    for (const list of mediaLists) {
+    for (const list of keptMediaLists()) {
       const matches = list.matches;
       if (matches !== list._last) {
         list._last = matches;
@@ -3246,7 +3254,7 @@ const web = {
   // What the prelude keeps for nodes and targets, as the memory trace
   // reports it.
   memoryStats() {
-    return `wrappers ${wrappers.size}, listener targets ${listeners.size}, observers ${observers.size}`;
+    return `wrappers ${wrappers.size}, observers ${observers.size}, media lists ${mediaLists.size}`;
   },
 
   // The native window of the blank window showing a document closed.
