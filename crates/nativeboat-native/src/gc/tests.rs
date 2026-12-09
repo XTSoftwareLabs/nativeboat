@@ -120,3 +120,25 @@ fn cycles_through_map_entries_are_freed() {
     assert!(weak.iter().all(|weak| !weak.alive()));
     drop(realm);
 }
+
+#[test]
+fn cycles_through_promise_results_are_freed() {
+    let mut realm = Realm::new();
+    let global = Value::Object(realm.global_object());
+    let constructor = ops::get_named(&mut realm, &global, "Promise").unwrap();
+    let resolve = ops::get_named(&mut realm, &constructor, "resolve").unwrap();
+    let result = object();
+    let promise = ops::call(
+        &mut realm,
+        &resolve,
+        constructor.clone(),
+        &[Value::Object(result.clone())],
+    )
+    .unwrap();
+    link(&result, "promise", promise.as_object().unwrap());
+    let weak = [promise.as_object().unwrap().downgrade(), result.downgrade()];
+    drop((promise, result, resolve));
+    collect();
+    assert!(weak.iter().all(|weak| !weak.alive()));
+    drop(realm);
+}
