@@ -380,17 +380,19 @@ class DataTransfer {
   setDragImage() {}
 }
 
-// Listener lists by target id and event type.
-const listeners = new Map();
+// Each target keeps its listener lists, by event type, so they go when the
+// target does.
+const LISTENERS = Symbol('listeners');
+const listenerTypes = (target) => (own(target, LISTENERS) ? target[LISTENERS] : undefined);
 
 const flatten = (options) =>
   typeof options === 'object' && options !== null
     ? { capture: !!options.capture, once: !!options.once, passive: !!options.passive, signal: options.signal }
     : { capture: !!options, once: false, passive: false, signal: undefined };
 
-const listenersOf = (id, type) => {
-  let types = listeners.get(id);
-  if (!types) listeners.set(id, (types = new Map()));
+const listenersOf = (target, type) => {
+  let types = listenerTypes(target);
+  if (!types) hidden(target, LISTENERS, (types = new Map()));
   let list = types.get(type);
   if (!list) types.set(type, (list = []));
   return list;
@@ -400,7 +402,7 @@ const addListener = (target, type, callback, options) => {
   if (callback === null || callback === undefined) return;
   const { capture, once, passive, signal } = flatten(options);
   if (signal && signal.aborted) return;
-  const list = listenersOf(idOf(target), String(type));
+  const list = listenersOf(target, String(type));
   if (list.some((entry) => entry.callback === callback && entry.capture === capture)) return;
   const entry = { callback, capture, once, passive, removed: false };
   list.push(entry);
@@ -413,7 +415,7 @@ const keptListeners = new WeakSet();
 // `document.open()` erases the document's and its window's listeners and
 // event handlers.
 const eraseListeners = (target) => {
-  const types = listeners.get(idOf(target));
+  const types = listenerTypes(target);
   if (types) {
     for (const [type, list] of types) {
       const kept = list.filter((entry) => keptListeners.has(entry.callback));
@@ -426,13 +428,14 @@ const eraseListeners = (target) => {
 
 const removeListener = (target, type, callback, options) => {
   const { capture } = flatten(options);
-  const types = listeners.get(idOf(target));
+  const types = listenerTypes(target);
   const list = types && types.get(String(type));
   if (!list) return;
   const index = list.findIndex((entry) => entry.callback === callback && entry.capture === capture);
   if (index >= 0) {
     list[index].removed = true;
     list.splice(index, 1);
+    if (list.length === 0) types.delete(String(type));
   }
 };
 
@@ -467,7 +470,7 @@ const listenerErrors = () => thrownByListeners;
 
 const invoke = (target, event, phase, capture) => {
   const state = event[STATE];
-  const types = listeners.get(idOf(target));
+  const types = listenerTypes(target);
   const list = types && types.get(state.type);
   if (!list || list.length === 0) return;
   state.currentTarget = target;
@@ -546,9 +549,7 @@ const fire = (target, constructor, type, init = {}, legacy = undefined) => {
 };
 
 class EventTarget {
-  constructor() {
-    adopt(native.createTarget(), this);
-  }
+  constructor() {}
 
   addEventListener(type, callback, options) {
     addListener(this, type, callback, options);
@@ -661,7 +662,6 @@ defineHandlers(AbortSignal.prototype, ['abort']);
 class AbortController {
   constructor() {
     const signal = Object.create(AbortSignal.prototype);
-    adopt(native.createTarget(), signal);
     hidden(signal, '_aborted', false);
     hidden(signal, '_reason', undefined);
     hidden(this, '_signal', signal);
