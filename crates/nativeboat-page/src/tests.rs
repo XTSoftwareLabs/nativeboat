@@ -1110,7 +1110,7 @@ fn page_natives_ask_the_page_showing_each_document() {
     call(&mut realm, "useDocument", &[Value::Null]);
     let viewport = call(&mut realm, "viewport", &[]);
     assert_eq!(number(&mut realm, &viewport, 0), 800.0);
-    realm.hide_document_page(other);
+    realm.hide_document_page(other.0);
     let bounds = call(&mut realm, "rect", &[Value::Number(f64::from(panel.0))]);
     assert!(matches!(bounds, Value::Null));
 }

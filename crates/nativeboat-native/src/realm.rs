@@ -9,6 +9,8 @@ use crate::string::JsStr;
 use crate::symbol::WellKnown;
 use crate::table::HashMap;
 use crate::value::{Completion, Thrown, Value};
+#[cfg(feature = "dom")]
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
 use core::cell::RefCell;
@@ -290,6 +292,20 @@ pub struct Realm {
     /// The pages that show the documents of a renderer page's tree.
     #[cfg(feature = "dom")]
     pub(crate) web_pages: Option<Rc<crate::web::pages::Pages>>,
+    /// Makes the page and preload of a window a page opened blank.
+    #[cfg(feature = "dom")]
+    pub(crate) blank_window: Option<crate::electron_window::BlankWindow>,
+    /// Windows pages opened blank: the window, its opener's realm and the
+    /// document of the opener's tree it shows.
+    #[cfg(feature = "dom")]
+    pub(crate) blank_windows: Vec<(usize, usize, u32)>,
+    /// Blank windows that closed: the window, its opener's realm and the
+    /// document it showed, for the host to tell the openers.
+    #[cfg(feature = "dom")]
+    pub(crate) closed_blank_windows: Vec<(usize, usize, u32)>,
+    /// The preload realms blank windows started, for the host to step.
+    #[cfg(feature = "dom")]
+    pub(crate) blank_preloads: Vec<(usize, Box<Realm>)>,
     /// What a worker's realm evaluates first, for a page that starts
     /// workers.
     #[cfg(feature = "dom")]
@@ -539,6 +555,59 @@ impl Realm {
     /// The pages windows are about to load, still queued.
     pub fn peek_electron_window_loads(&self) -> Vec<(usize, String)> {
         self.electron_window_loads.clone()
+    }
+
+    /// Takes the preload a window asked for, which its host would start
+    /// later, to start it now.
+    #[cfg(feature = "dom")]
+    pub(crate) fn take_electron_window_preload(&mut self, window: usize) -> Option<String> {
+        let index = self
+            .electron_window_preloads
+            .iter()
+            .position(|(known, _)| *known == window)?;
+        Some(self.electron_window_preloads.remove(index).1)
+    }
+
+    /// Lets pages of this main realm open blank windows, whose page and
+    /// preload `make` starts.
+    #[cfg(feature = "dom")]
+    pub fn set_blank_windows(&mut self, make: crate::electron_window::BlankWindow) {
+        self.blank_window = Some(make);
+    }
+
+    /// The preload realms blank windows started since the last call, by
+    /// window, for the host to step with the others.
+    #[cfg(feature = "dom")]
+    pub fn take_blank_preloads(&mut self) -> Vec<(usize, Box<Realm>)> {
+        core::mem::take(&mut self.blank_preloads)
+    }
+
+    /// Ends the blank windows the page whose realm is `opener` opened, as
+    /// that realm ends: the windows, for the host to close.
+    #[cfg(feature = "dom")]
+    pub fn end_blank_windows(&mut self, opener: usize) -> Vec<usize> {
+        let mut ended = Vec::new();
+        self.blank_windows.retain(|(window, known, _)| {
+            let mine = *known == opener;
+            if mine {
+                ended.push(*window);
+            }
+            !mine
+        });
+        ended
+    }
+
+    /// Keeps the preload realm a blank window started.
+    #[cfg(feature = "dom")]
+    pub fn adopt_blank_preload(&mut self, window: usize, preload: Box<Realm>) {
+        self.blank_preloads.push((window, preload));
+    }
+
+    /// The blank windows that closed since the last call: the window, its
+    /// opener's realm and the document it showed.
+    #[cfg(feature = "dom")]
+    pub fn take_closed_blank_windows(&mut self) -> Vec<(usize, usize, u32)> {
+        core::mem::take(&mut self.closed_blank_windows)
     }
 
     pub fn take_electron_window_preloads(&mut self) -> Vec<(usize, String)> {
@@ -985,6 +1054,14 @@ impl Realm {
             web_host: None,
             #[cfg(feature = "dom")]
             web_pages: None,
+            #[cfg(feature = "dom")]
+            blank_window: None,
+            #[cfg(feature = "dom")]
+            blank_windows: Vec::new(),
+            #[cfg(feature = "dom")]
+            closed_blank_windows: Vec::new(),
+            #[cfg(feature = "dom")]
+            blank_preloads: Vec::new(),
             #[cfg(feature = "dom")]
             worker_scope: None,
             #[cfg(feature = "dom")]

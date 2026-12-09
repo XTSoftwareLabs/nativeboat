@@ -41,6 +41,34 @@ pub unsafe fn expose(preload: *mut Realm, page: *mut Realm) {
     }
 }
 
+/// Exposes a preload's `exposeInMainWorld` values on `window`, an object
+/// of the page's realm that stands for another window of it, as a window
+/// the page opened blank whose preload ran.
+///
+/// # Safety
+///
+/// As [`expose`].
+pub unsafe fn expose_onto(preload: *mut Realm, page: *mut Realm, window: &Object) {
+    // SAFETY: the caller keeps both realms alive and unaliased.
+    let exports = unsafe { (*preload).electron_bridge_exports.clone() };
+    for (name, value) in exports {
+        // SAFETY: as above.
+        match unsafe { copy(preload, page, &value, &mut Vec::new()) } {
+            Ok(value) => {
+                window.define(
+                    Key::from_js(&crate::JsStr::from(name.as_str())),
+                    Property::hidden(value),
+                );
+            }
+            Err(_) => {
+                crate::platform::write_stderr(&format!(
+                    "nativeboat: contextBridge could not expose '{name}' to the window\n"
+                ));
+            }
+        }
+    }
+}
+
 /// A value of `from` as `to` sees it.
 ///
 /// # Safety

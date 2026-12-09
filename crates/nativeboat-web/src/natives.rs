@@ -657,7 +657,20 @@ pub(crate) const DOM: &[(&str, DomOp)] = &[
         let found = dom.borrow().get_elements_by_class_name(root, &names);
         Ok(ids(found, context))
     }),
-    ("focused", |dom, _, _| Ok(id(dom.borrow().focused()))),
+    ("focused", |dom, args, _| {
+        Ok(id(match optional_node(dom, args, 0)? {
+            Some(root) => dom.borrow().focused_in(root),
+            None => dom.borrow().focused(),
+        }))
+    }),
+    ("currentDocument", |dom, _, _| {
+        Ok(JsValue::from(dom.borrow().document().0))
+    }),
+    ("showDocument", |dom, args, _| {
+        let root = node(dom, args, 0)?;
+        dom.borrow_mut().show_document(root, flag(args, 1));
+        Ok(JsValue::undefined())
+    }),
     ("tracing", |_, _, _| Ok(JsValue::from(false))),
     ("dumpTarget", |_, _, _| Ok(JsValue::null())),
     ("writeDump", |_, _, _| Ok(JsValue::undefined())),
@@ -776,18 +789,28 @@ pub(crate) const DOM: &[(&str, DomOp)] = &[
             .collect();
         Ok(JsArray::from_iter(pending, context).into())
     }),
-    ("documentElement", |dom, _, _| {
-        Ok(id(dom.borrow().document_element()))
+    ("documentElement", |dom, args, _| {
+        let root = optional_node(dom, args, 0)?.unwrap_or(Dom::DOCUMENT);
+        Ok(id(dom.borrow().child_elements(root).into_iter().next()))
     }),
     ("htmlChild", |dom, args, context| {
         let name = text(args, 0, context)?;
-        Ok(id(dom.borrow().html_child(&name)))
+        let root = optional_node(dom, args, 1)?.unwrap_or(Dom::DOCUMENT);
+        let tree = dom.borrow();
+        let html = tree.child_elements(root).into_iter().next();
+        Ok(id(html.and_then(|html| {
+            tree.child_elements(html)
+                .into_iter()
+                .find(|child| tree.local_name(*child) == Some(name.as_str()))
+        })))
     }),
 ];
 
 /// The page natives by name.
 pub(crate) const PAGE: &[(&str, PageOp)] = &[
     ("url", |page, _, _| Ok(string(page.url().as_str()))),
+    // One page shows the tree here, whichever document is chosen.
+    ("useDocument", |_, _, _| Ok(JsValue::undefined())),
     // Package scripts are compiled into native applications only.
     ("loadScript", |_, _, _| {
         Err(JsNativeError::error()
