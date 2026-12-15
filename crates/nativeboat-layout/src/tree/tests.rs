@@ -408,6 +408,25 @@ fn intrinsic_min_and_max_widths_limit_flex_items() {
     assert_eq!(rect(&dom, &result, "wide").width, 60.0);
 }
 
+/// The intrinsic keywords name the sizes of a box's content, whatever its
+/// own `width`: VS Code's title bar gives its title `width: 60%;
+/// max-width: fit-content` and its actions `width: 20%; min-width:
+/// min-content`, which keeps the title to its text and the actions whole
+/// beside it.
+#[test]
+fn intrinsic_limits_measure_the_content_not_the_width() {
+    let (dom, result) = lay_out(
+        "<div id=bar><div id=left><span class=b style='width:70px'></span></div><div id=center><span class=b style='width:310px'></span></div><div id=right><span></span><span></span></div></div>",
+        "#bar { display: flex; width: 800px } #left { width: 20%; flex-grow: 2 } #center { width: 60%; max-width: fit-content; min-width: 0; margin: 0 10px } #right { display: flex; justify-content: flex-end; width: 20%; flex-grow: 2; min-width: min-content } #right span { width: 155px; height: 10px; flex-shrink: 0 } .b { display: inline-block; height: 10px }",
+    );
+    let left = rect(&dom, &result, "left");
+    let center = rect(&dom, &result, "center");
+    let right = rect(&dom, &result, "right");
+    assert_eq!(left.width, 160.0);
+    assert_eq!((center.x - left.x, center.width), (170.0, 310.0));
+    assert_eq!((right.x - left.x, right.width), (490.0, 310.0));
+}
+
 #[test]
 fn percentage_controls_shrink_with_their_containers() {
     // Element Plus number inputs: the wrapper's min-content width must not

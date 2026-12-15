@@ -869,8 +869,18 @@ fn resolve_intrinsic_limits(
     let mut before = Vec::with_capacity(limited.len());
     for child in limited {
         let limits = tree.nodes[child].intrinsic_limits;
+        // The keywords name the sizes of the child's content: its own
+        // `width` and limits do not hold while it is measured.
+        let style = &mut tree.nodes[child].style;
+        let own = (style.size.width, style.min_size.width, style.max_size.width);
+        style.size.width = taffy::Dimension::auto();
+        style.min_size.width = LengthPercentageAuto::auto();
+        style.max_size.width = LengthPercentageAuto::auto();
+        tree.nodes[child].cache.clear();
         let smallest = measure(tree, child, AvailableSpace::MinContent);
         let largest = measure(tree, child, AvailableSpace::MaxContent);
+        let style = &mut tree.nodes[child].style;
+        (style.size.width, style.min_size.width, style.max_size.width) = own;
         let style = &tree.nodes[child].style;
         let margins = style
             .margin
