@@ -1050,9 +1050,11 @@ impl DocumentPage {
         let previous = previous.as_ref().filter(|_| !changed);
         // A change that no selector sees, as typing is, keeps every style.
         let stale = self.containers_stale.replace(false);
+        // What selectors read of the document, hashed once for both.
+        let state = Styles::selector_state_of(&dom);
         let styles = match previous
             .filter(|_| !stale)
-            .filter(|styled| styled.styles.reusable(&dom, &environment))
+            .filter(|styled| styled.styles.reusable(&dom, state, &environment))
         {
             Some(styled) => styled.styles.clone(),
             None if container_units => {
@@ -1063,6 +1065,7 @@ impl DocumentPage {
                     &environment,
                     previous.map(|styled| styled.styles.as_ref()),
                     &|node| sizes.get(&node).copied(),
+                    Some(state),
                 ))
             }
             None => Rc::new(Styles::compute_with_rules(
@@ -1070,6 +1073,7 @@ impl DocumentPage {
                 rules,
                 &environment,
                 previous.map(|styled| styled.styles.as_ref()),
+                Some(state),
             )),
         };
         nativeboat_native::platform::trace_layout(|| {
