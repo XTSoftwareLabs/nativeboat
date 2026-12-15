@@ -368,6 +368,18 @@ fn editing_hosts_are_the_outermost_editable_elements() {
         .map(|id| dom.is_focusable(by_id(&dom, id)))
         .collect();
     assert_eq!(focusable, [true, false, false, true]);
+    // Copies are editable too, and hosts stop being when they lose the
+    // attribute.
+    let copy = dom.clone_node(host, true);
+    let copied_text = dom.first_child(dom.first_child(copy).unwrap()).unwrap();
+    for id in ["host", "inner", "odd", "nested"] {
+        dom.remove_attribute(by_id(&dom, id), "contenteditable");
+    }
+    assert_eq!(dom.editing_host(text), None);
+    assert_eq!(dom.editing_host(copied_text), Some(copy));
+    dom.remove_attribute(copy, "contenteditable");
+    dom.remove_attribute(copy, "contenteditable");
+    assert_eq!(dom.editing_host(copied_text), None);
 }
 
 #[test]

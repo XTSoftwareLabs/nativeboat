@@ -401,12 +401,13 @@ impl Dom {
         if contains(self.focused) {
             flags |= state::FOCUS_WITHIN;
         }
-        let input_type = self
-            .get_attribute(id, "type")
-            .unwrap_or("text")
-            .to_ascii_lowercase();
         let text_entry = name == "textarea"
-            || (name == "input" && TEXT_INPUT_TYPES.contains(&input_type.as_str()));
+            || (name == "input" && {
+                let input_type = self.get_attribute(id, "type").unwrap_or("text");
+                TEXT_INPUT_TYPES
+                    .iter()
+                    .any(|ty| ty.eq_ignore_ascii_case(input_type))
+            });
         // A host whose shadow tree has focus matches `:focus` too.
         let focused_inside = self.shadow_root(id).is_some_and(|root| {
             self.focused

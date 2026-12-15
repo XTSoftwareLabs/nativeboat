@@ -446,6 +446,9 @@ impl Dom {
         if key == "id" {
             self.index_id(id, old.as_deref(), Some(value));
         }
+        if key == "contenteditable" && !old_present {
+            self.editable_attributes += 1;
+        }
         self.record_attribute(id, &key, old);
         self.details_attribute_changed(id, &key, old_present, true);
         self.touch();
@@ -471,6 +474,9 @@ impl Dom {
         }
         if key == "id" {
             self.index_id(id, Some(&old), None);
+        }
+        if key == "contenteditable" {
+            self.editable_attributes = self.editable_attributes.saturating_sub(1);
         }
         self.record_attribute(id, &key, Some(old));
         self.details_attribute_changed(id, &key, true, false);
