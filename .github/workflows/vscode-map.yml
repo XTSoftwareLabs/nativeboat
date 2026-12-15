@@ -1,0 +1,44 @@
+name: VS Code code sizes
+
+# Adds up where the code of a VS Code workflow run's application goes, from
+# its linker map and module map, and uploads the report as `vscode-sizes`.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: VS Code workflow run that built the application
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  sizes:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      ROOT: D:\nb
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: vscode-app
+          path: ${{ env.ROOT }}\out
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Add up the sizes
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:ROOT\result" | Out-Null
+          Get-Item "$env:ROOT\out\*.exe" | ForEach-Object { "$($_.Name) $($_.Length)" }
+          python scripts/map-sizes.py --map "$env:ROOT\out\native.map" --modules "$env:ROOT\out\modules.txt" `
+            --out "$env:ROOT\result\sizes.txt" --top 80
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vscode-sizes
+          path: ${{ env.ROOT }}\result
