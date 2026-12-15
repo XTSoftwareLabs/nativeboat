@@ -5041,7 +5041,8 @@ fn renderer_module_chunks_preserve_ids_and_compile_dependencies_first() {
     assert!(entry.contains("nativeboat_renderer_0_dispatcher::evaluate_commonjs(1, realm)"));
     assert!(entry.contains("nativeboat_renderer_0_dispatcher::evaluate_es(4, realm)"));
     assert!(!entry.contains("::m0()"));
-    assert!(entry.contains("module_entries(realm, &[0, 1])"));
+    assert!(entry.contains("initialize_page(realm, &[0, 1])"));
+    assert!(entry.contains("module_entries(realm, roots)"));
 
     let leaves = vec![
         ForwarderLibrary {
