@@ -5246,6 +5246,53 @@ fn write_plugin_files(
     for (source, emitted) in emitted_folders(&project.root, &project.plugins) {
         copy_folder(&source, &output.join(emitted))?;
     }
+    // A forked program of an installed package reads data files beside it,
+    // as TypeScript's server reads its library declarations: the files of
+    // its folder other than code come with it.
+    for path in project
+        .forks
+        .iter()
+        .filter_map(|entry| entry.runtime_paths.first())
+    {
+        if package_folder(path).is_some()
+            && let Some(folder) = Path::new(path).parent()
+        {
+            copy_data_files(&project.root.join(folder), &output.join(folder))?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the files of a folder and its subfolders, but for code (which
+/// is compiled) and installed packages, to `target`; declarations are data
+/// there. Files already there stay.
+fn copy_data_files(source: &Path, target: &Path) -> Result<(), String> {
+    let Ok(listing) = std::fs::read_dir(source) else {
+        return Ok(());
+    };
+    for entry in listing.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if path.is_dir() {
+            if name != "node_modules" {
+                copy_data_files(&path, &target.join(entry.file_name()))?;
+            }
+            continue;
+        }
+        let declaration = [".d.ts", ".d.mts", ".d.cts"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix));
+        let code = [".js", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".map"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix));
+        let destination = target.join(entry.file_name());
+        if (code && !declaration) || destination.exists() {
+            continue;
+        }
+        std::fs::create_dir_all(target)
+            .and_then(|()| std::fs::copy(&path, &destination).map(drop))
+            .map_err(|error| format!("cannot write {}: {error}", destination.display()))?;
+    }
     Ok(())
 }
 

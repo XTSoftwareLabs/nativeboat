@@ -8041,6 +8041,58 @@ fn worker_threads_run_compiled_modules() {
     );
 }
 
+/// A forked program of an installed package finds the data files beside
+/// it, as TypeScript's server finds its library declarations; the
+/// package's other code is not copied.
+#[test]
+fn forked_package_programs_come_with_their_data_files() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-data-test","type":"module","main":"main.js","devDependencies":{"electron":"44"},"nativeboat":{"forks":["node_modules/tool/lib/server.js"]}}"#,
+        ),
+        (
+            "main.js",
+            "import { Worker } from 'node:worker_threads';\n\
+             import { fileURLToPath } from 'node:url';\n\
+             const worker = new Worker(fileURLToPath(new URL('./node_modules/tool/lib/server.js', import.meta.url)));\n\
+             worker.on('message', (value) => { console.log(value); process.exit(0); });\n\
+             setTimeout(() => { console.log('lost'); process.exit(0); }, 15000).unref();",
+        ),
+        (
+            "node_modules/tool/package.json",
+            r#"{"name":"tool","type":"module"}"#,
+        ),
+        (
+            "node_modules/tool/lib/server.js",
+            "import { parentPort } from 'node:worker_threads';\n\
+             import { readFileSync } from 'node:fs';\n\
+             const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8').trim();\n\
+             parentPort.postMessage(read('./lib.es5.d.ts') + ' ' + read('./de/messages.json'));",
+        ),
+        (
+            "node_modules/tool/lib/lib.es5.d.ts",
+            "declare var NaN: number;",
+        ),
+        ("node_modules/tool/lib/de/messages.json", "{}"),
+        ("node_modules/tool/lib/other.js", "export {};"),
+    ]);
+    let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let executed = Command::new(fixture.path("native-output/native-data-test.exe"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "declare var NaN: number; {}\n",
+        "{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+    let lib = fixture.path("native-output/resources/app/node_modules/tool/lib");
+    assert!(lib.join("lib.es5.d.ts").is_file());
+    assert!(!lib.join("other.js").exists());
+}
+
 /// The main executable holds the modules the main module reaches and those
 /// no forked module reaches; what only forked modules reach is left out.
 #[test]
