@@ -8895,11 +8895,13 @@ fn long_toolchain_command_lines_pass_an_argument_file() {
     assert_eq!(left, 0);
 }
 
-/// Pages that load the same scripts, as VS Code's `workbench.html` and its
-/// development copy `workbench-dev.html` do, share one compiled renderer
-/// graph; each page still matches its own URL with its own document.
+/// Pages that may load the same named scripts share one compiled renderer
+/// graph, whose roots are all their scripts, as VS Code's `workbench.html`,
+/// its development copy and its other windows do; each page matches its own
+/// URL with its own document and runs only its own roots. A page that may
+/// load other named scripts gets its own graph.
 #[test]
-fn pages_loading_the_same_scripts_share_one_renderer_graph() {
+fn pages_loading_the_same_named_scripts_share_one_renderer_graph() {
     let fixture = app("import { app } from 'electron'; app.whenReady();");
     fixture.write(
         "index.html",
@@ -8910,31 +8912,63 @@ fn pages_loading_the_same_scripts_share_one_renderer_graph() {
         b"<html><body><p>development</p><script type=module src='renderer.ts'></script></body></html>",
     );
     fixture.write(
+        "process.html",
+        b"<html><script type=module src='process.ts'></script></html>",
+    );
+    fixture.write(
         "other.html",
         b"<html><script type=module src='other.ts'></script></html>",
     );
     fixture.write("renderer.ts", b"console.log('renderer-ready');");
+    fixture.write("process.ts", b"console.log('process-ready');");
     fixture.write("other.ts", b"console.log('other-ready');");
+    fixture.write("lazy.js", b"console.log('lazy-ready');");
     let mut project = nativeboat_project::load(fixture.root()).unwrap();
-    for page in ["index.html", "index-dev.html", "other.html"] {
+    // A page listed twice is served once.
+    for page in [
+        "index.html",
+        "index-dev.html",
+        "process.html",
+        "index.html",
+        "other.html",
+    ] {
         project.pages.push(nativeboat_project::Entry {
             source: fixture.path(page),
             runtime_paths: vec![page.into()],
         });
     }
+    project.scripts = vec![("lazy.js".to_owned(), fixture.path("lazy.js"))];
+    project.script_pages = vec![("lazy.js".to_owned(), vec![fixture.path("other.html")])];
     let compilation = compile(&project);
     assert!(compilation.errors.is_empty(), "{:?}", compilation.errors);
     assert_eq!(compilation.renderers.len(), 2);
+    let pages = &compilation.renderers[0].pages;
     assert_eq!(
-        compilation.renderers[0].pages,
-        [fixture.path("index.html"), fixture.path("index-dev.html")]
+        pages
+            .iter()
+            .map(|(page, _)| page.clone())
+            .collect::<Vec<_>>(),
+        [
+            fixture.path("index.html"),
+            fixture.path("index-dev.html"),
+            fixture.path("process.html")
+        ]
     );
-    assert_eq!(compilation.renderers[1].pages, [fixture.path("other.html")]);
+    // The development copy runs the product page's roots; the other window
+    // its own.
+    assert_eq!(pages[0].1, pages[1].1);
+    assert_ne!(pages[0].1, pages[2].1);
+    assert_eq!(compilation.renderers[0].entry_count, pages[0].1.len() + 1);
+    assert_eq!(compilation.renderers[1].pages.len(), 1);
+    assert_eq!(
+        compilation.renderers[1].pages[0].0,
+        fixture.path("other.html")
+    );
     let generated = application_source(&project, &compilation, false, false).unwrap();
     assert!(generated.contains("requested.ends_with(\"index.html\")"));
     assert!(generated.contains("requested.ends_with(\"index-dev.html\")"));
-    assert_eq!(generated.matches("renderer_0::initialize").count(), 2);
-    assert_eq!(generated.matches("renderer_1::initialize").count(), 1);
+    assert_eq!(generated.matches("renderer_0::initialize_page").count(), 3);
+    assert_eq!(generated.matches("renderer_1::initialize_page").count(), 1);
     assert!(!generated.contains("renderer_2::initialize"));
     assert!(generated.contains("product") && generated.contains("development"));
 }

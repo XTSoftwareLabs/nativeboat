@@ -74,13 +74,21 @@ pub struct Args {
 /// `Realm` and module cache remain owned by that context at run time.
 struct CompiledContext {
     entry: PathBuf,
-    /// The pages this renderer graph serves: `entry` and every later page
-    /// that loads the same scripts, as a product page and its development
-    /// copy do. Each keeps its own document and URL. Empty for preloads.
-    pages: Vec<PathBuf>,
+    /// The pages this renderer graph serves, `entry` first, and the roots
+    /// each runs: every page that may load the same named scripts. Each
+    /// keeps its own document and URL. Empty for preloads.
+    pages: Vec<(PathBuf, Vec<usize>)>,
     /// Static script roots in this context; lazy dynamic imports are not roots.
     entry_count: usize,
     module: DynamicModule,
+}
+
+/// Pages that may load the same named scripts, while their renderer graph
+/// is gathered: its roots, and each page with the indices of its own.
+struct PageGroup {
+    named: Vec<(String, PathBuf)>,
+    entries: Vec<PathBuf>,
+    pages: Vec<(PathBuf, Vec<usize>)>,
 }
 
 /// The source folders of plugin modules and the app-relative folders their
@@ -588,7 +596,7 @@ fn compile_with(
     let mut templates = crate::script_templates::count();
     loop {
         let mut renderer_errors = Vec::new();
-        let mut renderer_entries = Vec::new();
+        let mut groups = Vec::new();
         renderers.clear();
         for page in &project.pages {
             match renderer_scripts(project, page) {
@@ -615,49 +623,66 @@ fn compile_with(
                             })
                             .cloned()
                             .collect::<Vec<_>>();
-                        renderer_options.named_scripts = named.clone();
-                        let entries = (entries, named);
-                        // Pages that load the same scripts share one compiled
-                        // graph instead of compiling it again.
-                        if let Some(shared) = renderer_entries
+                        // Pages that may load the same named scripts share one
+                        // compiled graph, whose roots are all their scripts:
+                        // each page runs its own, in its own realm.
+                        let group = match groups
                             .iter()
-                            .position(|compiled| *compiled == entries)
+                            .position(|group: &PageGroup| group.named == named)
                         {
-                            let pages = &mut renderers[shared].pages;
-                            if !pages.contains(&page.source) {
-                                pages.push(page.source.clone());
+                            Some(group) => group,
+                            None => {
+                                groups.push(PageGroup {
+                                    named,
+                                    entries: Vec::new(),
+                                    pages: Vec::new(),
+                                });
+                                groups.len() - 1
                             }
+                        };
+                        let group = &mut groups[group];
+                        if group.pages.iter().any(|(known, _)| *known == page.source) {
                             continue;
                         }
-                        let entry_count = entries.0.len();
-                        // Script entries from one page share this compiled graph,
-                        // while each page gets its own runtime context/cache.
-                        match graph_entries_with_stylesheets(
-                            project,
-                            &entries.0,
-                            &project.renderer_aliases,
-                            Target::RendererImport,
-                            false,
-                            &renderer_options,
-                            &mut stylesheets,
-                            components,
-                            sheets,
-                        ) {
-                            // Package scripts the page may load while it runs are
-                            // lazy entries of its graph.
-                            Ok(module) => {
-                                renderer_entries.push(entries);
-                                renderers.push(CompiledContext {
-                                    entry: page.source.clone(),
-                                    pages: vec![page.source.clone()],
-                                    entry_count,
-                                    module,
-                                });
-                            }
-                            Err(found) => renderer_errors.extend(found),
-                        }
+                        let roots = entries
+                            .into_iter()
+                            .map(|entry| {
+                                match group.entries.iter().position(|known| *known == entry) {
+                                    Some(index) => index,
+                                    None => {
+                                        group.entries.push(entry);
+                                        group.entries.len() - 1
+                                    }
+                                }
+                            })
+                            .collect();
+                        group.pages.push((page.source.clone(), roots));
                     }
                 }
+                Err(found) => renderer_errors.extend(found),
+            }
+        }
+        for group in groups {
+            renderer_options.named_scripts = group.named;
+            // Package scripts the pages may load while they run are lazy
+            // entries of the graph.
+            match graph_entries_with_stylesheets(
+                project,
+                &group.entries,
+                &project.renderer_aliases,
+                Target::RendererImport,
+                false,
+                &renderer_options,
+                &mut stylesheets,
+                components,
+                sheets,
+            ) {
+                Ok(module) => renderers.push(CompiledContext {
+                    entry: group.pages[0].0.clone(),
+                    entry_count: group.entries.len(),
+                    pages: group.pages,
+                    module,
+                }),
                 Err(found) => renderer_errors.extend(found),
             }
         }
@@ -4586,7 +4611,8 @@ fn linked_entry_source(
     }
     let mut source = format!("extern crate {dispatcher};\n");
     source.push_str(&entry);
-    source.push_str("\n#[allow(dead_code)] pub fn initialize(realm: &mut Realm) -> Result<Vec<Object>, Thrown> { ");
+    // A page runs the roots of its own scripts; the graph's realm, all.
+    source.push_str("\n#[allow(dead_code)] pub fn initialize_page(realm: &mut Realm, roots: &[usize]) -> Result<Vec<Object>, Thrown> { ");
     for (identifier, stylesheet) in stylesheets {
         let _ = write!(
             source,
@@ -4595,11 +4621,15 @@ fn linked_entry_source(
     }
     source.push_str(&script_registration(scripts));
     source.push_str(&crate::script_templates::registration());
+    source.push_str("module_entries(realm, roots) }\n");
     let entries = (0..entry_count)
         .map(|entry| entry.to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    let _ = writeln!(source, "module_entries(realm, &[{entries}]) }}");
+    let _ = writeln!(
+        source,
+        "#[allow(dead_code)] pub fn initialize(realm: &mut Realm) -> Result<Vec<Object>, Thrown> {{ initialize_page(realm, &[{entries}]) }}"
+    );
     // One root of the graph by itself, as a forked child process runs it.
     source.push_str(
         "#[allow(dead_code)] pub fn initialize_entry(realm: &mut Realm, entry: usize) -> Result<Vec<Object>, Thrown> { module_entries(realm, &[entry]) }\n",
@@ -5486,7 +5516,8 @@ unsafe fn _nativeboat_print(context: *mut ::core::ffi::c_void, window: usize, re
     for (index, context) in compilation.renderers.iter().enumerate() {
         // Every page the graph serves matches its own URLs and builds its
         // own document around the shared scripts.
-        for page_source in &context.pages {
+        for (page_source, roots) in &context.pages {
+            let roots = page_roots(roots);
             let document = project
                 .pages
                 .iter()
@@ -5548,7 +5579,7 @@ unsafe fn _nativeboat_print(context: *mut ::core::ffi::c_void, window: usize, re
             };
             let _ = writeln!(
                 source,
-                "        if !matched && ({predicate}) {{\n            matched = true;\n            let mut renderer_realm = ::alloc::boxed::Box::new(Realm::new());\n            renderer_realm.electron_version = realm.electron_version;\n            renderer_realm.electron_app_name = realm.electron_app_name;\n            renderer_realm.electron_app_version = realm.electron_app_version;\n            renderer_realm.set_electron_window(window);\n            renderer_realm.set_page_arguments(realm.electron_window_arguments(window));\n            renderer_realm.set_global(\"window\", Value::Object(renderer_realm.global_object()));\n            unsafe {{ renderer_realm.connect_electron_ipc(&mut realm as *mut Realm); }}\n            let mut page_preload: *mut Realm = ::core::ptr::null_mut();\n            if let Some((_, preload_realm)) = _nativeboat_preload_realms.iter().find(|(attached, _)| *attached == window) {{\n                page_preload = &**preload_realm as *const Realm as *mut Realm;\n                unsafe {{ ::nativeboat_native::context_bridge::expose(page_preload, &mut *renderer_realm as *mut Realm); }}\n            }}\n            unsafe {{ renderer_realm.run_page_scripts(page_preload); }}\n            let native_document = ::nativeboat_native::dom_binding::install_for_window(&mut *renderer_realm, {document}, window);\n            renderer_realm.set_renderer_location(&requested_url);\n            {}{web_install}            let renderer_status = renderer_realm.start_host(|realm| renderer_{index}::initialize(realm).map(drop)).unwrap_or(0);\n            if renderer_status != 0 {{ status = renderer_status; break; }}\n            {web_ready}_nativeboat_loading.push((window, ::nativeboat_native::platform::now()));\n            let native_stylesheets = renderer_realm.take_native_stylesheets();\n            {}            _nativeboat_renderer_realms.push((window, renderer_realm, native_document, native_stylesheets));\n        }}",
+                "        if !matched && ({predicate}) {{\n            matched = true;\n            let mut renderer_realm = ::alloc::boxed::Box::new(Realm::new());\n            renderer_realm.electron_version = realm.electron_version;\n            renderer_realm.electron_app_name = realm.electron_app_name;\n            renderer_realm.electron_app_version = realm.electron_app_version;\n            renderer_realm.set_electron_window(window);\n            renderer_realm.set_page_arguments(realm.electron_window_arguments(window));\n            renderer_realm.set_global(\"window\", Value::Object(renderer_realm.global_object()));\n            unsafe {{ renderer_realm.connect_electron_ipc(&mut realm as *mut Realm); }}\n            let mut page_preload: *mut Realm = ::core::ptr::null_mut();\n            if let Some((_, preload_realm)) = _nativeboat_preload_realms.iter().find(|(attached, _)| *attached == window) {{\n                page_preload = &**preload_realm as *const Realm as *mut Realm;\n                unsafe {{ ::nativeboat_native::context_bridge::expose(page_preload, &mut *renderer_realm as *mut Realm); }}\n            }}\n            unsafe {{ renderer_realm.run_page_scripts(page_preload); }}\n            let native_document = ::nativeboat_native::dom_binding::install_for_window(&mut *renderer_realm, {document}, window);\n            renderer_realm.set_renderer_location(&requested_url);\n            {}{web_install}            let renderer_status = renderer_realm.start_host(|realm| renderer_{index}::initialize_page(realm, &[{roots}]).map(drop)).unwrap_or(0);\n            if renderer_status != 0 {{ status = renderer_status; break; }}\n            {web_ready}_nativeboat_loading.push((window, ::nativeboat_native::platform::now()));\n            let native_stylesheets = renderer_realm.take_native_stylesheets();\n            {}            _nativeboat_renderer_realms.push((window, renderer_realm, native_document, native_stylesheets));\n        }}",
                 if has_node_library {
                     "renderer_realm.node_library = Some(::nativeboat_node::require);\n            "
                 } else {
@@ -5618,6 +5649,15 @@ const BLANK_WINDOW_STEP_SOURCE: &str = "if status == 0 {
 }
 ";
 
+/// The roots a page runs, as a Rust slice's items.
+fn page_roots(roots: &[usize]) -> String {
+    roots
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The documents frames may show, every page the build compiled, found by
 /// the same paths as a window's page; and the function that makes a
 /// frame's page in its realm.
@@ -5625,7 +5665,8 @@ fn frame_documents_source(project: &Project, compilation: &NativeCompilation) ->
     use std::fmt::Write as _;
     let mut documents = Vec::new();
     for (index, context) in compilation.renderers.iter().enumerate() {
-        for page_source in &context.pages {
+        for (page_source, roots) in &context.pages {
+            let roots = page_roots(roots);
             let Some(page) = project
                 .pages
                 .iter()
@@ -5655,7 +5696,7 @@ fn frame_documents_source(project: &Project, compilation: &NativeCompilation) ->
             paths.sort();
             paths.dedup();
             documents.push(format!(
-                "::nativeboat_native::frame::FrameDocument {{ paths: &{paths:?}, html: {html:?}, scope: |realm| renderer_{index}::module_entries(realm, &[0]).map(drop), initialize: |realm| renderer_{index}::initialize(realm).map(drop) }}"
+                "::nativeboat_native::frame::FrameDocument {{ paths: &{paths:?}, html: {html:?}, scope: |realm| renderer_{index}::module_entries(realm, &[0]).map(drop), initialize: |realm| renderer_{index}::initialize_page(realm, &[{roots}]).map(drop) }}"
             ));
         }
     }
