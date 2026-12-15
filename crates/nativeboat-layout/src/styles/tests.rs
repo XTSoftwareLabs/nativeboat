@@ -1020,9 +1020,9 @@ fn renumbered_styles_rematch_only_what_a_sheet_change_touches() {
             styles.pseudo(p, &PseudoElement::Before),
             fresh.pseudo(p, &PseudoElement::Before)
         );
-        // One element is matched again.
-        let [styled, matched, _, _] = styles.stats();
-        assert_eq!(matched + 1, styled, "{changes:?}");
+        // One element is styled again; the others keep their styles.
+        let [styled, _, kept, _] = styles.stats();
+        assert_eq!(kept + 1, styled, "{changes:?}");
     }
     assert_eq!(changes, [(1, 0), (3, 1), (0, 2)]);
     assert_eq!(styles.get(host).unwrap().opacity, 0.5);
