@@ -778,7 +778,7 @@ fn author_map<'a>(sheets: &[&'a Stylesheet]) -> RuleMap<'a> {
     let refs: Vec<SheetRef<'a>> = sheets
         .iter()
         .map(|sheet| SheetRef {
-            sheet: *sheet,
+            sheet,
             origin: Origin::Author,
         })
         .collect();

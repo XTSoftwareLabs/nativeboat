@@ -929,7 +929,7 @@ fn author_sheets<'a>(sheets: &[&'a nativeboat_css::parser::Stylesheet]) -> Vec<S
     sheets
         .iter()
         .map(|sheet| SheetRef {
-            sheet: *sheet,
+            sheet,
             origin: Origin::Author,
         })
         .collect()
