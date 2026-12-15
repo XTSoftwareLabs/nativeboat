@@ -271,6 +271,9 @@ pub struct Styles {
     flat_subtrees: HashMap<NodeId, u64>,
     /// The elements that `<use>` elements show, with their ancestors.
     use_paths: HashSet<NodeId>,
+    /// The elements whose styles were changed after they were computed,
+    /// as animations change them, which the next computation restyles.
+    modified: HashSet<NodeId>,
     /// Whether an element names itself an anchor or is placed against one
     /// (CSS anchor positioning), which layout then resolves.
     anchoring: bool,
@@ -877,7 +880,7 @@ impl Styles {
                     current = dom.flat_parent_element(node);
                 }
             };
-            for scope in &stale_scopes {
+            for scope in stale_scopes.iter().chain(&previous.modified) {
                 mark(*scope);
             }
             for (node, style) in &previous.elements {
@@ -1391,6 +1394,7 @@ impl Styles {
         let style = self.elements.get_mut(&node)?;
         self.selector_state = None;
         self.retained.remove(&node);
+        self.modified.insert(node);
         Some(Rc::make_mut(style))
     }
 

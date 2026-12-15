@@ -916,4 +916,10 @@ fn unchanged_subtrees_keep_their_descendants_styles() {
     // container.
     assert_eq!(wide.stats()[3], 3);
     same_as_fresh(&dom, &wide);
+    // A style changed after it was computed, as animations change them, is
+    // computed again.
+    let mut animated = wide.clone();
+    animated.get_mut(s).unwrap().opacity = 0.25;
+    let again = style(&dom, Some(&animated));
+    assert_eq!(again.get(s).unwrap().opacity, 1.0);
 }
