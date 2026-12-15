@@ -326,7 +326,7 @@ fn geometry_focus_and_observers() {
         const failing = new MutationObserver(() => { throw new Error('observer failed'); }); failing.observe(document.body, { attributes: true }); document.body.title = 'x';
         const quiet = new MutationObserver(() => {}); quiet.observe(document.body, { attributes: true }); quiet.takeRecords();
         // The nodes an observer observes keep it.
-        globalThis.keptRecords = []; (() => new MutationObserver(() => keptRecords.push('kept')).observe(ids('#s'), { attributes: true }))(); ids('#s').title = 'kept';
+        globalThis.keptRecords = []; (() => new MutationObserver(() => keptRecords.push('kept')).observe(ids('#s'), { attributes: true }))(); ids('#s').setAttribute('data-kept', '1');
         const resized = []; const resize = new ResizeObserver((entries) => resized.push(entries.length)); resize.observe(even); resize.observe(odd); resize.unobserve(odd);
         globalThis.resizes = resized; globalThis.resizer = resize;
         const seen = []; const intersection = new IntersectionObserver((entries) => seen.push(entries[0].isIntersecting), { threshold: 0.5 }); intersection.observe(even);
