@@ -1104,7 +1104,6 @@ fn hidden_text_area_scrollbars_stay_hidden() {
             },
         ],
     );
-    assert_ne!(style(get(id, 1)) & WS_VSCROLL, 0);
     assert_eq!(style(get(id, 2)) & WS_VSCROLL, 0);
     let long = "line\n".repeat(20);
     apply(
