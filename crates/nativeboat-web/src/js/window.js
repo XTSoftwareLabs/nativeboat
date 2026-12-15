@@ -664,6 +664,27 @@ const getComputedStyle = (element) => computedStyle(element);
 
 // Observers. ---------------------------------------------------------------------
 
+// As in Chromium, the nodes an observer observes keep it, and the page
+// finds its observers weakly: an observer of nodes no script can reach any
+// longer goes with them.
+const KEPT_OBSERVERS = Symbol('observers');
+const keepObserver = (target, observer) => {
+  if (!own(target, KEPT_OBSERVERS)) hidden(target, KEPT_OBSERVERS, new Set());
+  target[KEPT_OBSERVERS].add(observer);
+};
+const releaseObserver = (target, observer) => {
+  if (own(target, KEPT_OBSERVERS)) target[KEPT_OBSERVERS].delete(observer);
+};
+// The observers of a set of weak references that are still alive.
+function* liveObservers(references) {
+  for (const reference of [...references]) {
+    const observer = reference.deref();
+    if (observer) yield observer;
+    else references.delete(reference);
+  }
+}
+
+// Mutation observers by id, weakly.
 const observers = new Map();
 let deliveryQueued = false;
 const deliverMutations = () => {
@@ -674,7 +695,12 @@ const deliverMutations = () => {
       runCustomReactions();
       continue;
     }
-    const observer = observers.get(id);
+    const observer = observers.get(id)?.deref();
+    if (!observer) {
+      observers.delete(id);
+      native.disconnect(id);
+      continue;
+    }
     const records = observer.takeRecords();
     if (records.length === 0) continue;
     try {
@@ -733,10 +759,11 @@ const queueDetailsToggles = () => {
     detailsToggles.set(id, record);
   }
 };
+// Resize observers, weakly.
 const resizeObservers = new Set();
 let resizeCheckQueued = false;
 const observingResizes = () => {
-  for (const observer of resizeObservers) if (observer._targets.size) return true;
+  for (const observer of liveObservers(resizeObservers)) if (observer._targets.size) return true;
   return false;
 };
 for (const operation of [
@@ -764,7 +791,8 @@ class MutationObserver {
     if (typeof callback !== 'function') throw new TypeError('The callback must be a function');
     hidden(this, '_callback', callback);
     hidden(this, '_id', native.createObserver());
-    observers.set(this._id, this);
+    hidden(this, '_targets', new Set());
+    observers.set(this._id, new WeakRef(this));
   }
 
   observe(target, options = {}) {
@@ -784,10 +812,14 @@ class MutationObserver {
       !!options.characterDataOldValue,
       options.attributeFilter ? [...options.attributeFilter].map(String) : null,
     );
+    this._targets.add(target);
+    keepObserver(target, this);
   }
 
   disconnect() {
     native.disconnect(this._id);
+    for (const target of this._targets) releaseObserver(target, this);
+    this._targets.clear();
   }
 
   takeRecords() {
@@ -809,19 +841,22 @@ class ResizeObserver {
   constructor(callback) {
     hidden(this, '_callback', callback);
     hidden(this, '_targets', new Map());
-    resizeObservers.add(this);
+    resizeObservers.add(new WeakRef(this));
   }
 
   observe(target) {
     this._targets.set(target, null);
+    keepObserver(target, this);
     scheduleResizeCheck();
   }
 
   unobserve(target) {
     this._targets.delete(target);
+    releaseObserver(target, this);
   }
 
   disconnect() {
+    for (const target of this._targets.keys()) releaseObserver(target, this);
     this._targets.clear();
   }
 }
@@ -832,7 +867,7 @@ const scheduleResizeCheck = () => {
 };
 const checkResizes = () => {
   resizeCheckQueued = false;
-  for (const observer of resizeObservers) {
+  for (const observer of liveObservers(resizeObservers)) {
     const entries = [];
     for (const [target, last] of observer._targets) {
       const rect = target.getBoundingClientRect();
@@ -889,6 +924,7 @@ const rootMargins = (text) => {
 };
 const marginText = ({ value, percent }) => `${value}${percent ? '%' : 'px'}`;
 
+// Intersection observers that observe elements, weakly.
 const intersectionObservers = new Set();
 let intersectionCheckQueued = false;
 // As in Chromium, intersections are computed once the frame has rendered,
@@ -929,18 +965,22 @@ class IntersectionObserver {
     if (!isNode(target) || target.nodeType !== 1) throw new TypeError('The target must be an Element.');
     if (this._targets.has(target)) return;
     this._targets.set(target, { index: -1, intersecting: false });
-    intersectionObservers.add(this);
+    keepObserver(target, this);
+    if (!own(this, '_reference')) hidden(this, '_reference', new WeakRef(this));
+    intersectionObservers.add(this._reference);
     scheduleIntersectionCheck();
   }
 
   unobserve(target) {
     this._targets.delete(target);
-    if (this._targets.size === 0) intersectionObservers.delete(this);
+    releaseObserver(target, this);
+    if (this._targets.size === 0) intersectionObservers.delete(this._reference);
   }
 
   disconnect() {
+    for (const target of this._targets.keys()) releaseObserver(target, this);
     this._targets.clear();
-    intersectionObservers.delete(this);
+    intersectionObservers.delete(this._reference);
   }
 
   takeRecords() {
@@ -1017,7 +1057,7 @@ const checkIntersections = () => {
   intersectionCheckQueued = false;
   const time = performance.now();
   const due = [];
-  for (const observer of [...intersectionObservers]) {
+  for (const observer of liveObservers(intersectionObservers)) {
     const bounds = rootBounds(observer);
     const sameDocument = observer.root === null || observer.root.isConnected;
     for (const [target, last] of observer._targets) {
@@ -3254,7 +3294,10 @@ const web = {
   // What the prelude keeps for nodes and targets, as the memory trace
   // reports it.
   memoryStats() {
-    return `wrappers ${wrappers.size}, observers ${observers.size}, media lists ${mediaLists.size}`;
+    const count = (references) => [...liveObservers(references)].length;
+    const mutations = [...observers.values()].filter((reference) => reference.deref()).length;
+    return `wrappers ${wrappers.size}, observers ${mutations}, resize observers ${count(resizeObservers)}, ` +
+      `intersection observers ${count(intersectionObservers)}, media lists ${mediaLists.size}`;
   },
 
   // The native window of the blank window showing a document closed.
