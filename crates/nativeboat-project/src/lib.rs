@@ -106,6 +106,11 @@ pub struct Project {
     /// The main modules of plugin packages (see [`plugins`]): entries the
     /// program loads when it requires or imports their paths.
     pub plugins: Vec<Entry>,
+    /// Whether forked modules and plugins run from a second executable, the
+    /// child executable, beside the program's: the program's own executable
+    /// then leaves out the code only they reach, as Windows loads no
+    /// executable of 2 GB or more. From the `childExecutable` setting.
+    pub child_executable: bool,
     /// The folders of the plugin packages.
     pub plugin_packages: Vec<PathBuf>,
     /// Renderer pages.
@@ -938,6 +943,11 @@ fn load_package(
         scripts,
         script_pages,
         plugins,
+        child_executable: settings.child_executable.unwrap_or_else(|| {
+            package["nativeboat"]["childExecutable"]
+                .as_bool()
+                .unwrap_or(false)
+        }),
         plugin_packages,
         pages,
         renderer_root,

@@ -30,6 +30,11 @@ pub struct Settings {
     /// a package script would: fetching the packages an editor ships
     /// prebuilt, for example. A failing command fails the build.
     pub steps: Option<Vec<String>>,
+    /// Whether the modules the program forks run from a second executable
+    /// beside the program's, which leaves them out of the program's own:
+    /// for programs whose code would make one executable larger than
+    /// Windows loads (see [`crate::Project::child_executable`]).
+    pub child_executable: Option<bool>,
     /// The settings the file gives that this NativeBoat does not know.
     pub unknown: Vec<String>,
 }
@@ -90,6 +95,14 @@ impl Settings {
                     settings.steps = Some(crate::plugins::patterns(&value).ok_or_else(|| {
                         format!(
                             "\"steps\" in the settings file {} must be a list of commands",
+                            path.display()
+                        )
+                    })?)
+                }
+                "childExecutable" => {
+                    settings.child_executable = Some(value.as_bool().ok_or_else(|| {
+                        format!(
+                            "\"childExecutable\" in the settings file {} must be true or false",
                             path.display()
                         )
                     })?)

@@ -199,6 +199,20 @@ server. A path may leave out `.js` and may name a file that a
 `tsconfig.json` emits from a TypeScript source. Plugin packages' `main`
 modules need no entry: they can already be forked.
 
+## A child executable
+
+Windows starts no executable of 2 GB or more. An application with very much
+code, such as an editor with many built-in extensions, can give the code
+that only its child processes run an executable of its own:
+
+```json
+{ "childExecutable": true }
+```
+
+The build then makes `<productName>-node.exe` beside the application's
+executable. Forked modules and plugins run in it, with everything they
+reach; the application's own executable leaves out what only they reach.
+
 ## Build steps
 
 The build runs what the packaging script runs before it packages, such as

@@ -555,7 +555,7 @@ class UtilityProcess extends EventEmitter {
       env[forkBinding.entryVariable()] = String(entry);
       env[PORT_VARIABLE] = String(server.address().port);
       env[TOKEN_VARIABLE] = secret;
-      const child = spawn(process.execPath, args, {
+      const child = spawn(forkBinding.executable() ?? process.execPath, args, {
         cwd: options.cwd,
         env,
         windowsHide: true,
@@ -764,7 +764,7 @@ class ChildProcess extends EventEmitter {
       env[KIND_VARIABLE] = this._advanced ? 'node-advanced' : 'node';
       // As Node starts it: `process.argv` is the executable, the module and
       // the arguments, which language servers read their options from.
-      const child = spawn(process.execPath, [modulePath, ...args], { cwd: options.cwd, env, windowsHide: true });
+      const child = spawn(forkBinding.executable() ?? process.execPath, [modulePath, ...args], { cwd: options.cwd, env, windowsHide: true });
       this._child = child;
       if (this.stdin && child.stdin) {
         this.stdin.on('data', (chunk) => child.stdin.write(chunk));

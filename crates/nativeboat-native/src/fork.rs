@@ -8,7 +8,9 @@
 //! The parent side and the messages are the Node library's
 //! `internal/electron/utility_process`, over the `child_process` and `net`
 //! modules: the child is the program's own executable, started with the
-//! fork's index and a loopback port and token in its environment.
+//! fork's index and a loopback port and token in its environment. A
+//! program built with a child executable starts that one instead, which
+//! holds the forked modules the program's own leaves out.
 
 #[allow(unused_imports)]
 use crate::prelude::*;
@@ -21,6 +23,46 @@ pub const ENTRY_VARIABLE: &str = "NATIVEBOAT_FORK_ENTRY";
 
 static TABLE: AtomicPtr<&'static [&'static str]> = AtomicPtr::new(core::ptr::null_mut());
 static TABLE_LENGTH: AtomicUsize = AtomicUsize::new(0);
+static EXECUTABLE: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
+static EXECUTABLE_LENGTH: AtomicUsize = AtomicUsize::new(0);
+
+/// Names the child executable, beside the program's own, which forked
+/// children run.
+pub fn use_executable(name: &'static str) {
+    EXECUTABLE_LENGTH.store(name.len(), Ordering::Release);
+    EXECUTABLE.store(name.as_ptr().cast_mut(), Ordering::Release);
+}
+
+/// The path of the executable forked children run: the child executable
+/// beside the program's own, if the program has one.
+fn executable() -> Option<crate::JsStr> {
+    let pointer = EXECUTABLE.load(Ordering::Acquire);
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: `use_executable` stored the pointer and length of a static
+    // string.
+    let name = unsafe {
+        core::str::from_utf8_unchecked(core::slice::from_raw_parts(
+            pointer,
+            EXECUTABLE_LENGTH.load(Ordering::Acquire),
+        ))
+    };
+    let own = crate::platform::executable_path().ok()?.to_rust_lossy();
+    let folder = own
+        .rsplit_once(['\\', '/'])
+        .map_or("", |(folder, _)| folder);
+    Some(crate::JsStr::from(format!("{folder}\\{name}").as_str()))
+}
+
+/// The status of a child executable started without a fork to run, as by
+/// hand: it runs only the program's child processes.
+pub fn not_a_child() -> i32 {
+    crate::platform::write_stderr(
+        "this executable runs the application's child processes: start the application instead\n",
+    );
+    1
+}
 
 /// Registers the paths each forked module is started by, lowercase with
 /// `/` separators, in the order of the main graph's roots after the main
@@ -109,5 +151,15 @@ pub(crate) fn binding(realm: &mut Realm) -> Object {
         Key::name("entryVariable"),
         crate::Property::data(Value::Object(variable)),
     );
+    let executable = realm.function("executable", 0, false, |_, _, _| {
+        Ok(executable().map_or(Value::Undefined, Value::String))
+    });
+    binding.define(
+        Key::name("executable"),
+        crate::Property::data(Value::Object(executable)),
+    );
     binding
 }
+
+#[cfg(test)]
+mod tests;
