@@ -31,6 +31,37 @@ impl core::fmt::Debug for Proxy {
     }
 }
 
+impl Proxy {
+    /// Calls `visit` with the target and handler, for the cycle collector.
+    pub(crate) fn trace(&self, visit: &mut dyn FnMut(crate::gc::Target<'_>)) {
+        if let Ok(parts) = self.parts.try_borrow()
+            && let Some((target, handler)) = parts.as_ref()
+        {
+            visit(crate::gc::Target::Object(&target.0));
+            visit(crate::gc::Target::Object(&handler.0));
+        }
+    }
+
+    /// Gives up the target and handler of a proxy the collector frees.
+    pub(crate) fn take_parts(&self) -> Option<(Object, Object)> {
+        self.parts.try_borrow_mut().ok()?.take()
+    }
+
+    /// Whether the target or handler is the object at `address`.
+    pub(crate) fn holds(&self, address: usize) -> Option<&'static str> {
+        let parts = self.parts.try_borrow().ok()?;
+        let (target, handler) = parts.as_ref()?;
+        let at = |object: &Object| Rc::as_ptr(&object.0) as *const u8 as usize == address;
+        if at(target) {
+            Some("[[ProxyTarget]]")
+        } else if at(handler) {
+            Some("[[ProxyHandler]]")
+        } else {
+            None
+        }
+    }
+}
+
 /// The proxy behind an object, if it is one.
 pub(crate) fn of(object: &Object) -> Option<Proxy> {
     match &object.data().kind {

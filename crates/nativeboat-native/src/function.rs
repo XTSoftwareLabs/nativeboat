@@ -242,6 +242,8 @@ fn bind(realm: &mut Realm, this: Value, args: &[Value]) -> Completion {
     let arguments: Rc<[Value]> = Rc::from(leading);
     let call_target = target.clone();
     let call_arguments = arguments.clone();
+    // What the call behavior holds, for the cycle collector.
+    let mut edges = [crate::gc::edge(&call_target), crate::gc::edge(&receiver)];
     let code: NativeCode = Rc::new(move |realm, _, args| {
         let args = prepend(realm, &call_arguments, args)?;
         ops::call(
@@ -261,6 +263,7 @@ fn bind(realm: &mut Realm, this: Value, args: &[Value]) -> Completion {
             constructor,
         },
     );
+    crate::gc::captured(&function, &mut edges);
     let mut length = 0.0;
     if target.own_property(&Key::name("length")).is_some()
         && let Value::Number(value) = ops::get_named(realm, &this, "length")?
