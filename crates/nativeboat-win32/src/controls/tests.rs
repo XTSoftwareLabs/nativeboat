@@ -1076,6 +1076,57 @@ fn updates_change_only_what_differs() {
     destroy(id);
 }
 
+/// A text area whose CSS hides its scrollbar never shows one, even when
+/// the EDIT was made with a scrollbar and its text overflows later.
+#[test]
+fn hidden_text_area_scrollbars_stay_hidden() {
+    let id = window();
+    let shown = control(1, ControlKind::TextArea, state("a"));
+    let hidden = |text: &str| {
+        let mut hidden = control(1, ControlKind::TextArea, state(text));
+        hidden.state.hides_scrollbar = true;
+        hidden
+    };
+    apply(
+        id,
+        &[
+            Change::AddControl {
+                surface: 0,
+                control: shown,
+            },
+            Change::AddControl {
+                surface: 0,
+                control: {
+                    let mut never = hidden("b");
+                    never.id = 2;
+                    never
+                },
+            },
+        ],
+    );
+    assert_eq!(style(get(id, 2)) & WS_VSCROLL, 0);
+    let long = "line\n".repeat(20);
+    apply(
+        id,
+        &[Change::UpdateControl {
+            control: hidden(&long),
+        }],
+    );
+    let area = get(id, 1);
+    assert_eq!(style(area) & WS_VSCROLL, 0);
+    // Typing at the end scrolls the EDIT, which sets its scroll range.
+    send(area, EM_SETSEL, usize::MAX, -1);
+    send(
+        area,
+        EM_REPLACESEL,
+        0,
+        wide("more\r\nlines").as_ptr() as isize,
+    );
+    send(area, EM_SCROLLCARET, 0, 0);
+    assert_eq!(style(area) & WS_VSCROLL, 0);
+    destroy(id);
+}
+
 #[test]
 fn notifications_become_events() {
     let (id, events) = setup();

@@ -790,7 +790,10 @@ impl<'a> RuleMap<'a> {
             .map(|parent| parent.custom.clone())
             .unwrap_or_default();
         let specified = cascade(element, self, hints, inline, None, &inherited);
-        ComputedStyle::compute(&specified, parent, environment)
+        adjusted(
+            element,
+            ComputedStyle::compute(&specified, parent, environment),
+        )
     }
 
     /// [`RuleMap::compute_style`] with the rules the element matches, as
@@ -816,7 +819,10 @@ impl<'a> RuleMap<'a> {
             None,
             &inherited,
         );
-        ComputedStyle::compute(&specified, parent, environment)
+        adjusted(
+            element,
+            ComputedStyle::compute(&specified, parent, environment),
+        )
     }
 
     /// Computes the style of a pseudo-element, or `None` when no rule
@@ -1501,6 +1507,20 @@ pub fn compute_style<E: Element>(
         parent,
         environment,
     )
+}
+
+/// Adjusts an element's style for its kind, as Chromium's style adjuster
+/// does: a text area treats `overflow: visible` as `auto`, so its text
+/// scrolls and its scrollbar takes the scrollbar styles.
+fn adjusted<E: Element>(element: &E, mut style: ComputedStyle) -> ComputedStyle {
+    if element.local_name() == "textarea" {
+        for overflow in [&mut style.overflow_x, &mut style.overflow_y] {
+            if *overflow == crate::types::Overflow::Visible {
+                *overflow = crate::types::Overflow::Auto;
+            }
+        }
+    }
+    style
 }
 
 /// Computes the style of a pseudo-element from the style sheets, as
