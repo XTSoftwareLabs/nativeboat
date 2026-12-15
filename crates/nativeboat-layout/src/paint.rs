@@ -2073,23 +2073,29 @@ impl Painter<'_> {
                 }),
             },
             BackgroundImage::LinearGradient { angle, stops } => {
-                // The gradient line reaches the box's far corners.
-                let (sin, cos) = crate::math::sin_cos(angle.to_radians());
-                let length = (rect.width * sin).abs() + (rect.height * cos).abs();
-                items.push(DisplayItem::Gradient {
-                    rect,
-                    angle: *angle,
-                    stops: premultiplied(gradient_stops(stops, length)),
-                    radii,
-                });
+                let gradient = |tile: Rect, radii: Radii| {
+                    // The gradient line reaches the tile's far corners.
+                    let (sin, cos) = crate::math::sin_cos(angle.to_radians());
+                    let length = (tile.width * sin).abs() + (tile.height * cos).abs();
+                    DisplayItem::Gradient {
+                        rect: tile,
+                        angle: *angle,
+                        stops: premultiplied(gradient_stops(stops, length)),
+                        radii,
+                    }
+                };
+                gradient_layer(layer, (rect, area, radii), items, &gradient);
             }
             // Radial gradients are approximated by a vertical gradient.
-            BackgroundImage::RadialGradient { stops } => items.push(DisplayItem::Gradient {
-                rect,
-                angle: 180.0,
-                stops: premultiplied(gradient_stops(stops, rect.height)),
-                radii,
-            }),
+            BackgroundImage::RadialGradient { stops } => {
+                let gradient = |tile: Rect, radii: Radii| DisplayItem::Gradient {
+                    rect: tile,
+                    angle: 180.0,
+                    stops: premultiplied(gradient_stops(stops, tile.height)),
+                    radii,
+                };
+                gradient_layer(layer, (rect, area, radii), items, &gradient);
+            }
             BackgroundImage::CrossFade { from, to, progress } => {
                 self.background_image(from, layer, (rect, area, radii), items);
                 items.push(DisplayItem::PushOpacity(progress.clamp(0.0, 1.0)));
@@ -3158,6 +3164,47 @@ impl<'a> ImageLayer<'a> {
             repeat: style.mask_repeat,
         }
     }
+}
+
+/// Paints a gradient layer over `rect`. A gradient has no size of its own:
+/// `background-size` sizes its tiles against the positioning area `area`,
+/// an `auto` side taking the area's, and they are placed and repeated as an
+/// image's are. One tile that is the whole box paints with its corners.
+fn gradient_layer(
+    layer: &ImageLayer<'_>,
+    (rect, area, radii): (Rect, Rect, Radii),
+    items: &mut Vec<DisplayItem>,
+    gradient: &dyn Fn(Rect, Radii) -> DisplayItem,
+) {
+    use nativeboat_css::types::{BackgroundSize, LengthPercentageAuto};
+    let side = |value: &LengthPercentageAuto, basis: f32| match value {
+        LengthPercentageAuto::Auto => basis,
+        LengthPercentageAuto::Length(length) => length.resolve(basis),
+    };
+    let size = match layer.size {
+        BackgroundSize::Explicit(width, height) => {
+            (side(width, area.width), side(height, area.height))
+        }
+        _ => (area.width, area.height),
+    };
+    let auto = BackgroundSize::Auto;
+    let sized = ImageLayer {
+        size: &auto,
+        position: layer.position,
+        repeat: layer.repeat,
+    };
+    let tiles = layer_tiles(&sized, area, rect, size);
+    if tiles.as_slice() == [rect] {
+        items.push(gradient(rect, radii));
+        return;
+    }
+    items.push(DisplayItem::PushClip { rect, radii });
+    items.extend(
+        tiles
+            .into_iter()
+            .map(|tile| gradient(tile, [Corner::SQUARE; 4])),
+    );
+    items.push(DisplayItem::PopClip);
 }
 
 /// The tiles of an image layer of natural size `natural`, placed in `area`

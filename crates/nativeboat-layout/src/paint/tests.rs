@@ -834,6 +834,56 @@ fn backgrounds_fill_the_box_they_are_clipped_to() {
     )));
 }
 
+/// Gradients are sized, placed and repeated as images are, as VS Code's
+/// striped gutter bars are: 3 pixel tiles repeated down a wider box.
+#[test]
+fn gradients_tile_as_background_size_and_repeat_say() {
+    let page = render(
+        "<div id=s></div><div id=b></div>",
+        "body { margin: 0 }
+         #s { width: 20px; height: 9px; background-repeat: repeat-y; background-size: 3px 3px;
+              background-image: linear-gradient(-45deg, red 25%, blue 25%) }
+         #b { width: 10px; height: 4px; border: 2px solid transparent; background-size: auto 50%;
+              background-image: radial-gradient(red, blue); background-position: 0 100% }",
+    );
+    let items = &page.root().items;
+    let gradients = |area: Rect| -> Vec<Rect> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::Gradient { rect, .. }
+                    if rect.x >= area.x
+                        && rect.y >= area.y
+                        && rect.x + rect.width <= area.x + area.width
+                        && rect.y + rect.height <= area.y + area.height =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let s = page.rect("s");
+    assert!(items.contains(&DisplayItem::PushClip {
+        rect: s,
+        radii: [Corner::SQUARE; 4]
+    }));
+    assert_eq!(
+        gradients(s),
+        [0.0, 3.0, 6.0].map(|y| Rect::new(s.x, s.y + y, 3.0, 3.0))
+    );
+    // A side left `auto` takes the area's: tiles as wide as the padding
+    // box and half as tall, repeated over the border box from its bottom.
+    let b = page.rect("b");
+    let tiles = gradients(Rect::new(b.x - 10.0, b.y, b.width + 20.0, b.height));
+    // Three across (one left of the box) and four down.
+    assert_eq!(tiles.len(), 12, "{tiles:?}");
+    assert!(
+        tiles.contains(&Rect::new(b.x + 2.0, b.y + 4.0, 10.0, 2.0)),
+        "{tiles:?}"
+    );
+}
+
 #[test]
 fn backgrounds_borders_and_images() {
     let page = render(
@@ -3207,8 +3257,12 @@ fn masks_keep_what_their_image_covers() {
     let DisplayItem::PushMask(mask) = &items[start] else {
         unreachable!()
     };
+    // The mask's gradient is sized as its image: the left half, clipped to
+    // the box.
+    let full = Rect::new(10.0, 10.0, 100.0, 40.0);
     assert!(
-        matches!(&mask[..], [DisplayItem::Gradient { rect, .. }] if *rect == Rect::new(10.0, 10.0, 100.0, 40.0)),
+        matches!(&mask[..], [DisplayItem::PushClip { rect: clip, .. }, DisplayItem::Gradient { rect, .. }, DisplayItem::PopClip]
+            if *clip == full && *rect == Rect::new(10.0, 10.0, 50.0, 40.0)),
         "{mask:?}"
     );
     let inside = &items[start + 1..end];
