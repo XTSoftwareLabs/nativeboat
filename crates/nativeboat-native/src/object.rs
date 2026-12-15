@@ -632,7 +632,7 @@ impl ObjectData {
                 Slot::Data {
                     value: Value::Object(constructor),
                     ..
-                } => name_of(&constructor.0.try_borrow().ok()?),
+                } => name_of(&*constructor.0.try_borrow().ok()?),
                 _ => None,
             }
         });
