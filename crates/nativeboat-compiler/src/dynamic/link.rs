@@ -1692,7 +1692,18 @@ impl DynamicImports {
     /// `` `sw.js?v=${version}` ``. A query or fragment is not part of the
     /// path.
     fn note_worker_paths(&mut self, arguments: &[Argument<'_>]) {
-        for argument in arguments {
+        for (index, argument) in arguments.iter().enumerate() {
+            // A string after another is a later segment of a path the call
+            // joins, such as `join(root, 'dist', 'cli.js')`: not a path of
+            // its own.
+            if index > 0
+                && matches!(
+                    arguments[index - 1],
+                    Argument::StringLiteral(_) | Argument::TemplateLiteral(_)
+                )
+            {
+                continue;
+            }
             let text = match argument {
                 Argument::StringLiteral(value) => value.value.as_str(),
                 Argument::TemplateLiteral(template) => {

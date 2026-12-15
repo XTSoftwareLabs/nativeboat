@@ -6370,10 +6370,14 @@ fn scripts_named_by_paths_are_lazy_entries_of_graphs_with_workers() {
     let files = [
         (
             "main.ts",
-            "declare class Worker { constructor(url: string | URL, options?: object); }              declare function asUri(path: string): string;              export const start = () => new Worker(asUri('workers/editor.js'), { type: 'module' });              export const near = () => new Worker(new URL('./near.js', import.meta.url));              export const names = [asUri('missing.js'), asUri('readme.md'), asUri('https://example.com/x.js')];",
+            "declare class Worker { constructor(url: string | URL, options?: object); }              declare function asUri(path: string): string;              export const start = () => new Worker(asUri('workers/editor.js'), { type: 'module' });              export const near = () => new Worker(new URL('./near.js', import.meta.url));              export const names = [asUri('missing.js'), asUri('readme.md'), asUri('https://example.com/x.js')];              declare function join(...parts: string[]): string;              export const joined = join(names[0], 'dist', 'near.js', `workers/editor.js`);",
         ),
         ("workers/editor.js", "export const editor = 1;"),
         ("near.js", "export const near = 2;"),
+        (
+            "segments.ts",
+            "declare class Worker { constructor(url: string); } declare function join(...parts: string[]): string; export const w = () => new Worker('x'); export const p = join('dist', 'near.js');",
+        ),
         (
             "plain.ts",
             "declare function asUri(path: string): string; export const uri = asUri('workers/editor.js');",
@@ -6399,6 +6403,9 @@ fn scripts_named_by_paths_are_lazy_entries_of_graphs_with_workers() {
             .iter()
             .any(|request| request.ends_with(".md") || request.contains(':'))
     );
+    // Later segments of joined paths name no scripts.
+    let segments = mixed_with("segments.ts", &files, &options, &mut Vec::new()).unwrap();
+    assert!(segments.scripts().is_empty());
     let mut requested = Vec::new();
     let plain = mixed_with("plain.ts", &files, &options, &mut requested).unwrap();
     assert!(plain.scripts().is_empty());
