@@ -263,8 +263,17 @@ pub struct Styles {
     /// on the same element give the same pseudo-element style.
     pseudo_matched: HashMap<(NodeId, u8), PseudoMatched>,
     /// How the last computation went: elements styled, those whose
-    /// matched rules were reused and those whose computed style was.
-    stats: [u32; 3],
+    /// matched rules were reused and those whose computed style was, and
+    /// the elements of unchanged subtrees that kept their styles wholesale.
+    stats: [u32; 4],
+    /// A hash of each element's flat-tree subtree, as [`flat_subtree_states`]
+    /// gives it.
+    flat_subtrees: HashMap<NodeId, u64>,
+    /// The elements that `<use>` elements show, with their ancestors.
+    use_paths: HashSet<NodeId>,
+    /// The elements whose styles were changed after they were computed,
+    /// as animations change them, which the next computation restyles.
+    modified: HashSet<NodeId>,
     /// Whether an element names itself an anchor or is placed against one
     /// (CSS anchor positioning), which layout then resolves.
     anchoring: bool,
@@ -364,6 +373,61 @@ fn namespace_code(dom: &Dom, node: NodeId) -> u64 {
         Some(Namespace::Svg) => 2,
         Some(Namespace::MathMl) => 3,
     }
+}
+
+/// Copies the entry for `key` of one map into another.
+fn copy_entry<K: Copy + Ord, V: Clone>(from: &HashMap<K, V>, to: &mut HashMap<K, V>, key: K) {
+    if let Some(value) = from.get(&key) {
+        to.insert(key, value.clone());
+    }
+}
+
+/// A hash of the selector inputs of each element's subtree in the flat tree
+/// that rendering follows, and in the tree of its own children, which
+/// `:has()` tests: its own state and its child elements' subtrees, in
+/// order. An element with the same subtree, context and style as last time
+/// has descendants with the same styles.
+fn flat_subtree_states(dom: &Dom, root: NodeId) -> HashMap<NodeId, u64> {
+    let shadows = dom.has_shadow_roots();
+    let children_of = |node: NodeId| {
+        let mut children = dom.flat_child_elements(node);
+        if shadows {
+            for child in dom.child_elements(node) {
+                if !children.contains(&child) {
+                    children.push(child);
+                }
+            }
+        }
+        children
+    };
+    let mut states: HashMap<NodeId, u64> = HashMap::new();
+    let mut children: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    // Children before their parents; a host's child is a slot's as well.
+    let mut stack = vec![root];
+    while let Some(&node) = stack.last() {
+        if states.contains_key(&node) {
+            stack.pop();
+            continue;
+        }
+        let known = children.entry(node).or_insert_with(|| children_of(node));
+        let waiting: Vec<NodeId> = known
+            .iter()
+            .copied()
+            .filter(|child| !states.contains_key(child))
+            .collect();
+        if !waiting.is_empty() {
+            stack.extend(waiting);
+            continue;
+        }
+        let hash = known
+            .iter()
+            .fold(Fnv::new().word(element_state(dom, node)), |hash, child| {
+                hash.word(u64::from(child.0)).word(states[child])
+            });
+        states.insert(node, hash.0);
+        stack.pop();
+    }
+    states
 }
 
 /// The parts of an element's state that selectors test from the elements
@@ -714,6 +778,7 @@ impl Styles {
         }
         let containers = containers.unwrap_or(&|_| None);
         styles.selector_state = Some(state);
+        styles.flat_subtrees = flat_subtree_states(dom, root);
         let built;
         let rules = match indexed {
             Some(rules) => rules,
@@ -747,7 +812,16 @@ impl Styles {
         // Elements with their parent's style, whether they are inside an
         // element a `<use>` shows, their context and their lineage, and
         // whether a `:has()` answer above them may have changed.
-        type Pending = (NodeId, Option<Rc<ComputedStyle>>, bool, u64, u64, bool);
+        // And whether the query containers above it are as they were.
+        type Pending = (
+            NodeId,
+            Option<Rc<ComputedStyle>>,
+            bool,
+            u64,
+            u64,
+            bool,
+            bool,
+        );
         let mut pending: Vec<Pending> = vec![(
             root,
             None,
@@ -761,6 +835,7 @@ impl Styles {
                 .word(related_state(dom, root, &relations.ancestors))
                 .0,
             false,
+            true,
         )];
         // The DOM does not change while it is styled: each element's
         // `:has()` answers serve every rule and descendant that asks.
@@ -792,7 +867,37 @@ impl Styles {
                 }
             }
         }
-        while let Some((node, parent, shown, context, lineage, stale)) = pending.pop() {
+        // Elements above a changed `:has()` answer or a query container
+        // with a new size restyle their subtrees.
+        let mut unsettled: HashSet<NodeId> = HashSet::new();
+        if let Some(previous) = previous {
+            let mut mark = |node: NodeId| {
+                let mut current = Some(node);
+                while let Some(node) = current {
+                    if !unsettled.insert(node) {
+                        break;
+                    }
+                    current = dom.flat_parent_element(node);
+                }
+            };
+            for scope in stale_scopes.iter().chain(&previous.modified) {
+                mark(*scope);
+            }
+            for (node, style) in &previous.elements {
+                let resized = style.container_type != ContainerType::Normal
+                    && containers(*node).is_some_and(|(width, height)| {
+                        style.query_size.is_none_or(|(known_width, known_height)| {
+                            known_width != width
+                                || (style.container_type == ContainerType::Size
+                                    && known_height != height)
+                        })
+                    });
+                if resized {
+                    mark(*node);
+                }
+            }
+        }
+        while let Some((node, parent, shown, context, lineage, stale, above)) = pending.pop() {
             let element = ElementRef::new(dom, node).remembering(&answers);
             let fields = matches!(dom.local_name(node), Some("input" | "textarea"));
             // List items and summaries show markers that `::marker` styles.
@@ -1071,6 +1176,40 @@ impl Styles {
                     styles.scrollbars.insert(node, scrollbars);
                 }
             }
+            let stale = stale || stale_scopes.contains(&node);
+            // An element that kept its style and context, whose subtree is
+            // as it was, keeps its descendants' styles: what they match and
+            // inherit lies in its context, its subtree and its style.
+            let old = previous.and_then(|previous| previous.get(node));
+            let kept = old.is_some_and(|old| Rc::ptr_eq(old, &style));
+            if let Some(previous) = previous.filter(|previous| {
+                above
+                    && kept
+                    && unchanged.is_some()
+                    && !stale
+                    && !shown
+                    && !targets.contains(&node)
+                    && !paths.contains(&node)
+                    && !previous.use_paths.contains(&node)
+                    && !unsettled.contains(&node)
+                    && styles
+                        .flat_subtrees
+                        .get(&node)
+                        .is_some_and(|hash| previous.flat_subtrees.get(&node) == Some(hash))
+            }) {
+                styles.stats[3] += styles.keep_subtree(dom, previous, node);
+                styles.anchoring |=
+                    !style.anchoring.names.0.is_empty() || style.anchoring.anchored();
+                styles.elements.insert(node, style);
+                continue;
+            }
+            // Descendants query the containers above them.
+            let above = above
+                && old.is_some_and(|old| {
+                    old.container_type == style.container_type
+                        && old.container_name == style.container_name
+                        && old.query_size == style.query_size
+                });
             let shown = shown || targets.contains(&node);
             let rendered = shown || style.display != Display::None;
             // Rendering follows the flat tree: a host's shadow tree, and
@@ -1119,9 +1258,16 @@ impl Styles {
                         .word(place);
                 }
             }
-            let stale = stale || stale_scopes.contains(&node);
             for (child, context, lineage) in contexts.into_iter().rev() {
-                pending.push((child, Some(style.clone()), shown, context, lineage, stale));
+                pending.push((
+                    child,
+                    Some(style.clone()),
+                    shown,
+                    context,
+                    lineage,
+                    stale,
+                    above,
+                ));
             }
             styles.anchoring |= !style.anchoring.names.0.is_empty() || style.anchoring.anchored();
             styles.elements.insert(node, style);
@@ -1130,7 +1276,43 @@ impl Styles {
         if relational {
             styles.has_answers = answers.entries();
         }
+        styles.use_paths = paths;
         styles
+    }
+
+    /// Copies the styles of `node`'s descendants that `previous` styled,
+    /// with what the next computation reuses of them. The number copied.
+    fn keep_subtree(&mut self, dom: &Dom, previous: &Styles, node: NodeId) -> u32 {
+        let mut count = 0;
+        let mut pending = dom.flat_child_elements(node);
+        while let Some(child) = pending.pop() {
+            let Some(style) = previous.elements.get(&child) else {
+                continue;
+            };
+            count += 1;
+            self.anchoring |= !style.anchoring.names.0.is_empty() || style.anchoring.anchored();
+            self.elements.insert(child, style.clone());
+            copy_entry(&previous.contexts, &mut self.contexts, child);
+            copy_entry(&previous.retained, &mut self.retained, child);
+            copy_entry(
+                &previous.subject_relational,
+                &mut self.subject_relational,
+                child,
+            );
+            copy_entry(&previous.ancestral, &mut self.ancestral, child);
+            copy_entry(&previous.scrollbar_rules, &mut self.scrollbar_rules, child);
+            copy_entry(&previous.scrollbars, &mut self.scrollbars, child);
+            for slot in 0..4 {
+                if let Some(pseudo) = previous.pseudo.get(&(child, slot)) {
+                    self.pseudo.insert((child, slot), pseudo.clone());
+                }
+                if let Some(matched) = previous.pseudo_matched.get(&(child, slot)) {
+                    self.pseudo_matched.insert((child, slot), matched.clone());
+                }
+            }
+            pending.extend(dom.flat_child_elements(child));
+        }
+        count
     }
 
     /// The size of an element's nearest query container with a name, or of
@@ -1212,6 +1394,7 @@ impl Styles {
         let style = self.elements.get_mut(&node)?;
         self.selector_state = None;
         self.retained.remove(&node);
+        self.modified.insert(node);
         Some(Rc::make_mut(style))
     }
 
@@ -1273,8 +1456,9 @@ impl Styles {
     }
 
     /// Elements styled by the computation that made these styles, those
-    /// whose matched rules and those whose computed styles were reused.
-    pub fn stats(&self) -> [u32; 3] {
+    /// whose matched rules and those whose computed styles were reused, and
+    /// the elements of unchanged subtrees that kept their styles.
+    pub fn stats(&self) -> [u32; 4] {
         self.stats
     }
 

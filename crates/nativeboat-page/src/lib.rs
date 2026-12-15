@@ -1077,9 +1077,9 @@ impl DocumentPage {
             )),
         };
         nativeboat_native::platform::trace_layout(|| {
-            let [styled, matched, kept] = styles.stats();
+            let [styled, matched, kept, copied] = styles.stats();
             alloc::format!(
-                "style {:.2} ms{}, {styled} elements, {matched} matches and {kept} styles reused",
+                "style {:.2} ms{}, {styled} elements, {matched} matches and {kept} styles reused, {copied} kept with unchanged subtrees",
                 nativeboat_native::platform::now() - started,
                 if changed { " (sheets changed)" } else { "" }
             )
