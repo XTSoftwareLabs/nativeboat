@@ -197,3 +197,44 @@ fn wrapper_tables_keep_only_reachable_wrappers() {
     assert!(matches!(size, Value::Number(size) if size == 1.0));
     drop((map, set, realm));
 }
+
+/// A collection of only the new objects frees their cycles and keeps what
+/// older objects hold; a full one frees the old cycles too.
+#[test]
+fn collections_of_new_objects_free_only_new_cycles() {
+    let old_first = object();
+    let old_second = object();
+    link(&old_first, "next", &old_second);
+    link(&old_second, "next", &old_first);
+    let holder = object();
+    collect();
+    let (old_first_weak, old_second_weak) = (old_first.downgrade(), old_second.downgrade());
+    drop((old_first, old_second));
+    let first = object();
+    let second = object();
+    link(&first, "next", &second);
+    link(&second, "next", &first);
+    let held = object();
+    link(&holder, "held", &held);
+    link(&held, "me", &held);
+    let (first_weak, second_weak, held_weak) =
+        (first.downgrade(), second.downgrade(), held.downgrade());
+    drop((first, second, held));
+    let collected = collect_new();
+    assert!(!collected.full);
+    assert!(
+        !first_weak.alive() && !second_weak.alive(),
+        "a new cycle goes"
+    );
+    assert!(held_weak.alive(), "an old object keeps what it holds");
+    assert!(
+        old_first_weak.alive() && old_second_weak.alive(),
+        "old cycles wait"
+    );
+    assert!(collect().full);
+    assert!(!old_first_weak.alive() && !old_second_weak.alive());
+    assert!(held_weak.alive());
+    drop(holder);
+    collect();
+    assert!(!held_weak.alive());
+}
