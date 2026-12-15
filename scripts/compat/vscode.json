@@ -12,6 +12,9 @@
     "!extensions/vscode-test-resolver",
     "!extensions/copilot"
   ],
+  "webAssembly": [
+    "node_modules/vscode-oniguruma/release/onig.wasm"
+  ],
   "documents": [
     "src/vs/workbench/contrib/webview/browser/pre/*.html"
   ],
