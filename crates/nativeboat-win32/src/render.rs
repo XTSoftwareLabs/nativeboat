@@ -146,6 +146,12 @@ fn placed(item: &DisplayItem, rect: Rect, size: (f32, f32)) -> DisplayItem {
             ),
             radii: *radii,
         },
+        // The image's transforms, as its text's, hold all of the image's
+        // own; they are placed in `rect` too.
+        DisplayItem::PushTransform(transform) => DisplayItem::PushTransform(multiply(
+            [scale_x, 0.0, 0.0, scale_y, rect.x, rect.y],
+            *transform,
+        )),
         other => other.clone(),
     }
 }
@@ -156,7 +162,9 @@ fn placed(item: &DisplayItem, rect: Rect, size: (f32, f32)) -> DisplayItem {
 /// returns its natural size.
 pub fn add_image(url: &str, bytes: &[u8]) -> Option<(f32, f32)> {
     if let Some(source) = svg_source(bytes) {
-        let (size, items) = nativeboat_layout::svg::image(source)?;
+        // Text in the image is measured as the page's is.
+        let measurer = crate::fonts::GdiMeasurer::new();
+        let (size, items) = nativeboat_layout::svg::image(source, Some(&measurer))?;
         if let Some(old) = IMAGES.with_borrow_mut(|images| images.remove(url)) {
             // SAFETY: the replaced image is no longer referenced.
             unsafe { GdipDisposeImage(old.handle) };
