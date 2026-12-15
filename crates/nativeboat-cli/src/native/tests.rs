@@ -5088,6 +5088,50 @@ fn renderer_module_chunks_preserve_ids_and_compile_dependencies_first() {
     assert!(root_dispatcher.contains("renderer_leaf_dispatcher::evaluate_commonjs(2"));
 }
 
+/// With a child executable, the program's own holds the modules its main
+/// module reaches and those no forked module reaches, with all those reach;
+/// chunks hold modules of one kind.
+#[test]
+fn the_main_executable_leaves_out_what_only_children_reach() {
+    let sources = vec![
+        vec!["fn m0() { m1(); }".to_owned()],
+        vec!["fn m1() {}".to_owned()],
+        vec!["fn m2() { m3(); m1(); }".to_owned()],
+        vec!["fn m3() {}".to_owned()],
+        vec!["fn m4() { realm.dynamic_import(3); }".to_owned()],
+        vec!["fn m5() {}".to_owned()],
+        vec![
+            "fn m6() { realm.dynamic_import_matching(&__specifier, &[(\"a\\\", 9)\", 1), (\"b\", 2)]); }"
+                .to_owned(),
+        ],
+        vec!["fn m7() {}".to_owned()],
+    ];
+    let units = ModuleUnits::of(&sources);
+    // Entries: the main module, two forks, a lazy entry that only the main
+    // module's dependency imports, a lazy entry nothing imports.
+    let entry = "0 => {\nif self.states[0] {}\n1 => {\nif self.states[2] {}\n2 => {\nif self.states[6] {}\n3 => {\nif self.states[5] {}\n4 => {\nif self.states[7] {}\nfn evaluate_1(\nself.evaluate_4(realm)\n";
+    let (edges, roots) = module_edges(&units, entry);
+    assert_eq!(roots.get(&2), Some(&Some(6)));
+    // A computed import's candidates, whatever their keys hold.
+    assert_eq!(edges[6].iter().copied().collect::<Vec<_>>(), [2, 6]);
+    assert_eq!(edges[4].iter().copied().collect::<Vec<_>>(), [5]);
+    assert_eq!(
+        main_executable_modules(&units, entry, 2),
+        [true, true, false, false, true, true, false, true]
+    );
+    let classes = main_executable_modules(&units, entry, 2);
+    let (chunks, _) = module_chunk_map_by(&units, 1 << 20, Some(&classes));
+    for chunk in &chunks {
+        assert!(
+            chunk
+                .iter()
+                .all(|unit| classes[units.modules[*unit]] == classes[units.modules[chunk[0]]])
+        );
+    }
+    assert!(chunks.len() > 1);
+    assert_eq!(module_chunk_map(&units, 1 << 20).0.len(), 1);
+}
+
 #[test]
 fn a_module_in_parts_spreads_over_chunks_that_name_each_other() {
     let sources = vec![
@@ -7993,6 +8037,54 @@ fn worker_threads_run_compiled_modules() {
         "{}",
         String::from_utf8_lossy(&executed.stderr)
     );
+}
+
+/// A program built with a child executable runs its forked modules in that
+/// one, which runs nothing else.
+#[test]
+fn forked_modules_run_in_the_child_executable() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-child-test","type":"module","main":"main.js","devDependencies":{"electron":"44"},"nativeboat":{"forks":["worker.js"],"childExecutable":true}}"#,
+        ),
+        (
+            "main.js",
+            "import { Worker } from 'node:worker_threads';\n\
+             import { fileURLToPath } from 'node:url';\n\
+             const worker = new Worker(fileURLToPath(new URL('./worker.js', import.meta.url)));\n\
+             worker.on('message', (value) => { console.log('message', value); worker.postMessage('stop'); });\n\
+             worker.on('exit', (code) => console.log('exit', code));\n\
+             setTimeout(() => { console.log('lost'); process.exit(0); }, 15000).unref();\n\
+             worker.postMessage('go');",
+        ),
+        (
+            "worker.js",
+            "import { parentPort } from 'node:worker_threads';\n\
+             import { basename } from 'node:path';\n\
+             parentPort.on('message', (value) => {\n\
+               if (value === 'stop') process.exit(0);\n\
+               parentPort.postMessage(basename(process.execPath));\n\
+             });",
+        ),
+    ]);
+    let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let executed = Command::new(fixture.path("native-output/native-child-test.exe"))
+        .output()
+        .unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        "message native-child-test-node.exe\nexit 0\n",
+        "{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+    let alone = Command::new(fixture.path("native-output/native-child-test-node.exe"))
+        .output()
+        .unwrap();
+    assert_eq!(alone.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&alone.stderr).contains("start the application instead"));
 }
 
 #[test]

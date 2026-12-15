@@ -3240,13 +3240,14 @@ fn link_inner(
         .as_deref()
         .map(|renderer| page_library(&rustc, &cache, key, &dependencies, renderer))
         .transpose()?;
-    let context_libraries = compile_context_libraries(
+    let (context_libraries, child_library) = compile_context_libraries(
         &rustc,
         key,
         &work.0,
         &dependencies,
         compilation,
         &project.root,
+        child_roots(project, compilation),
     )?;
     let library = |name: &str| {
         let mut argument = OsString::from(format!("--extern={name}="));
@@ -3264,46 +3265,56 @@ fn link_inner(
     let source = application_source(project, compilation, node.is_some(), renderer.is_some())?;
     write_file(&work.0.join("app.rs"), source.as_bytes())
         .map_err(|error| format!("cannot write generated native application: {error}"))?;
+    // What every executable of the application links: the runtime, the
+    // Node.js library and the folder of generated crates.
+    let common_arguments = |source: &str, crate_name: &str| {
+        let mut arguments: Vec<OsString> = vec![
+            source.into(),
+            "--edition=2024".into(),
+            format!("--crate-name={crate_name}").into(),
+            library("nativeboat_native"),
+            library("nativeboat_start"),
+            runtime_dependencies.clone(),
+            matcher_dependencies.clone(),
+            url_dependencies.clone(),
+            encoding_dependencies.clone(),
+        ];
+        if let Some((node, _)) = &node {
+            let mut argument = OsString::from("--extern=nativeboat_node=");
+            argument.push(node.join("libnativeboat_node.rlib"));
+            arguments.push(argument);
+        }
+        arguments
+    };
+    let context_arguments = |library: &ContextLibrary| {
+        let mut argument = OsString::from(format!("--extern={}", library.crate_name));
+        argument.push("=");
+        argument.push(&library.path);
+        core::iter::once(argument)
+            .chain(library.dependency_dirs.iter().map(|path| {
+                let mut dependency = OsString::from("-Ldependency=");
+                dependency.push(path);
+                dependency
+            }))
+            .collect::<Vec<_>>()
+    };
     // The manifest, version information and icon, written by nativeboat.
     let resources = work.0.join("app.res");
     let data = crate::resources::resources(&project.metadata)?;
     write_file(&resources, &data)
         .map_err(|error| format!("cannot write {}: {error}", resources.display()))?;
-    let mut arguments: Vec<OsString> = vec![
-        "app.rs".into(),
-        "--edition=2024".into(),
-        "--crate-name=nativeboat_app".into(),
-        library("nativeboat_native"),
-        library("nativeboat_start"),
-        runtime_dependencies,
-        matcher_dependencies,
-        url_dependencies,
-        encoding_dependencies,
-    ];
-    if let Some((node, _)) = &node {
-        let mut argument = OsString::from("--extern=nativeboat_node=");
-        argument.push(node.join("libnativeboat_node.rlib"));
-        arguments.push(argument);
-    }
+    let mut arguments = common_arguments("app.rs", "nativeboat_app");
     if let Some((page, _)) = &page {
         let mut argument = OsString::from("--extern=nativeboat_page=");
         argument.push(page.join("libnativeboat_page.rlib"));
         arguments.push(argument);
     }
-    for library in context_libraries {
-        let mut argument = OsString::from(format!("--extern={}", library.crate_name));
-        argument.push("=");
-        argument.push(library.path);
-        arguments.push(argument);
-        arguments.extend(library.dependency_dirs.iter().map(|path| {
-            let mut dependency = OsString::from("-Ldependency=");
-            dependency.push(path);
-            dependency
-        }));
+    for library in &context_libraries {
+        arguments.extend(context_arguments(library));
     }
     let mut generated_dependencies = OsString::from("-Ldependency=");
     generated_dependencies.push(&work.0);
-    arguments.push(generated_dependencies);
+    arguments.push(generated_dependencies.clone());
     if let Some(renderer) = &renderer {
         for crate_name in [
             "nativeboat_win32",
@@ -3326,36 +3337,39 @@ fn link_inner(
     // memory-bounded optimization profile for this whole-program translation;
     // the native runtime and renderer rlibs retain their own release settings.
     const APP_OPT_LEVEL: u8 = 0;
+    let link_arguments = |output: &str| -> Vec<OsString> {
+        vec![
+            "-Cpanic=abort".into(),
+            format!("-Copt-level={APP_OPT_LEVEL}").into(),
+            "-Ccodegen-units=1".into(),
+            "-Dwarnings".into(),
+            "-Clinker=rust-lld".into(),
+            "-Clinker-flavor=lld-link".into(),
+            "-Clink-arg=/NODEFAULTLIB".into(),
+            "-Clink-arg=/ENTRY:nativeboat_start".into(),
+            // Electron applications are windowed programs: no console
+            // window opens with them. Redirected standard handles still
+            // reach the program.
+            "-Clink-arg=/SUBSYSTEM:WINDOWS".into(),
+            "-Clink-arg=/STACK:268435456".into(),
+            // rustc turns identical code folding off for unoptimized
+            // crates such as this one; generated code repeats many
+            // identical functions, which folding merges.
+            "-Clink-arg=/OPT:ICF".into(),
+            {
+                let mut argument = OsString::from("-Clink-arg=");
+                argument.push(&resources);
+                argument
+            },
+            "-o".into(),
+            output.into(),
+        ]
+    };
     toolchain(
         &rustc,
         &[
             arguments,
-            vec![
-                "-Cpanic=abort".into(),
-                format!("-Copt-level={APP_OPT_LEVEL}").into(),
-                "-Ccodegen-units=1".into(),
-                "-Dwarnings".into(),
-                "-Clinker=rust-lld".into(),
-                "-Clinker-flavor=lld-link".into(),
-                "-Clink-arg=/NODEFAULTLIB".into(),
-                "-Clink-arg=/ENTRY:nativeboat_start".into(),
-                // Electron applications are windowed programs: no console
-                // window opens with them. Redirected standard handles still
-                // reach the program.
-                "-Clink-arg=/SUBSYSTEM:WINDOWS".into(),
-                "-Clink-arg=/STACK:268435456".into(),
-                // rustc turns identical code folding off for unoptimized
-                // crates such as this one; generated code repeats many
-                // identical functions, which folding merges.
-                "-Clink-arg=/OPT:ICF".into(),
-                {
-                    let mut argument = OsString::from("-Clink-arg=");
-                    argument.push(&resources);
-                    argument
-                },
-                "-o".into(),
-                "app.exe".into(),
-            ],
+            link_arguments("app.exe"),
             link_map(std::env::var_os("NATIVEBOAT_LINK_MAP")),
         ]
         .concat(),
@@ -3363,6 +3377,24 @@ fn link_inner(
     )?;
     if let Some(command) = &args.sign {
         sign(command, &work.0.join("app.exe"), &project.root)?;
+    }
+    // The child executable: the main graph with every module, for the
+    // program's forked children, and no pages.
+    if let Some(child) = &child_library {
+        let source = child_application_source(project, compilation, node.is_some());
+        write_file(&work.0.join("child.rs"), source.as_bytes())
+            .map_err(|error| format!("cannot write generated child executable: {error}"))?;
+        let mut arguments = common_arguments("child.rs", "nativeboat_child");
+        arguments.extend(context_arguments(child));
+        arguments.push(generated_dependencies);
+        toolchain(
+            &rustc,
+            &[arguments, link_arguments("child.exe")].concat(),
+            &work.0,
+        )?;
+        if let Some(command) = &args.sign {
+            sign(command, &work.0.join("child.exe"), &project.root)?;
+        }
     }
     // The application's files first, so extraResources and extraFiles
     // replace any of them, as in an electron-builder package. Files inside
@@ -3427,6 +3459,11 @@ fn link_inner(
     let executable = directory.join(format!("{name}.exe"));
     publish_with_retry(&work.0.join("app.exe"), &executable, rename_executable)
         .map_err(|error| format!("cannot publish {}: {error}", executable.display()))?;
+    if child_library.is_some() {
+        let child = directory.join(child_executable_name(project));
+        publish_with_retry(&work.0.join("child.exe"), &child, rename_executable)
+            .map_err(|error| format!("cannot publish {}: {error}", child.display()))?;
+    }
     let notices = directory.join(NOTICES_FILE);
     std::fs::write(&notices, app_notices())
         .map_err(|error| format!("cannot write {}: {error}", notices.display()))?;
@@ -3483,14 +3520,16 @@ fn compile_context_libraries(
     dependencies: &[&Path],
     compilation: &NativeCompilation,
     root: &Path,
-) -> Result<Vec<ContextLibrary>, String> {
+    children: Option<usize>,
+) -> Result<(Vec<ContextLibrary>, Option<ContextLibrary>), String> {
     let runtime_fingerprint =
         artifact_fingerprint(&dependencies[0].join("libnativeboat_native.rlib"))?;
     let generated_toolchain_key = generated_toolchain_key(toolchain_key, runtime_fingerprint);
     let mut libraries = Vec::new();
     let mut contexts = Vec::new();
+    let mut child = None;
     if let Some(main) = &compilation.main {
-        libraries.push(compile_split_context_library(
+        let (library, child_library) = compile_split_context_library(
             rustc,
             staging,
             GeneratedCacheInputs {
@@ -3503,7 +3542,10 @@ fn compile_context_libraries(
             // their own processes, and lazily imported ones when imported.
             (main, 1),
             &std::collections::BTreeMap::new(),
-        )?);
+            children,
+        )?;
+        libraries.push(library);
+        child = child_library;
     }
     for (kind, entries) in [("preload", &compilation.preloads)] {
         for (index, context) in entries.iter().enumerate() {
@@ -3548,20 +3590,24 @@ fn compile_context_libraries(
         });
     }
     for (index, context) in compilation.renderers.iter().enumerate() {
-        libraries.push(compile_split_context_library(
-            rustc,
-            staging,
-            GeneratedCacheInputs {
-                toolchain_key: generated_toolchain_key,
-                dependencies,
-            },
-            "renderer",
-            (index, &graph_name(root, &context.entry)),
-            (&context.module, context.entry_count),
-            &compilation.stylesheets,
-        )?);
+        libraries.push(
+            compile_split_context_library(
+                rustc,
+                staging,
+                GeneratedCacheInputs {
+                    toolchain_key: generated_toolchain_key,
+                    dependencies,
+                },
+                "renderer",
+                (index, &graph_name(root, &context.entry)),
+                (&context.module, context.entry_count),
+                &compilation.stylesheets,
+                None,
+            )?
+            .0,
+        );
     }
-    Ok(libraries)
+    Ok((libraries, child))
 }
 
 /// Compiles a large context as module chunks plus a small graph/link crate.
@@ -3620,10 +3666,15 @@ fn compile_split_context_library(
     (index, graph): (usize, &str),
     module_graph: (&DynamicModule, usize),
     stylesheets: &std::collections::BTreeMap<String, String>,
-) -> Result<ContextLibrary, String> {
+    children: Option<usize>,
+) -> Result<(ContextLibrary, Option<ContextLibrary>), String> {
     let (module, entry_count) = module_graph;
     let units = ModuleUnits::of(module.module_rust_parts());
-    let (chunks, unit_chunk) = module_chunk_map(&units, CHUNK_BYTES);
+    // With a child executable, the graph's own executable holds only some
+    // modules: chunks hold modules of one kind.
+    let main_modules = children
+        .map(|children| main_executable_modules(&units, module.entry_rust_source(), children));
+    let (chunks, unit_chunk) = module_chunk_map_by(&units, CHUNK_BYTES, main_modules.as_deref());
     if std::env::var_os("NATIVEBOAT_TRACE_REACH").is_some() {
         eprint!(
             "{}",
@@ -3747,22 +3798,13 @@ fn compile_split_context_library(
         .map(|(path, identity)| (Some(path), Some(identity)))
         .unzip();
 
-    // Keep the final project crate's direct dependency fanout bounded. A
-    // MarkText renderer can contain dozens of module chunks; importing every
-    // chunk into one crate makes rustc load all generated metadata at once and
-    // can exhaust its memory before the executable link begins.
-    const MAX_FORWARDER_CHILDREN: usize = 8;
     let mut generated_dependency_paths = cache_inputs
         .dependencies
         .iter()
         .map(|path| path.to_path_buf())
         .collect::<Vec<_>>();
     generated_dependency_paths.push(linked.clone());
-    let generated_dependency_refs = generated_dependency_paths
-        .iter()
-        .map(PathBuf::as_path)
-        .collect::<Vec<_>>();
-    let mut forwarders = chunk_names
+    let forwarders = chunk_names
         .iter()
         .zip(&chunk_paths)
         .zip(&chunks)
@@ -3795,16 +3837,95 @@ fn compile_split_context_library(
             }
         })
         .collect::<Vec<_>>();
+    // Every module's references in the entry source go through the
+    // dispatcher, which knows those its executable holds.
+    let modules = forwarders
+        .iter()
+        .flat_map(|forwarder| forwarder.modules.iter().copied())
+        .collect::<Vec<_>>();
+    let commonjs_modules = forwarders
+        .iter()
+        .flat_map(|forwarder| forwarder.commonjs_modules.iter().copied())
+        .collect::<Vec<_>>();
+    let graph_library = |graph: &str, crate_name: String, forwarders: Vec<ForwarderLibrary>| {
+        let dispatcher = compile_dispatcher_tree(
+            rustc,
+            &cache,
+            staging,
+            cache_inputs.toolchain_key,
+            &generated_dependency_paths,
+            (kind, graph),
+            forwarders,
+        )?;
+        compile_graph_library(
+            rustc,
+            &cache,
+            staging,
+            cache_inputs.toolchain_key,
+            crate_name,
+            &generated_dependency_paths,
+            &dispatcher,
+            &linked_entry_source(
+                module.entry_rust_source(),
+                &dispatcher.crate_name,
+                &modules,
+                &commonjs_modules,
+                entry_count,
+                module.scripts(),
+                stylesheets,
+            ),
+        )
+    };
+    let crate_name = format!("nativeboat_{kind}_{index}");
+    let Some(main_modules) = main_modules else {
+        return Ok((graph_library(graph, crate_name, forwarders)?, None));
+    };
+    // The child executable holds every module; the program's own, the
+    // chunks of its modules.
+    let child = graph_library(
+        &format!("{graph}_child"),
+        format!("{crate_name}_child"),
+        forwarders.clone(),
+    )?;
+    // A chunk's modules are of one kind: its first unit's.
+    let own = forwarders
+        .into_iter()
+        .zip(&chunks)
+        .filter(|(_, units_of)| main_modules[units.modules[units_of[0]]])
+        .map(|(forwarder, _)| forwarder)
+        .collect();
+    Ok((graph_library(graph, crate_name, own)?, Some(child)))
+}
+
+/// Compiles the tree of module dispatchers over chunk crates. The final
+/// project crate's direct dependency fanout stays bounded: a MarkText
+/// renderer can contain dozens of module chunks, and importing every chunk
+/// into one crate makes rustc load all generated metadata at once, which
+/// can exhaust its memory before the executable link begins.
+fn compile_dispatcher_tree(
+    rustc: &Toolchain,
+    cache: &Path,
+    staging: &Path,
+    toolchain_key: u64,
+    dependencies: &[PathBuf],
+    (kind, graph): (&str, &str),
+    mut forwarders: Vec<ForwarderLibrary>,
+) -> Result<ForwarderLibrary, String> {
+    const MAX_FORWARDER_CHILDREN: usize = 8;
+    let dependencies = dependencies
+        .iter()
+        .map(PathBuf::as_path)
+        .collect::<Vec<_>>();
     let mut level = 0;
     while forwarders.len() > 1 || level == 0 {
         let mut next = Vec::new();
         for (group, children) in forwarders.chunks(MAX_FORWARDER_CHILDREN).enumerate() {
             next.push(compile_module_dispatcher(
                 rustc,
-                &cache,
+                cache,
                 staging,
-                cache_inputs.toolchain_key,
-                &generated_dependency_refs,
+                toolchain_key,
+                &dependencies,
                 ForwarderIdentity {
                     kind,
                     graph,
@@ -3817,34 +3938,38 @@ fn compile_split_context_library(
         forwarders = next;
         level += 1;
     }
-    let dispatcher = forwarders
+    Ok(forwarders
         .pop()
-        .expect("a renderer graph with modules has a module dispatcher");
+        .expect("a graph with modules has a module dispatcher"))
+}
+
+/// Compiles a graph's own crate, the entry source over its dispatcher.
+#[allow(clippy::too_many_arguments)]
+fn compile_graph_library(
+    rustc: &Toolchain,
+    cache: &Path,
+    staging: &Path,
+    toolchain_key: u64,
+    crate_name: String,
+    dependencies: &[PathBuf],
+    dispatcher: &ForwarderLibrary,
+    entry_source: &str,
+) -> Result<ContextLibrary, String> {
     let mut dispatcher_extern = OsString::from(format!("--extern={}=", dispatcher.crate_name));
     dispatcher_extern.push(&dispatcher.path);
-
-    let crate_name = format!("nativeboat_{kind}_{index}");
     let mut source = dynamic_graph_prelude();
-    source.push_str(&linked_entry_source(
-        module.entry_rust_source(),
-        &dispatcher.crate_name,
-        &dispatcher.modules,
-        &dispatcher.commonjs_modules,
-        entry_count,
-        module.scripts(),
-        stylesheets,
-    ));
+    source.push_str(entry_source);
     let source_name = format!("{crate_name}.rs");
-    let mut renderer_dependency_paths = generated_dependency_paths;
-    renderer_dependency_paths.extend(dispatcher.dependency_dirs.iter().cloned());
+    let mut dependency_paths = dependencies.to_vec();
+    dependency_paths.extend(dispatcher.dependency_dirs.iter().cloned());
     let mut seen_dependency_paths = std::collections::BTreeSet::new();
-    renderer_dependency_paths.retain(|path| seen_dependency_paths.insert(path.clone()));
-    let renderer_dependency_refs = renderer_dependency_paths
+    dependency_paths.retain(|path| seen_dependency_paths.insert(path.clone()));
+    let dependency_refs = dependency_paths
         .iter()
         .map(PathBuf::as_path)
         .collect::<Vec<_>>();
     let fingerprint = generated_rlib_fingerprint(
-        cache_inputs.toolchain_key,
+        toolchain_key,
         &crate_name,
         &source,
         &[dispatcher.fingerprint],
@@ -3852,9 +3977,9 @@ fn compile_split_context_library(
     let externs = [dispatcher_extern];
     let (output, _) = compile_generated_rlib_cached(
         rustc,
-        &cache,
+        cache,
         staging,
-        &renderer_dependency_refs,
+        &dependency_refs,
         GeneratedRlib {
             externs: &externs,
             crate_name: &crate_name,
@@ -3867,10 +3992,11 @@ fn compile_split_context_library(
     Ok(ContextLibrary {
         crate_name,
         path: output,
-        dependency_dirs: renderer_dependency_paths,
+        dependency_dirs: dependency_paths,
     })
 }
 
+#[derive(Clone)]
 struct ForwarderLibrary {
     crate_name: String,
     path: PathBuf,
@@ -4104,10 +4230,21 @@ fn module_chunk_map(
     units: &ModuleUnits<'_>,
     limit: usize,
 ) -> (Vec<Vec<usize>>, Vec<Option<usize>>) {
+    module_chunk_map_by(units, limit, None)
+}
+
+/// [`module_chunk_map`] with each module in one of two classes, which no
+/// chunk mixes: the main executable links only chunks of its own modules.
+fn module_chunk_map_by(
+    units: &ModuleUnits<'_>,
+    limit: usize,
+    classes: Option<&[bool]>,
+) -> (Vec<Vec<usize>>, Vec<Option<usize>>) {
     let edges = (0..units.sources.len())
         .map(|unit| unit_targets(units, unit))
         .collect::<Vec<_>>();
     let components = strongly_connected_components(&edges);
+    let class = |unit: usize| classes.is_some_and(|classes| classes[units.modules[unit]]);
     let mut chunks: Vec<Vec<usize>> = Vec::new();
     let mut bytes = 0usize;
     for component in components {
@@ -4118,7 +4255,13 @@ fn module_chunk_map(
         if component_bytes == 0 {
             continue;
         }
+        // A cycle's modules reach each other, so share a class.
+        let other_class = chunks
+            .last()
+            .and_then(|chunk| chunk.first())
+            .is_some_and(|first| class(*first) != class(component[0]));
         if chunks.is_empty()
+            || other_class
             || (!chunks.last().unwrap().is_empty() && bytes + component_bytes > limit)
         {
             chunks.push(Vec::new());
@@ -4142,6 +4285,69 @@ fn module_chunk_map(
 /// be any of the graph's roots.
 fn root_reach(units: &ModuleUnits<'_>, entry_rust: &str, graph: &str) -> String {
     use std::fmt::Write as _;
+    let modules = units.last.len();
+    let (edges, entry_roots) = module_edges(units, entry_rust);
+    let mut computed = vec![false; modules];
+    for unit in 0..units.sources.len() {
+        let source = units.sources[unit];
+        if source.contains("require_unlinked(") || source.contains("require_function(") {
+            computed[units.modules[unit]] = true;
+        }
+    }
+    let path_of = |module: usize| {
+        units.sources[units.last[module]]
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix("/// `")?.strip_suffix('`'))
+            .unwrap_or("?")
+            .to_owned()
+    };
+    let bytes_of = |module: usize| {
+        (units.first[module]..=units.last[module])
+            .map(|unit| units.sources[unit].len())
+            .sum::<usize>()
+    };
+    let total: usize = (0..modules).map(bytes_of).sum();
+    let mut report = String::new();
+    for (entry, root) in &entry_roots {
+        let Some(root) = *root else { continue };
+        // The first roots, the program's own; later ones are lazy entries.
+        if *entry > 12 {
+            break;
+        }
+        let reached = reached(&edges, &[root]);
+        let count = reached.iter().filter(|reached| **reached).count();
+        let bytes: usize = (0..modules)
+            .filter(|module| reached[*module])
+            .map(bytes_of)
+            .sum();
+        let computing: Vec<usize> = (0..modules)
+            .filter(|module| reached[*module] && computed[*module])
+            .collect();
+        let _ = writeln!(
+            report,
+            "nativeboat: {graph} entry {entry} ({}) reaches {count} of {modules} modules, {} of {} MB of Rust; {} require computed modules",
+            path_of(root),
+            bytes >> 20,
+            total >> 20,
+            computing.len()
+        );
+        for module in computing.iter().take(20) {
+            let _ = writeln!(report, "  computes requires: {}", path_of(*module));
+        }
+    }
+    report
+}
+
+/// What each module of a graph evaluates, requires, imports and imports
+/// dynamically, by the names its Rust and the graph's entry source give,
+/// and the module each of the graph's entries evaluates.
+type ModuleEdges = (
+    Vec<std::collections::BTreeSet<usize>>,
+    std::collections::BTreeMap<usize, Option<usize>>,
+);
+
+fn module_edges(units: &ModuleUnits<'_>, entry_rust: &str) -> ModuleEdges {
     let modules = units.last.len();
     let mut edges = vec![std::collections::BTreeSet::new(); modules];
     for unit in 0..units.sources.len() {
@@ -4187,83 +4393,84 @@ fn root_reach(units: &ModuleUnits<'_>, entry_rust: &str, graph: &str) -> String 
         }
     }
     let entry_module = |entry: usize| entry_roots.get(&entry).copied().flatten();
-    let mut computed = vec![false; modules];
     for unit in 0..units.sources.len() {
         let source = units.sources[unit];
         let module = units.modules[unit];
-        for marker in ["realm.dynamic_import(", "realm.dynamic_import_matching("] {
-            let mut remaining = source;
-            while let Some(position) = remaining.find(marker) {
-                let rest = &remaining[position + marker.len()..];
-                let end = rest.find(')').unwrap_or(rest.len());
-                // The entries named, as `(key, entry)` pairs or one number.
-                for piece in rest[..end].split(|c: char| !c.is_ascii_digit()) {
-                    if let Ok(entry) = piece.parse::<usize>()
-                        && let Some(root) = entry_module(entry)
-                    {
-                        edges[module].insert(root);
-                    }
-                }
-                remaining = &rest[end..];
+        // An import of one entry names its number; a computed import, the
+        // `("key", entry)` pairs of its candidates.
+        let mut remaining = source;
+        while let Some(position) = remaining.find("realm.dynamic_import(") {
+            let rest = &remaining[position + "realm.dynamic_import(".len()..];
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            if let Ok(entry) = rest[..digits].parse::<usize>()
+                && let Some(root) = entry_module(entry)
+            {
+                edges[module].insert(root);
             }
+            remaining = rest;
         }
-        if source.contains("require_unlinked(") || source.contains("require_function(") {
-            computed[module] = true;
+        let mut remaining = source;
+        while let Some(position) = remaining.find("realm.dynamic_import_matching(") {
+            let rest = &remaining[position + "realm.dynamic_import_matching(".len()..];
+            let end = rest.find("])").unwrap_or(rest.len());
+            let mut candidates = &rest[..end];
+            while let Some(at) = candidates.find("\", ") {
+                let after = &candidates[at + 3..];
+                let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+                if after[digits..].starts_with(')')
+                    && let Ok(entry) = after[..digits].parse::<usize>()
+                    && let Some(root) = entry_module(entry)
+                {
+                    edges[module].insert(root);
+                }
+                candidates = after;
+            }
+            remaining = &rest[end..];
         }
     }
-    let path_of = |module: usize| {
-        units.sources[units.last[module]]
-            .lines()
-            .rev()
-            .find_map(|line| line.strip_prefix("/// `")?.strip_suffix('`'))
-            .unwrap_or("?")
-            .to_owned()
-    };
-    let bytes_of = |module: usize| {
-        (units.first[module]..=units.last[module])
-            .map(|unit| units.sources[unit].len())
-            .sum::<usize>()
-    };
-    let total: usize = (0..modules).map(bytes_of).sum();
-    let mut report = String::new();
-    for (entry, root) in &entry_roots {
-        let Some(root) = *root else { continue };
-        // The first roots, the program's own; later ones are lazy entries.
-        if *entry > 12 {
-            break;
-        }
-        let mut reached = vec![false; modules];
-        let mut pending = vec![root];
-        reached[root] = true;
-        while let Some(module) = pending.pop() {
-            for target in &edges[module] {
-                if !reached[*target] {
-                    reached[*target] = true;
-                    pending.push(*target);
-                }
-            }
-        }
-        let count = reached.iter().filter(|reached| **reached).count();
-        let bytes: usize = (0..modules)
-            .filter(|module| reached[*module])
-            .map(bytes_of)
-            .sum();
-        let computing: Vec<usize> = (0..modules)
-            .filter(|module| reached[*module] && computed[*module])
-            .collect();
-        let _ = writeln!(
-            report,
-            "nativeboat: {graph} entry {entry} ({}) reaches {count} of {modules} modules, {} of {} MB of Rust; {} require computed modules",
-            path_of(root),
-            bytes >> 20,
-            total >> 20,
-            computing.len()
-        );
-        for module in computing.iter().take(20) {
-            let _ = writeln!(report, "  computes requires: {}", path_of(*module));
+    (edges, entry_roots)
+}
+
+/// The modules reached from `roots` along `edges`.
+fn reached(edges: &[std::collections::BTreeSet<usize>], roots: &[usize]) -> Vec<bool> {
+    let mut reached = vec![false; edges.len()];
+    let mut pending = Vec::new();
+    for root in roots {
+        if !reached[*root] {
+            reached[*root] = true;
+            pending.push(*root);
         }
     }
-    report
+    while let Some(module) = pending.pop() {
+        for target in &edges[module] {
+            if !reached[*target] {
+                reached[*target] = true;
+                pending.push(*target);
+            }
+        }
+    }
+    reached
+}
+
+/// The modules of a main graph its own executable holds, when its first
+/// `children` entries after the main module (forked modules and plugins)
+/// run from the child executable, which holds every module: all but those
+/// only they reach, with everything those reach. The main module's
+/// computed requires and imports may still load any other.
+fn main_executable_modules(
+    units: &ModuleUnits<'_>,
+    entry_rust: &str,
+    children: usize,
+) -> Vec<bool> {
+    let (edges, entry_roots) = module_edges(units, entry_rust);
+    let root = |entry: usize| entry_roots.get(&entry).copied().flatten();
+    let main = reached(&edges, &root(0).into_iter().collect::<Vec<_>>());
+    let child_roots = (1..=children).filter_map(root).collect::<Vec<_>>();
+    let child = reached(&edges, &child_roots);
+    let kept = (0..edges.len())
+        .filter(|module| main[*module] || !child[*module])
+        .collect::<Vec<_>>();
+    reached(&edges, &kept)
 }
 
 /// The other units a unit's Rust names.
@@ -5076,6 +5283,77 @@ fn copy_extra_files(
     Ok(())
 }
 
+/// The number of the main graph's roots after the main module that run in
+/// the child executable, when the project has one: its forked modules and
+/// plugins.
+fn child_roots(project: &Project, compilation: &NativeCompilation) -> Option<usize> {
+    (project.child_executable && compilation.main.is_some() && !compilation.forks.is_empty())
+        .then_some(compilation.forks.len())
+}
+
+/// The child executable's file name, beside the program's.
+fn child_executable_name(project: &Project) -> String {
+    format!("{}-node.exe", project.metadata.product_name)
+}
+
+/// The child executable's crate: the realm the main process's has, which
+/// runs the fork its parent started it for.
+fn child_application_source(
+    project: &Project,
+    compilation: &NativeCompilation,
+    has_node_library: bool,
+) -> String {
+    let tables = compilation
+        .forks
+        .iter()
+        .map(|paths| {
+            let paths = paths
+                .iter()
+                .map(|path| format!("{path:?}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("&[{paths}]")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let scripts = compilation
+        .forks
+        .iter()
+        .enumerate()
+        .flat_map(|(fork, paths)| {
+            paths
+                .iter()
+                .map(move |path| format!("({path:?}, {})", 1 + fork))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "#![no_std]\n#![no_main]\nextern crate alloc;\nextern crate nativeboat_start;\nextern crate nativeboat_main_0_child as nativeboat_main_graph;\n\
+         #[allow(unused_imports)] use ::nativeboat_native::{{Realm, Value}};\n#[unsafe(no_mangle)]\npub fn nativeboat_main() -> i32 {{ let mut realm = Realm::new(); realm.set_global(\"__nativeboat__\", Value::Boolean(true)); {}realm.electron_app_version = Some({:?}); realm.electron_app_name = Some({:?}); {}::nativeboat_native::fork::register(&[{tables}]); realm.register_scripts(&[{scripts}]); match ::nativeboat_native::fork::requested_entry() {{ Some(__fork) => ::nativeboat_native::fork::run(&mut realm, 1 + __fork, ::nativeboat_main_graph::initialize_entry), None => ::nativeboat_native::fork::not_a_child() }} }}\n",
+        format_args!(
+            "{}{}",
+            electron_version(&project.root)
+                .map(|version| format!("realm.electron_version = Some({version:?}); "))
+                .unwrap_or_default(),
+            if project.metadata.locales.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "::nativeboat_native::platform::keep_locales(&{:?}); ",
+                    project.metadata.locales
+                )
+            }
+        ),
+        project.metadata.version,
+        project.metadata.app_name,
+        if has_node_library {
+            "realm.node_library = Some(::nativeboat_node::require); "
+        } else {
+            ""
+        },
+    )
+}
+
 fn application_source(
     project: &Project,
     compilation: &NativeCompilation,
@@ -5163,6 +5441,13 @@ fn application_source(
                 stylesheet_registration,
                 "realm.register_scripts(&[{}]); ",
                 scripts.join(", ")
+            );
+        }
+        if child_roots(project, compilation).is_some() {
+            let _ = write!(
+                stylesheet_registration,
+                "::nativeboat_native::fork::use_executable({:?}); ",
+                child_executable_name(project)
             );
         }
         if !compilation.forks.is_empty() && compilation.main.is_some() {

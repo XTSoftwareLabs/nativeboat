@@ -99,6 +99,14 @@ fn settings_files_give_build_steps() {
 }
 
 #[test]
+fn settings_files_choose_a_child_executable() {
+    let path = file("child", "{\"childExecutable\": true}");
+    assert_eq!(Settings::read(&path).unwrap().child_executable, Some(true));
+    let error = Settings::read(&file("bad-child", "{\"childExecutable\": 1}")).unwrap_err();
+    assert!(error.contains("must be true or false"), "{error}");
+}
+
+#[test]
 fn settings_files_name_scripts_pages_load() {
     let path = file(
         "scripts",
