@@ -93,6 +93,9 @@ jobs:
             -WaitSeconds $env:WAIT -Environment ($env:SETTINGS -split ';') -Settings $env:VSCODE_SETTINGS `
             -Steps ($env:STEPS -split ';')
           if ($sampler) { Receive-Job $sampler -Wait | Select-Object -Last 30 }
+          # The module map names the source files of the module functions
+          # (`m<index>`) that stacks and traces show.
+          Copy-Item "$env:ROOT\out\modules.txt" "$env:ROOT\result\modules.txt" -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         if: always()
         with:
