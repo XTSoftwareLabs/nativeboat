@@ -9996,7 +9996,7 @@ fn listed_web_assembly_modules_run_compiled() {
     let fixture = Fixture::new(&[
         (
             "package.json",
-            r#"{"name":"native-wasm-test","type":"module","main":"main.js","nativeboat":{"webAssembly":["every.wasm"]}}"#,
+            r#"{"name":"native-wasm-test","type":"module","main":"main.js","devDependencies":{"electron":"44"},"nativeboat":{"webAssembly":["every.wasm"]}}"#,
         ),
         (
             "main.js",
@@ -10024,6 +10024,7 @@ fn listed_web_assembly_modules_run_compiled() {
     let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
     assert_eq!(code, 0, "{stdout}{stderr}");
     let executed = Command::new(fixture.path("native-output/native-wasm-test.exe"))
+        .env("PATH", "")
         .env("WASM_FILE", fixture.path("every.wasm"))
         .env("NATIVEBOAT_TRACE_WASM", "1")
         .output()
@@ -10051,7 +10052,7 @@ fn listed_web_assembly_modules_must_be_valid() {
     let fixture = Fixture::new(&[
         (
             "package.json",
-            r#"{"name":"native-bad-wasm","main":"main.js","nativeboat":{"webAssembly":["bad.wasm"]}}"#,
+            r#"{"name":"native-bad-wasm","main":"main.js","devDependencies":{"electron":"44"},"nativeboat":{"webAssembly":["bad.wasm"]}}"#,
         ),
         ("main.js", "console.log(1);"),
     ]);
