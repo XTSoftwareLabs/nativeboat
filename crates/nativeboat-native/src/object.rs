@@ -541,6 +541,20 @@ impl ObjectData {
             }
             Kind::Collection(collection) => collection.trace(visit),
             Kind::Promise(shared) => visit(Target::Promise(shared)),
+            Kind::Proxy(proxy) => proxy.trace(visit),
+            // The call behavior holds the target and the bound receiver,
+            // which the function records as captured; the leading
+            // arguments are shared.
+            Kind::BoundFunction {
+                target, arguments, ..
+            } => {
+                visit(Target::Object(&target.0));
+                for argument in arguments.iter() {
+                    if let Some(target) = Target::of(argument) {
+                        visit(target);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -588,6 +602,24 @@ impl ObjectData {
                 .position(|element| element.as_ref().is_some_and(leads))
         {
             return Some(alloc::format!("[{position}]"));
+        }
+        match &self.kind {
+            Kind::Proxy(proxy) => {
+                if let Some(name) = proxy.holds(address) {
+                    return Some(name.into());
+                }
+            }
+            Kind::BoundFunction {
+                target, arguments, ..
+            } => {
+                if to_object(target) {
+                    return Some("[[BoundTargetFunction]]".into());
+                }
+                if arguments.iter().any(leads) {
+                    return Some("[[BoundArguments]]".into());
+                }
+            }
+            _ => {}
         }
         if self.captured.is_some() {
             return Some("[[Captured]]".into());
@@ -681,8 +713,14 @@ impl ObjectData {
         self.mapped_arguments.drain().for_each(drop);
         self.captured = None;
         let kind = core::mem::replace(&mut self.kind, Kind::Ordinary);
-        if let Kind::Array(array) = kind {
-            dropped.extend(array.elements.into_iter().flatten());
+        match kind {
+            Kind::Array(array) => dropped.extend(array.elements.into_iter().flatten()),
+            Kind::Proxy(proxy) => {
+                if let Some((target, handler)) = proxy.take_parts() {
+                    dropped.extend([Value::Object(target), Value::Object(handler)]);
+                }
+            }
+            _ => {}
         }
     }
 }

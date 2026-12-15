@@ -143,6 +143,61 @@ fn cycles_through_promise_results_are_freed() {
     drop(realm);
 }
 
+/// A proxy's target and handler, and a bound function's target, receiver
+/// and leading arguments, are edges: cycles through them are freed.
+#[test]
+fn cycles_through_proxies_and_bound_functions_are_freed() {
+    let mut realm = Realm::new();
+    let global = Value::Object(realm.global_object());
+    let constructor = ops::get_named(&mut realm, &global, "Proxy").unwrap();
+    let target = object();
+    let handler = object();
+    let proxy = ops::construct(
+        &mut realm,
+        &constructor,
+        &[
+            Value::Object(target.clone()),
+            Value::Object(handler.clone()),
+        ],
+    )
+    .unwrap();
+    link(&handler, "proxy", proxy.as_object().unwrap());
+    link(&target, "proxy", proxy.as_object().unwrap());
+    let function = realm.function("f", 0, false, |_, _, _| Ok(Value::Undefined));
+    let bind = ops::get_named(&mut realm, &Value::Object(function.clone()), "bind").unwrap();
+    let receiver = object();
+    let argument = object();
+    let bound = ops::call(
+        &mut realm,
+        &bind,
+        Value::Object(function.clone()),
+        &[
+            Value::Object(receiver.clone()),
+            Value::Object(argument.clone()),
+        ],
+    )
+    .unwrap();
+    link(&receiver, "bound", bound.as_object().unwrap());
+    link(&argument, "bound", bound.as_object().unwrap());
+    link(&function, "bound", bound.as_object().unwrap());
+    let weak = [
+        proxy.as_object().unwrap().downgrade(),
+        target.downgrade(),
+        handler.downgrade(),
+        bound.as_object().unwrap().downgrade(),
+        receiver.downgrade(),
+        argument.downgrade(),
+        function.downgrade(),
+    ];
+    drop((proxy, target, handler, constructor));
+    drop((bound, receiver, argument, function, bind));
+    collect();
+    for (index, weak) in weak.iter().enumerate() {
+        assert!(!weak.alive(), "{index} is alive");
+    }
+    drop(realm);
+}
+
 /// A page's table of node wrappers keeps the wrappers of nodes in its
 /// document; the wrappers of a detached tree go together once no script
 /// holds one of them, and leave the table.
