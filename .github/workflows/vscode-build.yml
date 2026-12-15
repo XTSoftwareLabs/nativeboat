@@ -59,6 +59,8 @@ jobs:
         shell: pwsh
         env:
           EXTRA: ${{ inputs.extra }}
+          # What each root of the main graph reaches, in the log.
+          NATIVEBOAT_TRACE_REACH: '1'
           # VS Code's packaging downloads built-in extensions from GitHub
           # releases (vscode.json's steps); authenticated, its API calls are
           # not rate-limited.

@@ -3599,6 +3599,16 @@ fn compile_split_context_library(
     let (module, entry_count) = module_graph;
     let units = ModuleUnits::of(module.module_rust_parts());
     let (chunks, unit_chunk) = module_chunk_map(&units, CHUNK_BYTES);
+    if std::env::var_os("NATIVEBOAT_TRACE_REACH").is_some() {
+        eprint!(
+            "{}",
+            root_reach(
+                &units,
+                module.entry_rust_source(),
+                &format!("{kind}_{index}")
+            )
+        );
+    }
     write_module_map(
         std::env::var_os("NATIVEBOAT_MODULE_MAP").as_deref(),
         &format!("{kind}_{index}"),
@@ -4099,6 +4109,136 @@ fn module_chunk_map(
         }
     }
     (chunks, unit_chunk)
+}
+
+/// What each root of a graph reaches, for NATIVEBOAT_TRACE_REACH: the
+/// modules and Rust of those it evaluates, requires, imports and imports
+/// dynamically, and which of them require modules they compute, which may
+/// be any of the graph's roots.
+fn root_reach(units: &ModuleUnits<'_>, entry_rust: &str, graph: &str) -> String {
+    use std::fmt::Write as _;
+    let modules = units.last.len();
+    let mut edges = vec![std::collections::BTreeSet::new(); modules];
+    for unit in 0..units.sources.len() {
+        let module = units.modules[unit];
+        for target in unit_targets(units, unit) {
+            edges[module].insert(units.modules[target]);
+        }
+    }
+    // The dispatcher's entries, by number, and the dependencies each
+    // module's evaluation evaluates first.
+    let mut entry_roots = std::collections::BTreeMap::new();
+    let mut current = None;
+    for line in entry_rust.lines() {
+        if let Some(rest) = line.strip_prefix("fn evaluate_") {
+            current = rest
+                .split('(')
+                .next()
+                .and_then(|module| module.parse::<usize>().ok());
+        } else if let (Some(module), Some(rest)) = (current, line.strip_prefix("self.evaluate_"))
+            && let Some(dependency) = rest
+                .split('(')
+                .next()
+                .and_then(|text| text.parse::<usize>().ok())
+            && module < modules
+            && dependency < modules
+        {
+            edges[module].insert(dependency);
+        }
+        if let Some((entry, rest)) = line.split_once(" => {")
+            && rest.is_empty()
+            && let Ok(entry) = entry.trim().parse::<usize>()
+        {
+            current = None;
+            entry_roots.insert(entry, None);
+        }
+        if let Some(rest) = line.strip_prefix("if self.states[")
+            && let Some((root, _)) = rest.split_once(']')
+            && let Ok(root) = root.parse::<usize>()
+            && let Some((_, slot)) = entry_roots.iter_mut().next_back()
+            && slot.is_none()
+        {
+            *slot = Some(root);
+        }
+    }
+    let entry_module = |entry: usize| entry_roots.get(&entry).copied().flatten();
+    let mut computed = vec![false; modules];
+    for unit in 0..units.sources.len() {
+        let source = units.sources[unit];
+        let module = units.modules[unit];
+        for marker in ["realm.dynamic_import(", "realm.dynamic_import_matching("] {
+            let mut remaining = source;
+            while let Some(position) = remaining.find(marker) {
+                let rest = &remaining[position + marker.len()..];
+                let end = rest.find(')').unwrap_or(rest.len());
+                // The entries named, as `(key, entry)` pairs or one number.
+                for piece in rest[..end].split(|c: char| !c.is_ascii_digit()) {
+                    if let Ok(entry) = piece.parse::<usize>()
+                        && let Some(root) = entry_module(entry)
+                    {
+                        edges[module].insert(root);
+                    }
+                }
+                remaining = &rest[end..];
+            }
+        }
+        if source.contains("require_unlinked(") || source.contains("require_function(") {
+            computed[module] = true;
+        }
+    }
+    let path_of = |module: usize| {
+        units.sources[units.last[module]]
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix("/// `")?.strip_suffix('`'))
+            .unwrap_or("?")
+            .to_owned()
+    };
+    let bytes_of = |module: usize| {
+        (units.first[module]..=units.last[module])
+            .map(|unit| units.sources[unit].len())
+            .sum::<usize>()
+    };
+    let total: usize = (0..modules).map(bytes_of).sum();
+    let mut report = String::new();
+    for (entry, root) in &entry_roots {
+        let Some(root) = *root else { continue };
+        // The first roots, the program's own; later ones are lazy entries.
+        if *entry > 12 {
+            break;
+        }
+        let mut reached = vec![false; modules];
+        let mut pending = vec![root];
+        reached[root] = true;
+        while let Some(module) = pending.pop() {
+            for target in &edges[module] {
+                if !reached[*target] {
+                    reached[*target] = true;
+                    pending.push(*target);
+                }
+            }
+        }
+        let count = reached.iter().filter(|reached| **reached).count();
+        let bytes: usize = (0..modules)
+            .filter(|module| reached[*module])
+            .map(bytes_of)
+            .sum();
+        let computing: Vec<usize> = (0..modules)
+            .filter(|module| reached[*module] && computed[*module])
+            .collect();
+        let _ = writeln!(
+            report,
+            "nativeboat: {graph} entry {entry} ({}) reaches {count} of {modules} modules, {} of {} MB of Rust; {} require computed modules",
+            path_of(root),
+            bytes >> 20,
+            total >> 20,
+            computing.len()
+        );
+        for module in computing.iter().take(20) {
+            let _ = writeln!(report, "  computes requires: {}", path_of(*module));
+        }
+    }
+    report
 }
 
 /// The other units a unit's Rust names.
