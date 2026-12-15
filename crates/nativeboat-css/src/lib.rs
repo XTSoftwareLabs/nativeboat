@@ -36,7 +36,7 @@ pub mod types;
 pub mod ua;
 pub mod values;
 
-pub use cascade::{Origin, RuleMap, SheetRef, compute_pseudo_style, compute_style};
+pub use cascade::{Origin, Renumbering, RuleMap, SheetRef, compute_pseudo_style, compute_style};
 pub use color::{Color, SystemColors};
 pub use computed::{ComputedStyle, PropertyId, StyleEnvironment, UsedBox};
 pub use media::{MediaEnvironment, MediaQueryList};

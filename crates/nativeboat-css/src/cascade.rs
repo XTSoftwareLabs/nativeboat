@@ -76,6 +76,78 @@ struct IndexedRule<'a> {
     containers: Vec<&'a ContainerQuery>,
 }
 
+impl IndexedRule<'_> {
+    /// Whether this rule takes the place of `old` in the cascade: the same
+    /// rule, or one parsed again with the same selectors and declarations,
+    /// from a sheet of the same origin and tree, in the same layer and
+    /// `@container` rules.
+    fn replaces(&self, old: &IndexedRule<'_>) -> bool {
+        self.origin == old.origin
+            && self.scope == old.scope
+            && self.layer == old.layer
+            && self.containers == old.containers
+            && (core::ptr::eq(self.rule, old.rule)
+                || (self.rule.selectors == old.rule.selectors
+                    && self.rule.declarations.len() == old.rule.declarations.len()
+                    && self
+                        .rule
+                        .declarations
+                        .iter()
+                        .zip(&old.rule.declarations)
+                        .all(|(new, old)| {
+                            new.name == old.name
+                                && new.value == old.value
+                                && new.important == old.important
+                        })))
+    }
+
+    /// Whether its selectors hold neither `:has()` nor `::slotted()`, whose
+    /// answers and slots styles keep by selector.
+    fn plain(&self) -> bool {
+        self.rule.selectors.0.iter().all(|selector| {
+            !selector.is_relational() && selector.pseudo_element != Some(PseudoElement::Slotted)
+        })
+    }
+}
+
+/// How the rules of a [`RuleMap`] follow from those of the map it replaces,
+/// for style sheets that changed in one run of rules: the rules before and
+/// after the run keep their order and cascade, and those in it were
+/// removed or added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renumbering {
+    /// How many rules before the run both maps share, at the same positions.
+    before: usize,
+    /// Where the rules after the run start in the old map.
+    old_after: usize,
+    /// Where they start in the new map.
+    new_after: usize,
+}
+
+impl Renumbering {
+    /// The position in the new map of the old map's rule `rule`, unless the
+    /// change removed it.
+    pub fn renumber(&self, rule: usize) -> Option<usize> {
+        if rule < self.before {
+            Some(rule)
+        } else if rule >= self.old_after {
+            Some(rule - self.old_after + self.new_after)
+        } else {
+            None
+        }
+    }
+
+    /// The positions in the new map of the rules the change added.
+    pub fn added(&self) -> core::ops::Range<usize> {
+        self.before..self.new_after
+    }
+
+    /// How many rules the change removed.
+    pub fn removed(&self) -> usize {
+        self.old_after - self.before
+    }
+}
+
 /// Selectors by what the compound of their subject requires: an id, a
 /// class, a type, or nothing an element can be looked up by.
 #[derive(Debug, Default)]
@@ -442,6 +514,75 @@ impl<'a> RuleMap<'a> {
             })
         });
         matched
+    }
+
+    /// How these rules follow from `old`'s, when they differ in one run of
+    /// rules with neither `:has()` nor `::slotted()`, as are the rules
+    /// parsed again around it, and the cascade's layers and registered
+    /// properties are as they were. Matches of `old`'s rules then hold for
+    /// these as renumbered, except where the run's rules apply.
+    pub fn renumbering(&self, old: &RuleMap<'_>) -> Option<Renumbering> {
+        if self.unlayered != old.unlayered || self.registered != old.registered {
+            return None;
+        }
+        let pairs = || self.rules.iter().zip(&old.rules);
+        let before = pairs().take_while(|(new, old)| new.replaces(old)).count();
+        let room = self.rules.len().min(old.rules.len()) - before;
+        let after = self
+            .rules
+            .iter()
+            .rev()
+            .zip(old.rules.iter().rev())
+            .take(room)
+            .take_while(|(new, old)| new.replaces(old))
+            .count();
+        let renumbering = Renumbering {
+            before,
+            old_after: old.rules.len() - after,
+            new_after: self.rules.len() - after,
+        };
+        // Rules parsed again have selectors of their own, so `:has()`
+        // answers kept by selector would not name them.
+        let reparsed = pairs()
+            .take(before)
+            .chain(
+                self.rules[renumbering.new_after..]
+                    .iter()
+                    .zip(&old.rules[renumbering.old_after..]),
+            )
+            .filter(|(new, old)| !core::ptr::eq(new.rule, old.rule))
+            .map(|(new, _)| new);
+        let plain = reparsed
+            .chain(&self.rules[renumbering.added()])
+            .chain(&old.rules[before..renumbering.old_after])
+            .all(IndexedRule::plain);
+        plain.then_some(renumbering)
+    }
+
+    /// Whether one of the rules at `positions` may style `element` or one
+    /// of its pseudo-elements: one of its selectors matches the element,
+    /// pseudo-elements and their states aside.
+    pub fn may_style<E: Element>(&self, element: &E, positions: core::ops::Range<usize>) -> bool {
+        let tree = element.tree_scope();
+        let shadow = element.shadow_scope();
+        let host = shadow.and_then(|_| element.as_featureless_host());
+        self.rules[positions].iter().any(|indexed| {
+            let subject = if indexed.origin == Origin::UserAgent || indexed.scope == tree {
+                Some(element)
+            } else if shadow == Some(indexed.scope) {
+                host.as_ref()
+            } else {
+                None
+            };
+            subject.is_some_and(|subject| {
+                indexed
+                    .rule
+                    .selectors
+                    .0
+                    .iter()
+                    .any(|selector| selector.may_match(subject))
+            })
+        })
     }
 
     /// What the rules' selectors test of elements' siblings and ancestors.

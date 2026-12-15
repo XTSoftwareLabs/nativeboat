@@ -773,3 +773,97 @@ fn rules_with_has_match_apart_and_merge_into_cascade_order() {
     assert!(!map.is_relational());
     assert!(map.matching_relational(&a, None).is_empty());
 }
+
+fn author_map<'a>(sheets: &[&'a Stylesheet]) -> RuleMap<'a> {
+    let refs: Vec<SheetRef<'a>> = sheets
+        .iter()
+        .map(|sheet| SheetRef {
+            sheet,
+            origin: Origin::Author,
+        })
+        .collect();
+    RuleMap::new(&refs, &MediaEnvironment::default())
+}
+
+/// A map's rules follow from an earlier map's through one run of plain
+/// rules that changed; a change to `:has()` or `::slotted()` rules, rules
+/// with them parsed again, layers or registered properties gives none.
+#[test]
+fn renumbering_follows_one_changed_run_of_plain_rules() {
+    let first = sheet(".a { color: red } .b { color: blue }");
+    let second = sheet("#x { color: green } .p:has(.q) { color: red }");
+    let added = sheet(".a { color: red } .new { color: gray } .b { color: blue }");
+    let same = author_map(&[&first, &second]);
+    let renumbering = same.renumbering(&author_map(&[&first, &second])).unwrap();
+    assert_eq!((renumbering.added(), renumbering.removed()), (4..4, 0));
+    assert_eq!(renumbering.renumber(3), Some(3));
+    let grown = author_map(&[&added, &second]);
+    let renumbering = grown.renumbering(&same).unwrap();
+    assert_eq!((renumbering.added(), renumbering.removed()), (1..2, 0));
+    assert_eq!(
+        (0..4)
+            .map(|rule| renumbering.renumber(rule))
+            .collect::<Vec<_>>(),
+        [Some(0), Some(2), Some(3), Some(4)]
+    );
+    let renumbering = same.renumbering(&grown).unwrap();
+    assert_eq!(renumbering.removed(), 1);
+    assert_eq!(renumbering.renumber(1), None);
+    assert_eq!(renumbering.renumber(2), Some(1));
+    // Declarations that differ in value, importance or number change the
+    // rule.
+    for changed in [
+        ".a { color: red } .b { color: navy }",
+        ".a { color: red } .b { color: blue !important }",
+        ".a { color: red } .b { color: blue; margin: 0 }",
+    ] {
+        let changed = sheet(changed);
+        let renumbering = author_map(&[&changed, &second]).renumbering(&same);
+        assert_eq!(
+            renumbering.map(|renumbering| renumbering.added()),
+            Some(1..2)
+        );
+    }
+    // Plain rules are all that may change, or be parsed again around a
+    // change.
+    let relational = sheet(".a { color: red } .r:has(.s) { color: gray } .b { color: blue }");
+    let slotted = sheet(".a { color: red } ::slotted(b) { color: gray } .b { color: blue }");
+    let reparsed = sheet("#x { color: green } .p:has(.q) { color: red } .t { color: red }");
+    for (new, old) in [
+        (author_map(&[&relational, &second]), &same),
+        (
+            author_map(&[&first, &second]),
+            &author_map(&[&relational, &second]),
+        ),
+        (author_map(&[&slotted, &second]), &same),
+        (author_map(&[&first, &reparsed]), &same),
+    ] {
+        assert_eq!(new.renumbering(old), None);
+    }
+    let layered = sheet("@layer l { .c { color: red } } .a { color: red } .b { color: blue }");
+    let registered = sheet(
+        "@property --x { syntax: '*'; inherits: false } .a { color: red } .b { color: blue }",
+    );
+    for changed in [layered, registered] {
+        assert_eq!(author_map(&[&changed, &second]).renumbering(&same), None);
+    }
+}
+
+/// The rules at some positions may style the elements their selectors
+/// match, pseudo-elements and their states aside, and those of their own
+/// tree alone.
+#[test]
+fn added_rules_may_style_the_elements_they_match() {
+    let document = parse_document(r#"<div id="a" class="x"><p id="b">t</p></div>"#);
+    let tree = Tree::new(&document);
+    let mut shadow = sheet(".x { color: red }");
+    shadow.scope = 7;
+    let rules = sheet("p { color: red } .x::-webkit-scrollbar-thumb:hover { width: 1px }");
+    let map = author_map(&[&rules, &shadow]);
+    let (a, b) = (tree.by_id("a"), tree.by_id("b"));
+    assert!(map.may_style(&b, 0..1));
+    assert!(!map.may_style(&a, 0..1));
+    assert!(map.may_style(&a, 1..2));
+    assert!(!map.may_style(&a, 2..3));
+    assert!(!map.may_style(&b, 0..0));
+}

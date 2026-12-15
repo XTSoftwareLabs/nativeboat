@@ -923,3 +923,109 @@ fn unchanged_subtrees_keep_their_descendants_styles() {
     let again = style(&dom, Some(&animated));
     assert_eq!(again.get(s).unwrap().opacity, 1.0);
 }
+
+/// The sheets of the tests that change style sheets, as author sheets.
+fn author_sheets<'a>(sheets: &[&'a nativeboat_css::parser::Stylesheet]) -> Vec<SheetRef<'a>> {
+    sheets
+        .iter()
+        .map(|sheet| SheetRef {
+            sheet,
+            origin: Origin::Author,
+        })
+        .collect()
+}
+
+/// After a style sheet changes in one run of rules, the styles computed
+/// from the earlier rules, renumbered, keep what elements matched: only
+/// the elements an added rule may style, a host for its shadow tree's
+/// `:host` rules too, and those that matched a removed rule are matched
+/// again, and the result is what computing anew gives.
+#[test]
+fn renumbered_styles_rematch_only_what_a_sheet_change_touches() {
+    use nativeboat_dom::ShadowRootMode;
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div id=host><b id=b class=x>t</b></div><p id=p class=y>p</p>\
+         <div id=scroll style='overflow:auto'><i id=i>i</i></div>",
+    ));
+    let id = |dom: &Dom, scope: NodeId, name| dom.get_element_by_id(scope, name).unwrap();
+    let host = id(&dom, Dom::DOCUMENT, "host");
+    let root = dom
+        .attach_shadow(host, ShadowRootMode::Open, false)
+        .unwrap();
+    dom.set_inner_html(root, "<span id=inner class=z>s</span><slot></slot>");
+    let sheet = |css: &str, scope: u32| {
+        let (mut sheet, diagnostics) = parse_stylesheet(css);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        sheet.scope = scope;
+        sheet
+    };
+    // Rules with `:has()` and `@container` rules, in a sheet that never
+    // changes, keep their matches too.
+    let kept = sheet(
+        "div:has(b) { margin-left: 1px } body:has(p) i { margin-top: 2px } \
+         @container (min-width: 1px) { b::after { content: 'c' } }",
+        0,
+    );
+    let document = [
+        sheet(
+            ".x { color: red } #scroll::-webkit-scrollbar { width: 4px } .y { color: blue }",
+            0,
+        ),
+        sheet(
+            ".x { color: red } #scroll::-webkit-scrollbar { width: 4px } .new { color: gray } \
+             .y { color: blue } p::before { content: 'b' }",
+            0,
+        ),
+        sheet(
+            ".new { color: gray } .y { color: blue } p::before { content: 'b' }",
+            0,
+        ),
+    ];
+    let shadow = [
+        sheet(".z { color: green }", root.0),
+        sheet(".z { color: green } :host { opacity: .5 }", root.0),
+    ];
+    let environment = StyleEnvironment::default();
+    let steps = [
+        [&kept, &document[0], &shadow[0]],
+        // A `:host` rule restyles the host.
+        [&kept, &document[0], &shadow[1]],
+        // Rules added among the document's: `.y` is parsed again within
+        // the run, so the paragraph is matched again.
+        [&kept, &document[1], &shadow[1]],
+        // Rules removed: the bold element matched one, and the scroll
+        // container's scrollbar parts the other, which are matched again.
+        [&kept, &document[2], &shadow[1]],
+    ];
+    let p = id(&dom, Dom::DOCUMENT, "p");
+    let b = id(&dom, Dom::DOCUMENT, "b");
+    let refs: Vec<Vec<SheetRef<'_>>> = steps.iter().map(|step| author_sheets(step)).collect();
+    let maps: Vec<RuleMap<'_>> = refs
+        .iter()
+        .map(|refs| RuleMap::new(refs, &environment.media))
+        .collect();
+    let mut styles = Styles::compute_with_rules(&dom, &maps[0], &environment, None, None);
+    let mut changes = Vec::new();
+    for (old, new) in maps.iter().zip(&maps[1..]) {
+        let renumbering = new.renumbering(old).unwrap();
+        changes.push((renumbering.added().len(), renumbering.removed()));
+        let renumbered = styles.renumbered(&dom, new, &renumbering);
+        styles = Styles::compute_with_rules(&dom, new, &environment, Some(&renumbered), None);
+        let fresh = Styles::compute_with_rules(&dom, new, &environment, None, None);
+        assert_eq!(fresh.len(), styles.len());
+        for (node, computed) in fresh.iter() {
+            assert_eq!(styles.get(node).map(|style| &**style), Some(computed));
+        }
+        assert_eq!(
+            styles.pseudo(p, &PseudoElement::Before),
+            fresh.pseudo(p, &PseudoElement::Before)
+        );
+        // One element is styled again; the others keep their styles.
+        let [styled, _, kept, _] = styles.stats();
+        assert_eq!(kept + 1, styled, "{changes:?}");
+    }
+    assert_eq!(changes, [(1, 0), (3, 1), (0, 2)]);
+    assert_eq!(styles.get(host).unwrap().opacity, 0.5);
+    assert!(styles.pseudo(p, &PseudoElement::Before).is_some());
+    assert_ne!(styles.get(b).unwrap().color, Color::rgb(255, 0, 0));
+}
