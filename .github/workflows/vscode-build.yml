@@ -59,6 +59,11 @@ jobs:
         shell: pwsh
         env:
           EXTRA: ${{ inputs.extra }}
+          # What each root of the main graph reaches, in the log.
+          NATIVEBOAT_TRACE_REACH: '1'
+          # The source of two chunks that compile copies of one package,
+          # uploaded with the log, to compare what each copy compiles to.
+          NATIVEBOAT_KEEP_GENERATED: nativeboat_main_0_chunk_92.,nativeboat_main_0_chunk_100.
           # VS Code's packaging downloads built-in extensions from GitHub
           # releases (vscode.json's steps); authenticated, its API calls are
           # not rate-limited.
@@ -106,6 +111,13 @@ jobs:
           name: vscode-app
           path: ${{ env.ROOT }}\out
           retention-days: 7
+      - name: Gather the kept generated sources
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:ROOT\generated" | Out-Null
+          Get-ChildItem "$env:LOCALAPPDATA\nativeboat\cache" -Recurse -Filter '*.rs' -ErrorAction SilentlyContinue |
+            Copy-Item -Destination "$env:ROOT\generated" -ErrorAction SilentlyContinue
       # With the module map, which names the modules each chunk compiles and
       # their size, also when a chunk fails.
       - uses: actions/upload-artifact@v4
@@ -115,4 +127,5 @@ jobs:
           path: |
             ${{ env.ROOT }}\build-${{ inputs.stage }}.log
             ${{ env.ROOT }}\modules.txt
+            ${{ env.ROOT }}\generated
           if-no-files-found: ignore
