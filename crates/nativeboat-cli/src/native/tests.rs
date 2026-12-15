@@ -8039,6 +8039,65 @@ fn worker_threads_run_compiled_modules() {
     );
 }
 
+/// The main executable holds the modules the main module reaches and those
+/// no forked module reaches; what only forked modules reach is left out.
+#[test]
+fn the_main_executable_holds_what_its_main_module_reaches() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-held-test","type":"module","main":"main.js","devDependencies":{"electron":"44"},"nativeboat":{"forks":["worker.js"],"childExecutable":true}}"#,
+        ),
+        (
+            "main.js",
+            "import { shared } from './shared.js'; console.log(shared);",
+        ),
+        (
+            "worker.js",
+            "import { shared } from './shared.js'; import { only } from './only.js'; console.log(shared, only);",
+        ),
+        ("shared.js", "export const shared = 1;"),
+        ("only.js", "export const only = 2;"),
+    ]);
+    let project = nativeboat_project::load(fixture.root()).unwrap();
+    assert!(project.child_executable);
+    let compilation = compile(&project);
+    assert!(compilation.errors.is_empty(), "{:?}", compilation.errors);
+    assert_eq!(child_roots(&project, &compilation), Some(1));
+    let main = compilation.main.as_ref().unwrap();
+    let units = ModuleUnits::of(main.module_rust_parts());
+    let classes = main_executable_modules(&units, main.entry_rust_source(), 1);
+    let names = (0..units.last.len())
+        .map(|module| {
+            units.sources[units.last[module]]
+                .lines()
+                .rev()
+                .find_map(|line| line.strip_prefix("/// `")?.strip_suffix('`'))
+                .and_then(|path| path.rsplit(['/', '\\']).next())
+                .unwrap_or("?")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    let mut held = names
+        .iter()
+        .zip(&classes)
+        .filter(|(_, held)| **held)
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+    held.sort_unstable();
+    assert_eq!(
+        held,
+        ["main.js", "shared.js"],
+        "{names:?} {classes:?}\n{}",
+        main.entry_rust_source()
+    );
+    let source = application_source(&project, &compilation, false, false).unwrap();
+    assert!(source.contains("fork::use_executable(\"native-held-test-node.exe\")"));
+    let child = child_application_source(&project, &compilation, false);
+    assert!(child.contains("nativeboat_main_0_child as nativeboat_main_graph"));
+    assert!(child.contains("fork::not_a_child()"));
+}
+
 /// A program built with a child executable runs its forked modules in that
 /// one, which runs nothing else.
 #[test]
@@ -8071,6 +8130,7 @@ fn forked_modules_run_in_the_child_executable() {
     let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
     assert_eq!(code, 0, "{stdout}{stderr}");
     let executed = Command::new(fixture.path("native-output/native-child-test.exe"))
+        .env("NATIVEBOAT_TRACE_MODULE_EVALUATION", "1")
         .output()
         .unwrap();
     assert!(executed.status.success(), "{executed:?}");
