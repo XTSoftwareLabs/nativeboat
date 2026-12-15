@@ -977,12 +977,13 @@ fn control(page: &Page, id: &str) -> Control {
 }
 
 /// Text areas hide their scrollbar as VS Code's input boxes do, with
-/// `scrollbar-width: none` or a hidden `::-webkit-scrollbar`.
+/// `scrollbar-width: none` or a hidden `::-webkit-scrollbar`, even with
+/// `overflow: initial`, as its search box has.
 #[test]
 fn text_areas_hide_scrollbars_their_css_hides() {
     let page = render(
         "<textarea id=n class=input></textarea><textarea id=w></textarea><textarea id=p></textarea>",
-        ".input { scrollbar-width: none } #w::-webkit-scrollbar { display: none }",
+        ".input { overflow: initial; scrollbar-width: none } #w::-webkit-scrollbar { display: none }",
     );
     assert!(control(&page, "n").state.hides_scrollbar);
     assert!(control(&page, "w").state.hides_scrollbar);

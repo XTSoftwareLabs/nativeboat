@@ -867,3 +867,26 @@ fn added_rules_may_style_the_elements_they_match() {
     assert!(!map.may_style(&a, 2..3));
     assert!(!map.may_style(&b, 0..0));
 }
+
+/// Text areas scroll what overflows them, as in Chromium: `visible`
+/// becomes `auto`, as VS Code's search box asks with `overflow: initial`.
+#[test]
+fn text_areas_treat_visible_overflow_as_auto() {
+    use crate::types::Overflow;
+    let document =
+        parse_document("<textarea id=t></textarea><textarea id=h></textarea><div id=d></div>");
+    let tree = Tree::new(&document);
+    let author = sheet("* { overflow: initial } #h { overflow-y: hidden }");
+    let sheets = [SheetRef {
+        sheet: &author,
+        origin: Origin::Author,
+    }];
+    let environment = StyleEnvironment::default();
+    let overflow = |id: &str| {
+        let style = compute_style(&tree.by_id(id), &sheets, &[], &[], None, &environment);
+        (style.overflow_x, style.overflow_y)
+    };
+    assert_eq!(overflow("t"), (Overflow::Auto, Overflow::Auto));
+    assert_eq!(overflow("h").1, Overflow::Hidden);
+    assert_eq!(overflow("d"), (Overflow::Visible, Overflow::Visible));
+}
