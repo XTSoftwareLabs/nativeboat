@@ -1333,6 +1333,28 @@ fn vector_images_are_drawn_into_their_box() {
 /// drawn scaled into the image's box: after a byte order mark, an XML
 /// declaration, a comment and a doctype, with the file's own style sheet.
 /// Text whose root is not `<svg>` is no SVG file.
+/// A vector image's transforms, which its text is drawn in, are placed in
+/// the image's box as its paths are.
+#[test]
+fn vector_image_transforms_are_placed_in_the_image_box() {
+    assert_eq!(
+        placed(
+            &DisplayItem::PushTransform([0.1, 0.0, 0.0, 0.1, 1.0, 0.0]),
+            Rect::new(5.0, 6.0, 32.0, 16.0),
+            (16.0, 8.0),
+        ),
+        DisplayItem::PushTransform([0.2, 0.0, 0.0, 0.2, 7.0, 6.0])
+    );
+    assert_eq!(
+        placed(
+            &DisplayItem::PopTransform,
+            Rect::new(5.0, 6.0, 32.0, 16.0),
+            (16.0, 8.0)
+        ),
+        DisplayItem::PopTransform
+    );
+}
+
 #[test]
 fn svg_files_added_as_images_draw_as_vectors() {
     let svg = "\u{feff}<?xml version=\"1.0\"?>\n<!-- icon -->\n<!DOCTYPE svg>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"8\" viewBox=\"0 0 2 1\"><style>.a { fill: #ff0000 }</style><rect class=\"a\" width=\"1\" height=\"1\"/></svg>";

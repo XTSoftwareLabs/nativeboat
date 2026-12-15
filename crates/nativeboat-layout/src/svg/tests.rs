@@ -505,13 +505,14 @@ fn svg_files_become_vector_images() {
     let (size, items) = image(
         r#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="48" height="24" viewBox="0 0 24 12">
         <style>.a { fill: red }</style><rect class="a" width="24" height="12"/></svg>"#,
+        None,
     )
     .unwrap();
     assert_eq!(size, (48.0, 24.0));
     let paths = paths(&items);
     assert_eq!(paths[0].2, Some(Color::rgb(255, 0, 0)));
     assert_eq!(paths[0].1, [2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
-    let size = |source: &str| image(source).unwrap().0;
+    let size = |source: &str| image(source, None).unwrap().0;
     assert_eq!(
         size(r#"<svg width="10" viewBox="0 0 20 10"/>"#),
         (10.0, 5.0)
@@ -525,7 +526,30 @@ fn svg_files_become_vector_images() {
         (20.0, 10.0)
     );
     assert_eq!(size(r#"<svg width="0"></svg>"#), (300.0, 150.0));
-    assert!(image("<p>no image</p>").is_none());
+    assert!(image("<p>no image</p>", None).is_none());
+}
+
+/// `textLength` fits text to a length, as shields.io badges fit their
+/// labels: centred by that length, with the difference spread over the
+/// characters as spacing once they can be measured.
+#[test]
+fn text_lengths_fit_and_anchor_text() {
+    let badge = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><g font-size="110" text-anchor="middle"><g transform="scale(.1)"><text x="200" y="140" textLength="300">ab</text><text x="200" y="140" textLength="999">cd<tspan x="0">e</tspan></text></g></g></svg>"#;
+    // Mono glyphs are 55 wide at 110: "ab" is 110 wide and gains 95 after
+    // each character.
+    let (_, items) = image(badge, Some(&Mono)).unwrap();
+    let found = texts(&items);
+    assert_eq!((found[0].1.x, found[0].1.width), (50.0, 300.0));
+    assert!(items.iter().any(|item| matches!(
+        item,
+        DisplayItem::Text { text, letter_spacing, .. } if text == "ab" && *letter_spacing == 95.0
+    )));
+    // Text in more than one chunk keeps its width.
+    assert_eq!((found[1].1.x, found[1].1.width), (145.0, 110.0));
+    // Unmeasured text is still centred by its length.
+    let (_, items) = image(badge, None).unwrap();
+    assert_eq!(texts(&items)[0].1.x, 50.0);
+    assert!(items.contains(&DisplayItem::PushTransform([0.1, 0.0, 0.0, 0.1, 0.0, 0.0])));
 }
 
 #[test]

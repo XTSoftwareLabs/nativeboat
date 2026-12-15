@@ -757,6 +757,8 @@ struct Run {
     x: f32,
     y: f32,
     width: f32,
+    /// Space added after each character, as `textLength` asks.
+    spacing: f32,
 }
 
 impl Painter<'_> {
@@ -1107,13 +1109,37 @@ impl Painter<'_> {
             run.text.pop();
             run.width = self.width(run.node, &run.text);
         }
+        // `textLength` gives the length of text in one chunk, as badges
+        // fit their labels: it is anchored by that length, and the
+        // difference is spread over its characters when they can be
+        // measured.
+        let fitted = (chunks.len() == 1)
+            .then(|| self.dom.get_attribute(node, "textLength"))
+            .flatten()
+            .and_then(|value| value.trim().parse::<f32>().ok())
+            .filter(|length| *length > 0.0);
         let mut drawn = Vec::new();
         for (anchor, mut runs) in chunks {
             // The chunk's extent, with any `dx` between its runs.
-            let width = match (runs.first(), runs.last()) {
+            let mut width = match (runs.first(), runs.last()) {
                 (Some(first), Some(last)) => last.x + last.width - first.x,
                 _ => 0.0,
             };
+            if let Some(length) = fitted {
+                let count: usize = runs.iter().map(|run| run.text.chars().count()).sum();
+                if self.measurer.is_some() && count > 0 {
+                    let spacing = (length - width) / count as f32;
+                    let mut moved = 0.0;
+                    for run in &mut runs {
+                        let added = spacing * run.text.chars().count() as f32;
+                        run.x += moved;
+                        run.width += added;
+                        run.spacing = spacing;
+                        moved += added;
+                    }
+                }
+                width = length;
+            }
             let shift = match anchor {
                 TextAnchor::Start => 0.0,
                 TextAnchor::Middle => width / 2.0,
@@ -1187,7 +1213,7 @@ impl Painter<'_> {
                 color,
                 underline: style.text_decoration_line.underline,
                 line_through: style.text_decoration_line.line_through,
-                letter_spacing: 0.0,
+                letter_spacing: run.spacing,
                 rtl: false,
                 grayscale: false,
                 underline_offset: None,
@@ -1283,6 +1309,7 @@ impl Painter<'_> {
                     x: cursor.0,
                     y: cursor.1,
                     width,
+                    spacing: 0.0,
                 });
             }
             cursor.0 += width;
@@ -1497,7 +1524,10 @@ pub fn paint(
 
 /// Turns an SVG file into its natural size and the display items that
 /// draw it at that size. The file's own `<style>` sheets apply.
-pub fn image(source: &str) -> Option<((f32, f32), Vec<DisplayItem>)> {
+pub fn image(
+    source: &str,
+    measurer: Option<&dyn TextMeasurer>,
+) -> Option<((f32, f32), Vec<DisplayItem>)> {
     let dom = Dom::from_document(&nativeboat_html::parse_document(source));
     let svg = *dom
         .get_elements_by_tag_name(dom.document(), "svg")
@@ -1538,7 +1568,7 @@ pub fn image(source: &str) -> Option<((f32, f32), Vec<DisplayItem>)> {
         svg,
         Rect::new(0.0, 0.0, size.0, size.1),
         &mut items,
-        None,
+        measurer,
     );
     Some((size, items))
 }
