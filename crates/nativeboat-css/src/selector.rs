@@ -991,6 +991,12 @@ impl Selector {
         self.pseudo_element.is_none() && self.matches_at(self.compounds.len() - 1, element, None)
     }
 
+    /// Whether the selector matches the element or one of its
+    /// pseudo-elements, in any of the pseudo-element's states.
+    pub fn may_match<E: Element>(&self, element: &E) -> bool {
+        self.matches_at(self.compounds.len() - 1, element, None)
+    }
+
     /// Whether a `::slotted()` selector matches an element assigned to
     /// `slot`: the selector matches the slot and its argument the element.
     pub fn matches_slotted<E: Element>(&self, slot: &E, element: &E) -> bool {

@@ -7,7 +7,9 @@ use nativeboat_css::container::QueryContainer;
 use nativeboat_css::parser::{Declaration, parse_declaration_list};
 use nativeboat_css::selector::{RelatedFeatures, Specificity, structure};
 use nativeboat_css::types::{ContainerType, Display, Overflow};
-use nativeboat_css::{ComputedStyle, PseudoElement, RuleMap, SheetRef, StyleEnvironment};
+use nativeboat_css::{
+    ComputedStyle, PseudoElement, Renumbering, RuleMap, SheetRef, StyleEnvironment,
+};
 use nativeboat_dom::{Dom, ElementRef, Namespace, NodeId, NodeKind};
 
 mod scrollbar;
@@ -376,6 +378,49 @@ fn namespace_code(dom: &Dom, node: NodeId) -> u64 {
 }
 
 /// Copies the entry for `key` of one map into another.
+/// The rules matched as `renumbering` numbers them, unless one was removed.
+fn renumbered_rules(
+    matched: &[(usize, Specificity)],
+    renumbering: &Renumbering,
+) -> Option<MatchedRules> {
+    matched
+        .iter()
+        .map(|(rule, specificity)| Some((renumbering.renumber(*rule)?, *specificity)))
+        .collect()
+}
+
+/// [`renumbered_rules`] of each list.
+fn renumbered_lists(
+    lists: &[MatchedRules],
+    renumbering: &Renumbering,
+) -> Option<Vec<MatchedRules>> {
+    lists
+        .iter()
+        .map(|matched| renumbered_rules(matched, renumbering))
+        .collect()
+}
+
+/// A style key with its rules renumbered, unless one was removed.
+fn renumbered_key(key: &StyleKey, renumbering: &Renumbering) -> Option<StyleKey> {
+    let pseudo = key
+        .matched
+        .pseudo
+        .iter()
+        .map(|(part, matched)| Some((*part, renumbered_rules(matched, renumbering)?)))
+        .collect::<Option<Vec<_>>>()?;
+    Some(StyleKey {
+        parent: key.parent,
+        matched: Rc::new(Matched {
+            rules: renumbered_rules(&key.matched.rules, renumbering)?,
+            pseudo,
+            inline: key.matched.inline.clone(),
+            hints: key.matched.hints.clone(),
+        }),
+        relational: renumbered_lists(&key.relational, renumbering)?,
+        environment: key.environment,
+    })
+}
+
 fn copy_entry<K: Copy + Ord, V: Clone>(from: &HashMap<K, V>, to: &mut HashMap<K, V>, key: K) {
     if let Some(value) = from.get(&key) {
         to.insert(key, value.clone());
@@ -690,6 +735,71 @@ impl Styles {
         self.source_environment == *environment
             && dom.document_element().is_some()
             && self.selector_state == Some(state)
+    }
+
+    /// These styles for the rules of `rules`, which follow from the rules
+    /// they were computed with as `renumbering` says: what elements matched
+    /// renumbered, so that the next computation keeps it. Elements that
+    /// matched a removed rule, or that an added rule may style, are matched
+    /// again.
+    pub fn renumbered(&self, dom: &Dom, rules: &RuleMap<'_>, renumbering: &Renumbering) -> Styles {
+        let mut styles = self.clone();
+        // The document may be as it was: its styles are not.
+        styles.selector_state = None;
+        let mut again: HashSet<NodeId> = HashSet::new();
+        let added = renumbering.added();
+        if !added.is_empty() {
+            for node in self.elements.keys() {
+                if rules.may_style(&ElementRef::new(dom, *node), added.clone()) {
+                    again.insert(*node);
+                }
+            }
+        }
+        styles.retained.clear();
+        for (node, key) in &self.retained {
+            match renumbered_key(key, renumbering) {
+                Some(key) if !again.contains(node) => {
+                    styles.retained.insert(*node, Rc::new(key));
+                }
+                _ => {
+                    again.insert(*node);
+                }
+            }
+        }
+        styles.scrollbar_rules.clear();
+        for (node, lists) in &self.scrollbar_rules {
+            if let Some(lists) = renumbered_lists(lists, renumbering) {
+                styles.scrollbar_rules.insert(*node, lists);
+            }
+        }
+        styles.subject_relational.clear();
+        styles.ancestral.clear();
+        for (node, (key, lists)) in &self.subject_relational {
+            if let Some(lists) = renumbered_lists(lists, renumbering) {
+                styles.subject_relational.insert(*node, (*key, lists));
+            }
+        }
+        for (node, (context, lists)) in &self.ancestral {
+            if let Some(lists) = renumbered_lists(lists, renumbering) {
+                styles.ancestral.insert(*node, (*context, lists));
+            }
+        }
+        styles.pseudo_matched.clear();
+        for (slot, (matched, context, owner, computed)) in &self.pseudo_matched {
+            if let Some(matched) = renumbered_rules(matched, renumbering) {
+                styles
+                    .pseudo_matched
+                    .insert(*slot, (matched, *context, owner.clone(), computed.clone()));
+            }
+        }
+        for node in &again {
+            // Matched again, so neither what they matched nor their
+            // scrollbars' rules hold; the elements above them are
+            // restyled rather than kept wholesale.
+            styles.scrollbar_rules.remove(node);
+            styles.modified.insert(*node);
+        }
+        styles
     }
 
     /// A hash of what selectors read of a document: the elements, their

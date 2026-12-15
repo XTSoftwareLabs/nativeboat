@@ -1036,18 +1036,34 @@ impl DocumentPage {
         let container_units = parsed.as_ref().is_some_and(|parsed| parsed.container_units);
         let parsed = &parsed.as_ref().expect("stylesheets were parsed").sheets;
         let mut indexed = self.indexed.borrow_mut();
+        let mut renumbering = None;
         if changed
             || indexed
                 .as_ref()
                 .is_none_or(|indexed| indexed.media != environment.media)
         {
+            let fresh = IndexedSheets::new(parsed, environment.media);
+            // Sheets that changed in one run of rules keep what elements
+            // matched of the others.
+            renumbering = indexed
+                .as_ref()
+                .filter(|old| changed && old.media == environment.media)
+                .and_then(|old| fresh.map.renumbering(&old.map));
             *indexed = None;
-            *indexed = Some(IndexedSheets::new(parsed, environment.media));
+            *indexed = Some(fresh);
         }
         let rules = &indexed.as_ref().expect("the sheets were indexed").map;
         let previous = self.styled.borrow_mut().take();
         let started = nativeboat_native::platform::now();
+        let renumbered = renumbering.as_ref().and_then(|renumbering| {
+            previous
+                .as_ref()
+                .map(|styled| styled.styles.renumbered(&dom, rules, renumbering))
+        });
         let previous = previous.as_ref().filter(|_| !changed);
+        let previous_styles = previous
+            .map(|styled| styled.styles.as_ref())
+            .or(renumbered.as_ref());
         // A change that no selector sees, as typing is, keeps every style.
         let stale = self.containers_stale.replace(false);
         // What selectors read of the document, hashed once for both.
@@ -1063,7 +1079,7 @@ impl DocumentPage {
                     &dom,
                     rules,
                     &environment,
-                    previous.map(|styled| styled.styles.as_ref()),
+                    previous_styles,
                     &|node| sizes.get(&node).copied(),
                     Some(state),
                 ))
@@ -1072,16 +1088,24 @@ impl DocumentPage {
                 &dom,
                 rules,
                 &environment,
-                previous.map(|styled| styled.styles.as_ref()),
+                previous_styles,
                 Some(state),
             )),
         };
         nativeboat_native::platform::trace_layout(|| {
             let [styled, matched, kept, copied] = styles.stats();
+            let change = match (changed, &renumbering) {
+                (false, _) => String::new(),
+                (true, None) => String::from(" (sheets changed)"),
+                (true, Some(renumbering)) => alloc::format!(
+                    " (sheets changed: {} rules added, {} removed)",
+                    renumbering.added().len(),
+                    renumbering.removed()
+                ),
+            };
             alloc::format!(
-                "style {:.2} ms{}, {styled} elements, {matched} matches and {kept} styles reused, {copied} kept with unchanged subtrees",
+                "style {:.2} ms{change}, {styled} elements, {matched} matches and {kept} styles reused, {copied} kept with unchanged subtrees",
                 nativeboat_native::platform::now() - started,
-                if changed { " (sheets changed)" } else { "" }
             )
         });
         let styled = Rc::new(Styled {
