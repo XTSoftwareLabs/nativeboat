@@ -19,8 +19,14 @@ mod tailwind_tool;
 mod vite_glob;
 mod vue_sfc;
 mod vue_tool;
+mod wasm_aot;
 mod web_prelude;
 mod worker_scripts;
+
+// The runtime's WebAssembly decoder, which `wasm_aot` includes, takes these
+// from its crate: `alloc`, and a prelude of what std's already holds.
+extern crate alloc;
+mod prelude {}
 
 use clap::{Args, Parser, Subcommand};
 use std::ffi::OsString;

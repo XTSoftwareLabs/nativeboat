@@ -213,6 +213,23 @@ The build then makes `<productName>-node.exe` beside the application's
 executable. Forked modules and plugins run in it, with everything they
 reach; the application's own executable leaves out what only they reach.
 
+## WebAssembly
+
+The program runs the WebAssembly modules it loads with an interpreter. A
+module whose code runs often, such as a syntax highlighter's regular
+expression engine, can be compiled ahead of time instead: `webAssembly`
+takes the paths of the `.wasm` files the application ships.
+
+```json
+{ "webAssembly": ["node_modules/vscode-oniguruma/release/onig.wasm"] }
+```
+
+The program still loads and instantiates the module itself; instances of a
+listed module run its compiled functions. Functions that use references
+(`ref.func`, `table.get`, `externref` values and the like) stay
+interpreted, and the two kinds call each other. A module the program loads
+whose bytes differ from the file the build compiled runs interpreted.
+
 ## Build steps
 
 The build runs what the packaging script runs before it packages, such as

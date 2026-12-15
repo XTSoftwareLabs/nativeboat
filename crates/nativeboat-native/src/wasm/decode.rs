@@ -216,6 +216,20 @@ impl Module {
     }
 }
 
+/// Two hashes of a module's bytes, by which the compiler names the
+/// functions it compiled of the module ahead of time.
+pub(crate) fn module_hashes(bytes: &[u8]) -> [u64; 2] {
+    let mut first = 0xcbf2_9ce4_8422_2325_u64;
+    let mut second = 0x9e37_79b9_7f4a_7c15_u64;
+    for &byte in bytes {
+        first = (first ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        second = (second ^ u64::from(byte))
+            .wrapping_mul(0xff51_afd7_ed55_8ccd)
+            .rotate_left(29);
+    }
+    [first, second]
+}
+
 /// A cursor over the module's bytes.
 pub(crate) struct Reader<'a> {
     pub(crate) bytes: &'a [u8],

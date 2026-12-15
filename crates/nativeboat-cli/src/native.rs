@@ -1787,9 +1787,11 @@ native_sources!(
     "uv_error.rs",
     "url_binding.rs",
     "wasm.rs",
+    "wasm/aot.rs",
     "wasm/compile.rs",
     "wasm/decode.rs",
     "wasm/exec.rs",
+    "wasm/types.rs",
     "wasm_binding.rs",
     "weak_builtin.rs",
     "intl_builtin.rs",
@@ -3249,6 +3251,8 @@ fn link_inner(
         &project.root,
         child_roots(project, compilation),
     )?;
+    let web_assembly =
+        compile_web_assembly(&rustc, (&cache, key), &work.0, &dependencies, project)?;
     let library = |name: &str| {
         let mut argument = OsString::from(format!("--extern={name}="));
         argument.push(runtime.join(format!("lib{name}.rlib")));
@@ -3284,6 +3288,7 @@ fn link_inner(
             argument.push(node.join("libnativeboat_node.rlib"));
             arguments.push(argument);
         }
+        arguments.extend(web_assembly.iter().cloned());
         arguments
     };
     let context_arguments = |library: &ContextLibrary| {
@@ -5301,6 +5306,82 @@ fn child_roots(project: &Project, compilation: &NativeCompilation) -> Option<usi
         .then_some(compilation.forks.len())
 }
 
+/// The crates of the WebAssembly modules compiled ahead of time, which an
+/// executable declares, and its registration of their modules, which it
+/// runs first.
+fn web_assembly_source(project: &Project) -> (String, String) {
+    if project.web_assembly.is_empty() {
+        return (String::new(), String::new());
+    }
+    let crates: String = (0..project.web_assembly.len())
+        .map(|index| format!("extern crate nativeboat_wasm_{index};\n"))
+        .collect();
+    let modules: Vec<String> = (0..project.web_assembly.len())
+        .map(|index| format!("&nativeboat_wasm_{index}::MODULE"))
+        .collect();
+    (
+        crates,
+        format!(
+            "static __NATIVEBOAT_WASM: &[&::nativeboat_native::wasm_aot::Compiled] = &[{}]; ::nativeboat_native::wasm_aot::register(&__NATIVEBOAT_WASM); ",
+            modules.join(", ")
+        ),
+    )
+}
+
+/// Compiles the WebAssembly modules the project names ahead of time, each
+/// as a crate of its own: their `--extern` arguments.
+fn compile_web_assembly(
+    rustc: &Toolchain,
+    (cache, key): (&Path, u64),
+    staging: &Path,
+    dependencies: &[&Path],
+    project: &Project,
+) -> Result<Vec<OsString>, String> {
+    let mut externs = Vec::new();
+    for (index, path) in project.web_assembly.iter().enumerate() {
+        let bytes = std::fs::read(path).map_err(|error| {
+            format!(
+                "cannot read the WebAssembly module {}: {error}",
+                path.display()
+            )
+        })?;
+        let translation = crate::wasm_aot::translate(bytes).map_err(|error| {
+            format!(
+                "the WebAssembly module {} is not valid: {error}",
+                path.display()
+            )
+        })?;
+        let crate_name = format!("nativeboat_wasm_{index}");
+        let source_name = format!("{crate_name}.rs");
+        let fingerprint = generated_rlib_fingerprint(key, &crate_name, &translation.source, &[]);
+        let (library, cache_hit) = compile_generated_rlib_cached(
+            rustc,
+            cache,
+            staging,
+            dependencies,
+            GeneratedRlib {
+                externs: &[],
+                crate_name: &crate_name,
+                source_name: &source_name,
+                source: &translation.source,
+                fingerprint,
+                application: true,
+            },
+        )?;
+        eprintln!(
+            "nativeboat: WebAssembly module {}: {} of {} functions compiled ({})",
+            path.display(),
+            translation.compiled,
+            translation.functions,
+            if cache_hit { "cache hit" } else { "compiled" }
+        );
+        let mut argument = OsString::from(format!("--extern={crate_name}="));
+        argument.push(library);
+        externs.push(argument);
+    }
+    Ok(externs)
+}
+
 /// The child executable's file name, beside the program's.
 fn child_executable_name(project: &Project) -> String {
     format!("{}-node.exe", project.metadata.product_name)
@@ -5313,6 +5394,7 @@ fn child_application_source(
     compilation: &NativeCompilation,
     has_node_library: bool,
 ) -> String {
+    let (wasm_crates, wasm_registration) = web_assembly_source(project);
     let tables = compilation
         .forks
         .iter()
@@ -5338,8 +5420,8 @@ fn child_application_source(
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "#![no_std]\n#![no_main]\nextern crate alloc;\nextern crate nativeboat_start;\nextern crate nativeboat_main_0_child as nativeboat_main_graph;\n\
-         #[allow(unused_imports)] use ::nativeboat_native::{{Realm, Value}};\n#[unsafe(no_mangle)]\npub fn nativeboat_main() -> i32 {{ let mut realm = Realm::new(); realm.set_global(\"__nativeboat__\", Value::Boolean(true)); {}realm.electron_app_version = Some({:?}); realm.electron_app_name = Some({:?}); {}::nativeboat_native::fork::register(&[{tables}]); realm.register_scripts(&[{scripts}]); match ::nativeboat_native::fork::requested_entry() {{ Some(__fork) => ::nativeboat_native::fork::run(&mut realm, 1 + __fork, ::nativeboat_main_graph::initialize_entry), None => ::nativeboat_native::fork::not_a_child() }} }}\n",
+        "#![no_std]\n#![no_main]\nextern crate alloc;\nextern crate nativeboat_start;\nextern crate nativeboat_main_0_child as nativeboat_main_graph;\n{wasm_crates}\
+         #[allow(unused_imports)] use ::nativeboat_native::{{Realm, Value}};\n#[unsafe(no_mangle)]\npub fn nativeboat_main() -> i32 {{ {wasm_registration}let mut realm = Realm::new(); realm.set_global(\"__nativeboat__\", Value::Boolean(true)); {}realm.electron_app_version = Some({:?}); realm.electron_app_name = Some({:?}); {}::nativeboat_native::fork::register(&[{tables}]); realm.register_scripts(&[{scripts}]); match ::nativeboat_native::fork::requested_entry() {{ Some(__fork) => ::nativeboat_native::fork::run(&mut realm, 1 + __fork, ::nativeboat_main_graph::initialize_entry), None => ::nativeboat_native::fork::not_a_child() }} }}\n",
         format_args!(
             "{}{}",
             electron_version(&project.root)
@@ -5374,6 +5456,7 @@ fn application_source(
         .main
         .as_ref()
         .ok_or_else(|| "main module did not compile".to_owned())?;
+    let (wasm_crates, wasm_registration) = web_assembly_source(project);
     let run_host = main.native_dependencies().contains("electron");
     let has_native_keymap = main.native_dependencies().contains("native-keymap");
     let (preload_declarations, preload_opener) =
@@ -5467,8 +5550,8 @@ fn application_source(
         }
     }
     Ok(format!(
-        "#![no_std]\n#![no_main]\nextern crate alloc;\nextern crate nativeboat_start;\n{}\n\
-         #[allow(unused_imports)] use ::nativeboat_native::{{Realm, Value}};\n#[unsafe(no_mangle)]\npub fn nativeboat_main() -> i32 {{ let mut realm = Realm::new(); realm.set_global(\"__nativeboat__\", Value::Boolean(true)); {}{}{}{}{}#[allow(unused_mut)] let mut status = {}; {}{}{} }}\n",
+        "#![no_std]\n#![no_main]\nextern crate alloc;\nextern crate nativeboat_start;\n{}{wasm_crates}\n\
+         #[allow(unused_imports)] use ::nativeboat_native::{{Realm, Value}};\n#[unsafe(no_mangle)]\npub fn nativeboat_main() -> i32 {{ {wasm_registration}let mut realm = Realm::new(); realm.set_global(\"__nativeboat__\", Value::Boolean(true)); {}{}{}{}{}#[allow(unused_mut)] let mut status = {}; {}{}{} }}\n",
         context_crates,
         format_args!(
             "{}{}",

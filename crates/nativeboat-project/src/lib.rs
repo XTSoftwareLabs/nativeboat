@@ -111,6 +111,11 @@ pub struct Project {
     /// then leaves out the code only they reach, as Windows loads no
     /// executable of 2 GB or more. From the `childExecutable` setting.
     pub child_executable: bool,
+    /// The WebAssembly modules whose functions are compiled ahead of time,
+    /// from the `webAssembly` setting: files the program ships, which it
+    /// still loads and instantiates itself. Instances of them run the
+    /// compiled functions instead of interpreting the code.
+    pub web_assembly: Vec<PathBuf>,
     /// The folders of the plugin packages.
     pub plugin_packages: Vec<PathBuf>,
     /// Renderer pages.
@@ -948,6 +953,18 @@ fn load_package(
                 .as_bool()
                 .unwrap_or(false)
         }),
+        web_assembly: settings
+            .web_assembly
+            .clone()
+            .or_else(|| {
+                package["nativeboat"]
+                    .get("webAssembly")
+                    .and_then(plugins::patterns)
+            })
+            .unwrap_or_default()
+            .iter()
+            .map(|path| root.join(path))
+            .collect(),
         plugin_packages,
         pages,
         renderer_root,
