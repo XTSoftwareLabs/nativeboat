@@ -238,6 +238,44 @@ impl fmt::Debug for DocumentPage {
     }
 }
 
+/// The style sheets parsed again, with the start of each and how many
+/// were parsed before, for `NATIVEBOAT_TRACE_LAYOUT`.
+fn sheet_changes(
+    sources: &[(String, u32)],
+    parsed_before: &BTreeMap<(&str, u32), &Rc<nativeboat_css::Stylesheet>>,
+) -> String {
+    let mut text = alloc::format!(
+        "sheets: {} of {} new ({} before)",
+        sources
+            .iter()
+            .filter(|(source, scope)| !parsed_before.contains_key(&(source.as_str(), *scope)))
+            .count(),
+        sources.len(),
+        parsed_before.len()
+    );
+    for (source, scope) in sources {
+        if parsed_before.contains_key(&(source.as_str(), *scope)) {
+            continue;
+        }
+        let start: String = source
+            .chars()
+            .take(160)
+            .map(|character| {
+                if character.is_control() {
+                    ' '
+                } else {
+                    character
+                }
+            })
+            .collect();
+        text.push_str(&alloc::format!(
+            "\n  scope {scope}, {} bytes: {start}",
+            source.len()
+        ));
+    }
+    text
+}
+
 impl DocumentPage {
     /// Creates the view before the realm attaches its document. The platform
     /// supplies services unrelated to document layout.
@@ -1020,6 +1058,7 @@ impl DocumentPage {
                     )
                 })
                 .collect();
+            nativeboat_native::platform::trace_layout(|| sheet_changes(&sources, &parsed_before));
             self.load_fonts(&sheets);
             let container_units = sources
                 .iter()

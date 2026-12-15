@@ -1114,3 +1114,17 @@ fn page_natives_ask_the_page_showing_each_document() {
     let bounds = call(&mut realm, "rect", &[Value::Number(f64::from(panel.0))]);
     assert!(matches!(bounds, Value::Null));
 }
+
+#[test]
+fn sheet_changes_name_the_sheets_parsed_again() {
+    let kept = Rc::new(parse_stylesheet("p {}").0);
+    let sources = vec![
+        (String::from("p {}"), 0),
+        (String::from("a {\n color: red }"), 7),
+    ];
+    let before = BTreeMap::from([(("p {}", 0), &kept), (("b {}", 0), &kept)]);
+    assert_eq!(
+        sheet_changes(&sources, &before),
+        "sheets: 1 of 2 new (2 before)\n  scope 7, 17 bytes: a {  color: red }"
+    );
+}
