@@ -220,6 +220,10 @@ pub struct Dom {
     pub(crate) shadow_roots: HashMap<NodeId, NodeId>,
     /// What each shadow root was attached with.
     pub(crate) shadow_data: HashMap<NodeId, shadow::ShadowRootData>,
+    /// How many elements were given a `contenteditable` attribute, less
+    /// those that lost it; copies count, removed elements may. With none,
+    /// no element has an editing host, which styles ask of every element.
+    pub(crate) editable_attributes: usize,
 }
 
 impl Default for Dom {
@@ -280,6 +284,7 @@ impl Dom {
             custom_defined: HashSet::new(),
             shadow_roots: HashMap::new(),
             shadow_data: HashMap::new(),
+            editable_attributes: 0,
         };
         dom.allocate(NodeKind::Document);
         dom.allocate(NodeKind::Window);
@@ -928,6 +933,9 @@ impl Dom {
         if let Some(value) = self.element_id(copy).map(str::to_owned) {
             self.index_id(copy, None, Some(&value));
         }
+        if self.has_attribute(copy, "contenteditable") {
+            self.editable_attributes += 1;
+        }
         if self.has_attribute(copy, "open") {
             self.details_attribute_changed(copy, "open", false, true);
         }
@@ -1044,6 +1052,9 @@ impl Dom {
     /// The editing host holding a node: the outermost element of the
     /// editable content around it, or `None` if the node is not editable.
     pub fn editing_host(&self, id: NodeId) -> Option<NodeId> {
+        if self.editable_attributes == 0 {
+            return None;
+        }
         let mut host = None;
         let mut node = Some(id);
         while let Some(current) = node {
