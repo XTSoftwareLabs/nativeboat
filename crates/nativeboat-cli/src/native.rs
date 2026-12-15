@@ -3856,6 +3856,11 @@ fn compile_split_context_library(
             (kind, graph),
             forwarders,
         )?;
+        let absent = modules
+            .iter()
+            .copied()
+            .filter(|module| !dispatcher.modules.contains(module))
+            .collect::<Vec<_>>();
         compile_graph_library(
             rustc,
             &cache,
@@ -3867,7 +3872,7 @@ fn compile_split_context_library(
             &linked_entry_source(
                 module.entry_rust_source(),
                 &dispatcher.crate_name,
-                &modules,
+                (&modules, &absent),
                 &commonjs_modules,
                 entry_count,
                 module.scripts(),
@@ -4796,7 +4801,8 @@ fn chunk_compile_order(dependencies: &[std::collections::BTreeSet<usize>]) -> Ve
 fn linked_entry_source(
     entry: &str,
     dispatcher: &str,
-    modules: &[usize],
+    // The graph's modules, and those its executable leaves out.
+    (modules, absent): (&[usize], &[usize]),
     commonjs_modules: &[usize],
     entry_count: usize,
     scripts: &[(String, usize)],
@@ -4804,6 +4810,10 @@ fn linked_entry_source(
 ) -> String {
     use std::fmt::Write as _;
     let mut entry = entry.to_owned();
+    // A project sets up every CommonJS module it holds when it starts.
+    for module in absent {
+        entry = entry.replace(&format!("m{module}(realm, &cells, &cache)?;\n"), "");
+    }
     for module in commonjs_modules {
         entry = entry.replace(
             &format!("require_c{module}("),

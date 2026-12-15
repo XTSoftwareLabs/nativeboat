@@ -5029,9 +5029,9 @@ fn renderer_module_chunks_preserve_ids_and_compile_dependencies_first() {
     assert!(dependencies[1].is_empty());
     assert_eq!(chunk_compile_order(&dependencies), vec![0, 1, 2]);
     let entry = linked_entry_source(
-        "pub fn entries() { m0(realm); require_c1(realm); m4(realm); }",
+        "pub fn entries() { m0(realm); require_c1(realm); m4(realm); }\nm2(realm, &cells, &cache)?;\n",
         "nativeboat_renderer_0_dispatcher",
-        &[0, 1, 2, 4],
+        (&[0, 1, 2, 4], &[2]),
         &[1, 2],
         2,
         &[],
@@ -5041,6 +5041,8 @@ fn renderer_module_chunks_preserve_ids_and_compile_dependencies_first() {
     assert!(entry.contains("nativeboat_renderer_0_dispatcher::evaluate_commonjs(1, realm)"));
     assert!(entry.contains("nativeboat_renderer_0_dispatcher::evaluate_es(4, realm)"));
     assert!(!entry.contains("::m0()"));
+    // An executable without a module does not set it up.
+    assert!(!entry.contains("evaluate_es(2"));
     assert!(entry.contains("initialize_page(realm, &[0, 1])"));
     assert!(entry.contains("module_entries(realm, roots)"));
 
