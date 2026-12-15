@@ -24,6 +24,7 @@ read when the program starts.
 | `NATIVEBOAT_TRACE_REACH` | At build time, for the first roots of each module graph: how many modules and how much generated Rust each reaches, and which reached modules require modules they compute. |
 | `NATIVEBOAT_KEEP_GENERATED` | At build time, keeps the generated Rust of the crates whose source file names contain one of its comma-separated parts, beside their cached builds. |
 | `NATIVEBOAT_TRACE_MEMORY` | Every ten seconds while a page renders: how many JavaScript objects are alive, how many nodes the page's tree made, and how many node wrappers, listener targets and observers the page keeps. |
+| `NATIVEBOAT_TRACE_GC` | Each cycle collection: whether it was full or of new objects only, what it scanned and freed, and how long it took. Set to `paths`, every collection is full and also prints, for some wrappers of detached nodes that stay alive, the references that keep them. |
 | `NATIVEBOAT_TRACE_LAYOUT` | Time spent on style (with elements styled and matches and styles reused), layout (boxes built and reused) and scene building. |
 | `NATIVEBOAT_TRACE_PAINT` | Each painted area of each surface, the time rendering it and copying it to the window. |
 | `NATIVEBOAT_TRACE_FRAMES` | Each frame an `<iframe>` starts: its URL and the compiled document it shows, or that the build compiled none for it; each service worker registered, with its scope, and the states it reaches. |

@@ -16,6 +16,11 @@
 //! An edge the collector does not see only makes its target look held from
 //! outside, so it may leak but never frees what is reachable. Collection
 //! runs when no script is running, between tasks.
+//!
+//! Most collections look only at what was made since the last one: the
+//! older objects' references then count as from outside, which keeps what
+//! they hold. A full collection, of everything, runs once the survivors
+//! have grown by half since the last full one.
 
 #[allow(unused_imports)]
 use crate::prelude::*;
@@ -119,6 +124,17 @@ enum Vertex {
     Cell(Rc<CellData>),
     Entries(Rc<Entries>),
     Promise(Rc<PromiseState>),
+}
+
+impl Target<'_> {
+    pub(crate) fn address(&self) -> usize {
+        match self {
+            Target::Object(object) => Rc::as_ptr(object) as *const u8 as usize,
+            Target::Cell(cell) => Rc::as_ptr(cell) as *const u8 as usize,
+            Target::Entries(entries) => Rc::as_ptr(entries) as *const u8 as usize,
+            Target::Promise(promise) => Rc::as_ptr(promise) as *const u8 as usize,
+        }
+    }
 }
 
 impl Vertex {
@@ -225,8 +241,11 @@ struct Registry {
     cells: RefCell<Vec<Weak<CellData>>>,
     /// How many were made since the last collection.
     made: Cell<usize>,
-    /// The fewest new ones that make a collection due.
-    threshold: Cell<usize>,
+    /// How many of `objects` and `cells` survived the last collection: the
+    /// rest are new.
+    old: Cell<(usize, usize)>,
+    /// The survivors that make the next collection a full one.
+    full_at: Cell<usize>,
 }
 
 impl Registry {
@@ -237,13 +256,17 @@ impl Registry {
             objects: RefCell::new(Vec::new()),
             cells: RefCell::new(Vec::new()),
             made: Cell::new(0),
-            threshold: Cell::new(FIRST_THRESHOLD),
+            old: Cell::new((0, 0)),
+            full_at: Cell::new(FIRST_FULL),
         }
     }
 }
 
-/// New objects and cells before the first collection.
-const FIRST_THRESHOLD: usize = 200_000;
+/// New objects and cells that make a collection due.
+const THRESHOLD: usize = 100_000;
+
+/// Survivors before the first full collection.
+const FIRST_FULL: usize = 1_000_000;
 
 #[cfg(test)]
 std::thread_local! {
@@ -323,7 +346,7 @@ pub(crate) fn register_cell(cell: &Rc<CellData>) {
 
 /// Whether enough objects were made since the last collection for another.
 pub fn due() -> bool {
-    with_registry(|registry| registry.made.get() >= registry.threshold.get()).unwrap_or(false)
+    with_registry(|registry| registry.made.get() >= THRESHOLD).unwrap_or(false)
 }
 
 /// What a collection did.
@@ -333,6 +356,8 @@ pub struct Collected {
     pub scanned: usize,
     /// Those found to be garbage and cleared.
     pub freed: usize,
+    /// Whether it looked at every object, not only the new ones.
+    pub full: bool,
 }
 
 /// Collects when enough objects were made since the last collection, as
@@ -343,10 +368,18 @@ pub fn collect_when_due() {
         return;
     }
     let start = crate::platform::now();
-    let collected = collect();
+    let collected = with_registry(|registry| {
+        // Reporting what keeps detached trees, every collection is full.
+        let full = registry.objects.borrow().len() + registry.cells.borrow().len()
+            >= registry.full_at.get()
+            || trace_paths();
+        collect_in(registry, full)
+    })
+    .unwrap_or_default();
     if crate::platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_GC")).is_some() {
         crate::platform::write_stderr(&alloc::format!(
-            "nativeboat: gc scanned {}, freed {} in {:.1} ms\n",
+            "nativeboat: gc{} scanned {}, freed {} in {:.1} ms\n",
+            if collected.full { " (full)" } else { "" },
             collected.scanned,
             collected.freed,
             crate::platform::now() - start
@@ -357,51 +390,62 @@ pub fn collect_when_due() {
 /// Finds and frees the garbage cycles of this thread's objects. Call it
 /// only while no script runs and nothing borrows an object.
 pub fn collect() -> Collected {
-    with_registry(collect_in).unwrap_or_default()
+    with_registry(|registry| collect_in(registry, true)).unwrap_or_default()
 }
 
-fn collect_in(registry: &Registry) -> Collected {
-    // The live vertices, each held once more for the collection.
+/// Frees the garbage cycles of what was made since the last collection.
+#[cfg(test)]
+fn collect_new() -> Collected {
+    with_registry(|registry| collect_in(registry, false)).unwrap_or_default()
+}
+
+/// Drops the entries of `list` from `first` on whose referent is gone,
+/// keeping the others in order, and passes each kept one to `keep`.
+fn retain_from<T>(list: &mut Vec<Weak<T>>, first: usize, mut keep: impl FnMut(Rc<T>)) {
+    let mut kept = first;
+    for position in first..list.len() {
+        if let Some(strong) = list[position].upgrade() {
+            keep(strong);
+            list.swap(kept, position);
+            kept += 1;
+        }
+    }
+    list.truncate(kept);
+}
+
+fn collect_in(registry: &Registry, full: bool) -> Collected {
+    // The vertices, each held once more for the collection: every live
+    // object and cell, or only the new ones.
+    let (old_objects, old_cells) = if full { (0, 0) } else { registry.old.get() };
     let mut vertices: Vec<Vertex> = Vec::new();
     {
         let mut objects = registry.objects.borrow_mut();
-        objects.retain(|weak| match weak.upgrade() {
-            Some(object) => {
-                vertices.push(Vertex::Object(object));
-                true
-            }
-            None => false,
+        let first = old_objects.min(objects.len());
+        retain_from(&mut objects, first, |object| {
+            vertices.push(Vertex::Object(object))
         });
         let mut cells = registry.cells.borrow_mut();
-        cells.retain(|weak| match weak.upgrade() {
-            Some(cell) => {
-                vertices.push(Vertex::Cell(cell));
-                true
-            }
-            None => false,
-        });
+        let first = old_cells.min(cells.len());
+        retain_from(&mut cells, first, |cell| vertices.push(Vertex::Cell(cell)));
     }
     let mut index: crate::table::HashMap<usize, usize> = crate::table::HashMap::new();
     for (position, vertex) in vertices.iter().enumerate() {
         index.insert(vertex.address(), position);
     }
-    // Edges, and the references each vertex gets along them. Map and Set
-    // storages become vertices as their collections lead to them.
-    let mut edges: Vec<Vec<usize>> = Vec::with_capacity(vertices.len());
+    // Edges, by vertex the range `starts[v]..starts[v + 1]` of `targets`.
+    // Map and Set storages become vertices as their collections lead to
+    // them.
+    let mut targets: Vec<u32> = Vec::with_capacity(vertices.len() * 2);
+    let mut starts: Vec<u32> = Vec::with_capacity(vertices.len() + 1);
     let mut opaque: Vec<bool> = Vec::with_capacity(vertices.len());
+    let mut discovered: Vec<(usize, Vertex)> = Vec::new();
     let mut next = 0;
     while next < vertices.len() {
-        let mut found = Vec::new();
-        let mut discovered = Vec::new();
+        starts.push(targets.len() as u32);
         let traced = vertices[next].trace(&mut |target| {
-            let address = match &target {
-                Target::Object(object) => Rc::as_ptr(object) as *const u8 as usize,
-                Target::Cell(cell) => Rc::as_ptr(cell) as *const u8 as usize,
-                Target::Entries(entries) => Rc::as_ptr(entries) as *const u8 as usize,
-                Target::Promise(promise) => Rc::as_ptr(promise) as *const u8 as usize,
-            };
+            let address = target.address();
             match index.get(&address) {
-                Some(position) => found.push(*position),
+                Some(position) => targets.push(*position as u32),
                 None => match target {
                     Target::Entries(entries) => {
                         discovered.push((address, Vertex::Entries(Rc::clone(entries))));
@@ -413,7 +457,7 @@ fn collect_in(registry: &Registry) -> Collected {
                 },
             }
         });
-        for (address, vertex) in discovered {
+        for (address, vertex) in discovered.drain(..) {
             let position = match index.get(&address) {
                 Some(position) => *position,
                 None => {
@@ -422,29 +466,46 @@ fn collect_in(registry: &Registry) -> Collected {
                     vertices.len() - 1
                 }
             };
-            found.push(position);
+            targets.push(position as u32);
         }
-        edges.push(found);
         opaque.push(!traced);
         next += 1;
     }
-    let mut internal = alloc::vec![0_usize; vertices.len()];
-    for found in &edges {
-        for target in found {
-            internal[*target] += 1;
-        }
+    starts.push(targets.len() as u32);
+    let edges = |position: usize| {
+        targets[starts[position] as usize..starts[position + 1] as usize]
+            .iter()
+            .map(|target| *target as usize)
+    };
+    let mut internal = alloc::vec![0_u32; vertices.len()];
+    for target in &targets {
+        internal[*target as usize] += 1;
     }
     // Held from outside: more references than the traced ones, beyond the
     // one this collection holds.
     let mut live = alloc::vec![false; vertices.len()];
+    // With NATIVEBOAT_TRACE_GC=paths, the vertex each was first reached
+    // from, to report what keeps wrappers of detached nodes alive.
+    let paths = full && trace_paths();
+    let mut parent: Vec<u32> = if paths {
+        alloc::vec![u32::MAX; vertices.len()]
+    } else {
+        Vec::new()
+    };
     let mut pending: Vec<usize> = Vec::new();
     for (position, vertex) in vertices.iter().enumerate() {
-        if opaque[position] || vertex.strong().saturating_sub(1) > internal[position] {
+        if opaque[position] || vertex.strong().saturating_sub(1) > internal[position] as usize {
             live[position] = true;
             pending.push(position);
         }
     }
-    let tables = wrapper_tables(registry, &vertices, &index);
+    // Only a full collection sees a whole detached tree's wrappers, which
+    // live and go together.
+    let tables = if full {
+        wrapper_tables(registry, &vertices, &index)
+    } else {
+        Vec::new()
+    };
     for table in &tables {
         for root in &table.roots {
             if !live[*root] {
@@ -483,15 +544,21 @@ fn collect_in(registry: &Registry) -> Collected {
         if tables.iter().any(|table| table.storage == position) {
             continue;
         }
-        for target in &edges[position] {
-            if !live[*target] {
-                live[*target] = true;
-                pending.push(*target);
-                wake(*target, &mut live, &mut pending);
+        for target in edges(position) {
+            if !live[target] {
+                live[target] = true;
+                if paths {
+                    parent[target] = position as u32;
+                }
+                pending.push(target);
+                wake(target, &mut live, &mut pending);
             }
         }
     }
     let scanned = vertices.len();
+    if paths {
+        report_paths(&vertices, &tables, &live, &parent);
+    }
     let mut dropped = Vec::new();
     // Garbage wrappers leave their tables.
     for table in &tables {
@@ -516,12 +583,108 @@ fn collect_in(registry: &Registry) -> Collected {
     drop(vertices);
     drop(dropped);
     registry.made.set(0);
-    // Collect again after as many new ones as survived, at least the first
-    // threshold, so the cost stays in proportion to the allocations.
-    registry
-        .threshold
-        .set((scanned - freed).max(FIRST_THRESHOLD));
-    Collected { scanned, freed }
+    // What is left is old now.
+    let mut objects = registry.objects.borrow_mut();
+    let first = old_objects.min(objects.len());
+    retain_from(&mut objects, first, drop);
+    let mut cells = registry.cells.borrow_mut();
+    let first = old_cells.min(cells.len());
+    retain_from(&mut cells, first, drop);
+    registry.old.set((objects.len(), cells.len()));
+    if full {
+        registry
+            .full_at
+            .set((objects.len() + cells.len()) * 3 / 2 + THRESHOLD);
+    }
+    Collected {
+        scanned,
+        freed,
+        full,
+    }
+}
+
+/// Whether NATIVEBOAT_TRACE_GC asks for the paths that keep detached
+/// nodes' wrappers alive.
+fn trace_paths() -> bool {
+    !cfg!(test)
+        && crate::platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_GC"))
+            .is_some_and(|value| alloc::format!("{value}") == "paths")
+}
+
+/// Reports on standard error, for a few live wrappers of detached trees,
+/// the chain of references that keeps them, from the vertex held from
+/// outside.
+fn report_paths(vertices: &[Vertex], tables: &[TableView], live: &[bool], parent: &[u32]) {
+    use alloc::string::String;
+    let mut report = String::new();
+    let mut shown = 0;
+    let mut seen_groups = 0;
+    for table in tables {
+        for group in &table.groups {
+            let Some(&member) = group.first() else {
+                continue;
+            };
+            if !live[member] {
+                continue;
+            }
+            seen_groups += 1;
+            // Every eighth kept tree, at most twelve.
+            if seen_groups % 8 != 1 || shown >= 12 {
+                continue;
+            }
+            shown += 1;
+            // The member reached first from outside the group.
+            let reached = group
+                .iter()
+                .copied()
+                .find(|member| parent[*member] != u32::MAX)
+                .unwrap_or(member);
+            report.push_str(&alloc::format!(
+                "nativeboat: gc path to a detached tree of {} wrappers:\n",
+                group.len()
+            ));
+            let mut position = reached;
+            for _ in 0..40 {
+                let above = parent[position];
+                let description = describe(&vertices[position]);
+                if above == u32::MAX {
+                    report.push_str(&alloc::format!("  held from outside: {description}\n"));
+                    break;
+                }
+                let name = edge_name(&vertices[above as usize], vertices[position].address());
+                report.push_str(&alloc::format!("  {description} <- .{name} of\n"));
+                position = above as usize;
+            }
+        }
+    }
+    report.push_str(&alloc::format!(
+        "nativeboat: gc kept {seen_groups} detached trees\n"
+    ));
+    crate::platform::write_stderr(&report);
+}
+
+fn describe(vertex: &Vertex) -> alloc::string::String {
+    match vertex {
+        Vertex::Object(object) => object
+            .try_borrow()
+            .map_or_else(|_| "(borrowed object)".into(), |data| data.describe()),
+        Vertex::Cell(_) => "captured variable".into(),
+        Vertex::Entries(_) => "Map or Set entries".into(),
+        Vertex::Promise(_) => "promise state".into(),
+    }
+}
+
+fn edge_name(vertex: &Vertex, address: usize) -> alloc::string::String {
+    match vertex {
+        Vertex::Object(object) => object
+            .try_borrow()
+            .ok()
+            .and_then(|data| data.edge_name(address))
+            .unwrap_or_else(|| "?".into()),
+        Vertex::Cell(_) => "value".into(),
+        Vertex::Entries(_) => "entry".into(),
+        Vertex::Promise(_) => "reaction".into(),
+    }
 }
 
 /// What the collector knows of a wrapper table: the vertex of its
