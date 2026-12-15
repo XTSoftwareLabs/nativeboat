@@ -569,9 +569,11 @@ fn collect_in(registry: &Registry, full: bool) -> Collected {
     registry.made.set(0);
     // What is left is old now.
     let mut objects = registry.objects.borrow_mut();
-    retain_from(&mut objects, old_objects.min(objects.len()), drop);
+    let first = old_objects.min(objects.len());
+    retain_from(&mut objects, first, drop);
     let mut cells = registry.cells.borrow_mut();
-    retain_from(&mut cells, old_cells.min(cells.len()), drop);
+    let first = old_cells.min(cells.len());
+    retain_from(&mut cells, first, drop);
     registry.old.set((objects.len(), cells.len()));
     if full {
         registry
