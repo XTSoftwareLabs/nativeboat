@@ -369,8 +369,10 @@ pub fn collect_when_due() {
     }
     let start = crate::platform::now();
     let collected = with_registry(|registry| {
+        // Reporting what keeps detached trees, every collection is full.
         let full = registry.objects.borrow().len() + registry.cells.borrow().len()
-            >= registry.full_at.get();
+            >= registry.full_at.get()
+            || trace_paths();
         collect_in(registry, full)
     })
     .unwrap_or_default();
