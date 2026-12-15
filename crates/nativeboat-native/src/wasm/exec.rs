@@ -210,6 +210,8 @@ pub(crate) struct Instance {
     pub(crate) elems: RefCell<Vec<Vec<Option<Ref>>>>,
     /// Which data segments are dropped.
     pub(crate) dropped: RefCell<Vec<bool>>,
+    /// The functions compiled of the module ahead of time, if any were.
+    pub(crate) compiled: Option<&'static super::aot::Compiled>,
 }
 
 impl Instance {
@@ -236,7 +238,7 @@ impl Instance {
 
 /// Why execution stopped.
 #[derive(Debug)]
-pub(crate) enum Trap {
+pub enum Trap {
     Unreachable,
     MemoryOutOfBounds,
     DivideByZero,
@@ -385,6 +387,7 @@ pub(crate) fn instantiate(
         globals: OnceCell::new(),
         elems: RefCell::new(Vec::new()),
         dropped: RefCell::new(vec![false; module.datas.len()]),
+        compiled: super::aot::compiled_for(&module),
     });
     for (index, &ty) in module.funcs.iter().enumerate() {
         funcs.push(Rc::new(Func::Wasm {
@@ -528,7 +531,7 @@ fn table_init(
     Ok(())
 }
 
-fn memory_init(
+pub(super) fn memory_init(
     instance: &Instance,
     data: u32,
     destination: u32,
@@ -567,6 +570,20 @@ pub(crate) fn invoke(
             ty,
             ..
         } => {
+            if let Some(entry) = super::aot::entry_of(instance, *index) {
+                let mut slots: Vec<u64> = args
+                    .into_iter()
+                    .map(|arg| super::aot::numeric_slot(&arg))
+                    .collect();
+                slots.resize(ty.params.len().max(ty.results.len()), 0);
+                super::aot::run(host, instance, entry, &mut slots)?;
+                return Ok(ty
+                    .results
+                    .iter()
+                    .zip(slots)
+                    .map(|(&ty, slot)| super::aot::numeric_val(ty, slot))
+                    .collect());
+            }
             let mut exec = Exec {
                 stack: Vec::new(),
                 refs: Vec::new(),
@@ -587,6 +604,22 @@ pub(crate) fn invoke(
                 .collect();
             Ok(results)
         }
+    }
+}
+
+/// Where a memory's bytes are and how many there are, for accesses
+/// until the memory may change size: when it grows, or other code runs.
+pub(super) fn memory_view(memory: &Option<Rc<Memory>>) -> (*mut u8, usize) {
+    match memory {
+        Some(memory) => {
+            // Without a borrow: host code that calls back into
+            // WebAssembly may hold one.
+            let bytes: *mut Vec<u8> = memory.bytes.as_ptr();
+            // SAFETY: the vector lives as long as the memory, and only
+            // its buffer's address and length are read.
+            unsafe { ((*bytes).as_mut_ptr(), (*bytes).len()) }
+        }
+        None => (core::ptr::null_mut(), 0),
     }
 }
 
@@ -750,71 +783,161 @@ fn top_unchecked(stack: &mut [u64]) -> &mut u64 {
 /// Runs a numeric instruction on the top of the stack.
 #[inline(always)]
 fn numeric(stack: &mut Vec<u64>, code: u16) -> Result<(), Trap> {
-    macro_rules! unary {
-        (|$a:ident| $e:expr) => {{
-            let top = top_unchecked(stack);
-            let $a = *top;
-            *top = $e;
-        }};
+    if super::compile::is_unary(code) {
+        let top = top_unchecked(stack);
+        *top = unary(code, *top)?;
+    } else {
+        let b = pop_unchecked(stack);
+        let top = top_unchecked(stack);
+        *top = binary(code, *top, b)?;
     }
-    macro_rules! binary {
-        (|$a:ident, $b:ident| $e:expr) => {{
-            let $b = pop_unchecked(stack);
-            let top = top_unchecked(stack);
-            let $a = *top;
-            *top = $e;
-        }};
-    }
-    macro_rules! binary_try {
-        (|$a:ident, $b:ident| $e:expr) => {{
-            let $b = pop_unchecked(stack);
-            let top = top_unchecked(stack);
-            let $a = *top;
-            *top = $e?;
-        }};
-    }
-    match code {
-        0x45 => unary!(|a| of_bool(a as u32 == 0)),
-        0x46 => binary!(|a, b| of_bool(a as u32 == b as u32)),
-        0x47 => binary!(|a, b| of_bool(a as u32 != b as u32)),
-        0x48 => binary!(|a, b| of_bool((a as i32) < (b as i32))),
-        0x49 => binary!(|a, b| of_bool((a as u32) < (b as u32))),
-        0x4A => binary!(|a, b| of_bool((a as i32) > (b as i32))),
-        0x4B => binary!(|a, b| of_bool((a as u32) > (b as u32))),
-        0x4C => binary!(|a, b| of_bool((a as i32) <= (b as i32))),
-        0x4D => binary!(|a, b| of_bool((a as u32) <= (b as u32))),
-        0x4E => binary!(|a, b| of_bool((a as i32) >= (b as i32))),
-        0x4F => binary!(|a, b| of_bool((a as u32) >= (b as u32))),
-        0x50 => unary!(|a| of_bool(a == 0)),
-        0x51 => binary!(|a, b| of_bool(a == b)),
-        0x52 => binary!(|a, b| of_bool(a != b)),
-        0x53 => binary!(|a, b| of_bool((a as i64) < (b as i64))),
-        0x54 => binary!(|a, b| of_bool(a < b)),
-        0x55 => binary!(|a, b| of_bool((a as i64) > (b as i64))),
-        0x56 => binary!(|a, b| of_bool(a > b)),
-        0x57 => binary!(|a, b| of_bool((a as i64) <= (b as i64))),
-        0x58 => binary!(|a, b| of_bool(a <= b)),
-        0x59 => binary!(|a, b| of_bool((a as i64) >= (b as i64))),
-        0x5A => binary!(|a, b| of_bool(a >= b)),
-        0x5B => binary!(|a, b| of_bool(f32_of(a) == f32_of(b))),
-        0x5C => binary!(|a, b| of_bool(f32_of(a) != f32_of(b))),
-        0x5D => binary!(|a, b| of_bool(f32_of(a) < f32_of(b))),
-        0x5E => binary!(|a, b| of_bool(f32_of(a) > f32_of(b))),
-        0x5F => binary!(|a, b| of_bool(f32_of(a) <= f32_of(b))),
-        0x60 => binary!(|a, b| of_bool(f32_of(a) >= f32_of(b))),
-        0x61 => binary!(|a, b| of_bool(f64_of(a) == f64_of(b))),
-        0x62 => binary!(|a, b| of_bool(f64_of(a) != f64_of(b))),
-        0x63 => binary!(|a, b| of_bool(f64_of(a) < f64_of(b))),
-        0x64 => binary!(|a, b| of_bool(f64_of(a) > f64_of(b))),
-        0x65 => binary!(|a, b| of_bool(f64_of(a) <= f64_of(b))),
-        0x66 => binary!(|a, b| of_bool(f64_of(a) >= f64_of(b))),
-        0x67 => unary!(|a| u64::from((a as u32).leading_zeros())),
-        0x68 => unary!(|a| u64::from((a as u32).trailing_zeros())),
-        0x69 => unary!(|a| u64::from((a as u32).count_ones())),
-        0x6A => binary!(|a, b| u64::from((a as u32).wrapping_add(b as u32))),
-        0x6B => binary!(|a, b| u64::from((a as u32).wrapping_sub(b as u32))),
-        0x6C => binary!(|a, b| u64::from((a as u32).wrapping_mul(b as u32))),
-        0x6D => binary_try!(|a, b| {
+    Ok(())
+}
+
+/// A numeric instruction of one operand, by its opcode as [`Op::Numeric`]
+/// holds it. Compiled functions call it with constant opcodes.
+#[inline(always)]
+pub fn unary(code: u16, a: u64) -> Result<u64, Trap> {
+    Ok(match code {
+        0x45 => of_bool(a as u32 == 0),
+        0x50 => of_bool(a == 0),
+        0x67 => u64::from((a as u32).leading_zeros()),
+        0x68 => u64::from((a as u32).trailing_zeros()),
+        0x69 => u64::from((a as u32).count_ones()),
+        0x79 => u64::from(a.leading_zeros()),
+        0x7A => u64::from(a.trailing_zeros()),
+        0x7B => u64::from(a.count_ones()),
+        0x8B => a & 0x7FFF_FFFF,
+        0x8C => (a ^ 0x8000_0000) & 0xFFFF_FFFF,
+        0x8D => of_f32(crate::libm::ceil(f64::from(f32_of(a))) as f32),
+        0x8E => of_f32(crate::libm::floor(f64::from(f32_of(a))) as f32),
+        0x8F => of_f32(f64_trunc(f64::from(f32_of(a))) as f32),
+        0x90 => of_f32(f32_nearest(f32_of(a))),
+        0x91 => of_f32(crate::libm::sqrt(f64::from(f32_of(a))) as f32),
+        0x99 => a & 0x7FFF_FFFF_FFFF_FFFF,
+        0x9A => a ^ 0x8000_0000_0000_0000,
+        0x9B => crate::libm::ceil(f64_of(a)).to_bits(),
+        0x9C => crate::libm::floor(f64_of(a)).to_bits(),
+        0x9D => f64_trunc(f64_of(a)).to_bits(),
+        0x9E => f64_nearest(f64_of(a)).to_bits(),
+        0x9F => crate::libm::sqrt(f64_of(a)).to_bits(),
+        0xA7 => a & 0xFFFF_FFFF,
+        0xA8 | 0xAA => {
+            let value = if code == 0xA8 {
+                f64::from(f32_of(a))
+            } else {
+                f64_of(a)
+            };
+            of_i32(truncate(value, -2_147_483_648.0, 2_147_483_647.0)? as i32)
+        }
+        0xA9 | 0xAB => {
+            let value = if code == 0xA9 {
+                f64::from(f32_of(a))
+            } else {
+                f64_of(a)
+            };
+            u64::from(truncate(value, 0.0, 4_294_967_295.0)? as u32)
+        }
+        0xAC => i64::from(a as i32) as u64,
+        0xAD => a & 0xFFFF_FFFF,
+        0xAE | 0xB0 => {
+            let value = if code == 0xAE {
+                f64::from(f32_of(a))
+            } else {
+                f64_of(a)
+            };
+            let truncated = f64_trunc(value);
+            let fits =
+                (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&truncated);
+            if !fits {
+                return Err(Trap::FloatUnrepresentable);
+            }
+            truncated as i64 as u64
+        }
+        0xAF | 0xB1 => {
+            let value = if code == 0xAF {
+                f64::from(f32_of(a))
+            } else {
+                f64_of(a)
+            };
+            let truncated = f64_trunc(value);
+            let fits = (0.0..18_446_744_073_709_551_616.0).contains(&truncated);
+            if !fits {
+                return Err(Trap::FloatUnrepresentable);
+            }
+            truncated as u64
+        }
+        0xB2 => of_f32(a as i32 as f32),
+        0xB3 => of_f32(a as u32 as f32),
+        0xB4 => of_f32(a as i64 as f32),
+        0xB5 => of_f32(a as f32),
+        0xB6 => of_f32(f64_of(a) as f32),
+        0xB7 => f64::from(a as i32).to_bits(),
+        0xB8 => f64::from(a as u32).to_bits(),
+        0xB9 => (a as i64 as f64).to_bits(),
+        0xBA => (a as f64).to_bits(),
+        0xBB => f64::from(f32_of(a)).to_bits(),
+        // Reinterpretations keep the bits.
+        0xBC..=0xBF => a,
+        0xC0 => of_i32(i32::from(a as i8)),
+        0xC1 => of_i32(i32::from(a as i16)),
+        0xC2 => i64::from(a as i8) as u64,
+        0xC3 => i64::from(a as i16) as u64,
+        0xC4 => i64::from(a as i32) as u64,
+        // The saturating truncations: Rust's casts saturate, and NaN
+        // becomes zero.
+        0x100 => of_i32(f32_of(a) as i32),
+        0x101 => u64::from(f32_of(a) as u32),
+        0x102 => of_i32(f64_of(a) as i32),
+        0x103 => u64::from(f64_of(a) as u32),
+        0x104 => f32_of(a) as i64 as u64,
+        0x105 => f32_of(a) as u64,
+        0x106 => f64_of(a) as i64 as u64,
+        0x107 => f64_of(a) as u64,
+        _ => unreachable!("compiled numeric opcodes"),
+    })
+}
+
+/// A numeric instruction of two operands, `a` below `b` on the stack.
+#[inline(always)]
+pub fn binary(code: u16, a: u64, b: u64) -> Result<u64, Trap> {
+    Ok(match code {
+        0x46 => of_bool(a as u32 == b as u32),
+        0x47 => of_bool(a as u32 != b as u32),
+        0x48 => of_bool((a as i32) < (b as i32)),
+        0x49 => of_bool((a as u32) < (b as u32)),
+        0x4A => of_bool((a as i32) > (b as i32)),
+        0x4B => of_bool((a as u32) > (b as u32)),
+        0x4C => of_bool((a as i32) <= (b as i32)),
+        0x4D => of_bool((a as u32) <= (b as u32)),
+        0x4E => of_bool((a as i32) >= (b as i32)),
+        0x4F => of_bool((a as u32) >= (b as u32)),
+        0x51 => of_bool(a == b),
+        0x52 => of_bool(a != b),
+        0x53 => of_bool((a as i64) < (b as i64)),
+        0x54 => of_bool(a < b),
+        0x55 => of_bool((a as i64) > (b as i64)),
+        0x56 => of_bool(a > b),
+        0x57 => of_bool((a as i64) <= (b as i64)),
+        0x58 => of_bool(a <= b),
+        0x59 => of_bool((a as i64) >= (b as i64)),
+        0x5A => of_bool(a >= b),
+        0x5B => of_bool(f32_of(a) == f32_of(b)),
+        0x5C => of_bool(f32_of(a) != f32_of(b)),
+        0x5D => of_bool(f32_of(a) < f32_of(b)),
+        0x5E => of_bool(f32_of(a) > f32_of(b)),
+        0x5F => of_bool(f32_of(a) <= f32_of(b)),
+        0x60 => of_bool(f32_of(a) >= f32_of(b)),
+        0x61 => of_bool(f64_of(a) == f64_of(b)),
+        0x62 => of_bool(f64_of(a) != f64_of(b)),
+        0x63 => of_bool(f64_of(a) < f64_of(b)),
+        0x64 => of_bool(f64_of(a) > f64_of(b)),
+        0x65 => of_bool(f64_of(a) <= f64_of(b)),
+        0x66 => of_bool(f64_of(a) >= f64_of(b)),
+        0x6A => u64::from((a as u32).wrapping_add(b as u32)),
+        0x6B => u64::from((a as u32).wrapping_sub(b as u32)),
+        0x6C => u64::from((a as u32).wrapping_mul(b as u32)),
+        0x6D => {
             let (a, b) = (a as i32, b as i32);
             if b == 0 {
                 Err(Trap::DivideByZero)
@@ -823,44 +946,41 @@ fn numeric(stack: &mut Vec<u64>, code: u16) -> Result<(), Trap> {
             } else {
                 Ok(of_i32(a / b))
             }
-        }),
-        0x6E => binary_try!(|a, b| {
+        }?,
+        0x6E => {
             (a as u32)
                 .checked_div(b as u32)
                 .map(u64::from)
                 .ok_or(Trap::DivideByZero)
-        }),
-        0x6F => binary_try!(|a, b| {
+        }?,
+        0x6F => {
             let (a, b) = (a as i32, b as i32);
             if b == 0 {
                 Err(Trap::RemainderByZero)
             } else {
                 Ok(of_i32(a.wrapping_rem(b)))
             }
-        }),
-        0x70 => binary_try!(|a, b| {
+        }?,
+        0x70 => {
             let (a, b) = (a as u32, b as u32);
             if b == 0 {
                 Err(Trap::RemainderByZero)
             } else {
                 Ok(u64::from(a % b))
             }
-        }),
-        0x71 => binary!(|a, b| a & b),
-        0x72 => binary!(|a, b| a | b),
-        0x73 => binary!(|a, b| a ^ b),
-        0x74 => binary!(|a, b| u64::from((a as u32).wrapping_shl(b as u32))),
-        0x75 => binary!(|a, b| of_i32((a as i32).wrapping_shr(b as u32))),
-        0x76 => binary!(|a, b| u64::from((a as u32).wrapping_shr(b as u32))),
-        0x77 => binary!(|a, b| u64::from((a as u32).rotate_left(b as u32 % 32))),
-        0x78 => binary!(|a, b| u64::from((a as u32).rotate_right(b as u32 % 32))),
-        0x79 => unary!(|a| u64::from(a.leading_zeros())),
-        0x7A => unary!(|a| u64::from(a.trailing_zeros())),
-        0x7B => unary!(|a| u64::from(a.count_ones())),
-        0x7C => binary!(|a, b| a.wrapping_add(b)),
-        0x7D => binary!(|a, b| a.wrapping_sub(b)),
-        0x7E => binary!(|a, b| a.wrapping_mul(b)),
-        0x7F => binary_try!(|a, b| {
+        }?,
+        0x71 => a & b,
+        0x72 => a | b,
+        0x73 => a ^ b,
+        0x74 => u64::from((a as u32).wrapping_shl(b as u32)),
+        0x75 => of_i32((a as i32).wrapping_shr(b as u32)),
+        0x76 => u64::from((a as u32).wrapping_shr(b as u32)),
+        0x77 => u64::from((a as u32).rotate_left(b as u32 % 32)),
+        0x78 => u64::from((a as u32).rotate_right(b as u32 % 32)),
+        0x7C => a.wrapping_add(b),
+        0x7D => a.wrapping_sub(b),
+        0x7E => a.wrapping_mul(b),
+        0x7F => {
             let (a, b) = (a as i64, b as i64);
             if b == 0 {
                 Err(Trap::DivideByZero)
@@ -869,137 +989,47 @@ fn numeric(stack: &mut Vec<u64>, code: u16) -> Result<(), Trap> {
             } else {
                 Ok((a / b) as u64)
             }
-        }),
-        0x80 => binary_try!(|a, b| a.checked_div(b).ok_or(Trap::DivideByZero)),
-        0x81 => binary_try!(|a, b| {
+        }?,
+        0x80 => a.checked_div(b).ok_or(Trap::DivideByZero)?,
+        0x81 => {
             let (a, b) = (a as i64, b as i64);
             if b == 0 {
                 Err(Trap::RemainderByZero)
             } else {
                 Ok(a.wrapping_rem(b) as u64)
             }
-        }),
-        0x82 => binary_try!(|a, b| if b == 0 {
-            Err(Trap::RemainderByZero)
-        } else {
-            Ok(a % b)
-        }),
-        0x83 => binary!(|a, b| a & b),
-        0x84 => binary!(|a, b| a | b),
-        0x85 => binary!(|a, b| a ^ b),
-        0x86 => binary!(|a, b| a.wrapping_shl(b as u32)),
-        0x87 => binary!(|a, b| (a as i64).wrapping_shr(b as u32) as u64),
-        0x88 => binary!(|a, b| a.wrapping_shr(b as u32)),
-        0x89 => binary!(|a, b| a.rotate_left((b % 64) as u32)),
-        0x8A => binary!(|a, b| a.rotate_right((b % 64) as u32)),
-        0x8B => unary!(|a| a & 0x7FFF_FFFF),
-        0x8C => unary!(|a| (a ^ 0x8000_0000) & 0xFFFF_FFFF),
-        0x8D => unary!(|a| of_f32(crate::libm::ceil(f64::from(f32_of(a))) as f32)),
-        0x8E => unary!(|a| of_f32(crate::libm::floor(f64::from(f32_of(a))) as f32)),
-        0x8F => unary!(|a| of_f32(f64_trunc(f64::from(f32_of(a))) as f32)),
-        0x90 => unary!(|a| of_f32(f32_nearest(f32_of(a)))),
-        0x91 => unary!(|a| of_f32(crate::libm::sqrt(f64::from(f32_of(a))) as f32)),
-        0x92 => binary!(|a, b| of_f32(f32_of(a) + f32_of(b))),
-        0x93 => binary!(|a, b| of_f32(f32_of(a) - f32_of(b))),
-        0x94 => binary!(|a, b| of_f32(f32_of(a) * f32_of(b))),
-        0x95 => binary!(|a, b| of_f32(f32_of(a) / f32_of(b))),
-        0x96 => binary!(|a, b| of_f32(f32_min(f32_of(a), f32_of(b)))),
-        0x97 => binary!(|a, b| of_f32(f32_max(f32_of(a), f32_of(b)))),
-        0x98 => binary!(|a, b| (a & 0x7FFF_FFFF) | (b & 0x8000_0000)),
-        0x99 => unary!(|a| a & 0x7FFF_FFFF_FFFF_FFFF),
-        0x9A => unary!(|a| a ^ 0x8000_0000_0000_0000),
-        0x9B => unary!(|a| crate::libm::ceil(f64_of(a)).to_bits()),
-        0x9C => unary!(|a| crate::libm::floor(f64_of(a)).to_bits()),
-        0x9D => unary!(|a| f64_trunc(f64_of(a)).to_bits()),
-        0x9E => unary!(|a| f64_nearest(f64_of(a)).to_bits()),
-        0x9F => unary!(|a| crate::libm::sqrt(f64_of(a)).to_bits()),
-        0xA0 => binary!(|a, b| (f64_of(a) + f64_of(b)).to_bits()),
-        0xA1 => binary!(|a, b| (f64_of(a) - f64_of(b)).to_bits()),
-        0xA2 => binary!(|a, b| (f64_of(a) * f64_of(b)).to_bits()),
-        0xA3 => binary!(|a, b| (f64_of(a) / f64_of(b)).to_bits()),
-        0xA4 => binary!(|a, b| f64_min(f64_of(a), f64_of(b)).to_bits()),
-        0xA5 => binary!(|a, b| f64_max(f64_of(a), f64_of(b)).to_bits()),
-        0xA6 => binary!(|a, b| (a & 0x7FFF_FFFF_FFFF_FFFF) | (b & 0x8000_0000_0000_0000)),
-        0xA7 => unary!(|a| a & 0xFFFF_FFFF),
-        0xA8 | 0xAA => {
-            let top = top_unchecked(stack);
-            let value = if code == 0xA8 {
-                f64::from(f32_of(*top))
+        }?,
+        0x82 => {
+            if b == 0 {
+                Err(Trap::RemainderByZero)
             } else {
-                f64_of(*top)
-            };
-            *top = of_i32(truncate(value, -2_147_483_648.0, 2_147_483_647.0)? as i32);
+                Ok(a % b)
+            }?
         }
-        0xA9 | 0xAB => {
-            let top = top_unchecked(stack);
-            let value = if code == 0xA9 {
-                f64::from(f32_of(*top))
-            } else {
-                f64_of(*top)
-            };
-            *top = u64::from(truncate(value, 0.0, 4_294_967_295.0)? as u32);
-        }
-        0xAC => unary!(|a| i64::from(a as i32) as u64),
-        0xAD => unary!(|a| a & 0xFFFF_FFFF),
-        0xAE | 0xB0 => {
-            let top = top_unchecked(stack);
-            let value = if code == 0xAE {
-                f64::from(f32_of(*top))
-            } else {
-                f64_of(*top)
-            };
-            let truncated = f64_trunc(value);
-            let fits =
-                (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&truncated);
-            if !fits {
-                return Err(Trap::FloatUnrepresentable);
-            }
-            *top = truncated as i64 as u64;
-        }
-        0xAF | 0xB1 => {
-            let top = top_unchecked(stack);
-            let value = if code == 0xAF {
-                f64::from(f32_of(*top))
-            } else {
-                f64_of(*top)
-            };
-            let truncated = f64_trunc(value);
-            let fits = (0.0..18_446_744_073_709_551_616.0).contains(&truncated);
-            if !fits {
-                return Err(Trap::FloatUnrepresentable);
-            }
-            *top = truncated as u64;
-        }
-        0xB2 => unary!(|a| of_f32(a as i32 as f32)),
-        0xB3 => unary!(|a| of_f32(a as u32 as f32)),
-        0xB4 => unary!(|a| of_f32(a as i64 as f32)),
-        0xB5 => unary!(|a| of_f32(a as f32)),
-        0xB6 => unary!(|a| of_f32(f64_of(a) as f32)),
-        0xB7 => unary!(|a| f64::from(a as i32).to_bits()),
-        0xB8 => unary!(|a| f64::from(a as u32).to_bits()),
-        0xB9 => unary!(|a| (a as i64 as f64).to_bits()),
-        0xBA => unary!(|a| (a as f64).to_bits()),
-        0xBB => unary!(|a| f64::from(f32_of(a)).to_bits()),
-        // Reinterpretations keep the bits.
-        0xBC..=0xBF => {}
-        0xC0 => unary!(|a| of_i32(i32::from(a as i8))),
-        0xC1 => unary!(|a| of_i32(i32::from(a as i16))),
-        0xC2 => unary!(|a| i64::from(a as i8) as u64),
-        0xC3 => unary!(|a| i64::from(a as i16) as u64),
-        0xC4 => unary!(|a| i64::from(a as i32) as u64),
-        // The saturating truncations: Rust's casts saturate, and NaN
-        // becomes zero.
-        0x100 => unary!(|a| of_i32(f32_of(a) as i32)),
-        0x101 => unary!(|a| u64::from(f32_of(a) as u32)),
-        0x102 => unary!(|a| of_i32(f64_of(a) as i32)),
-        0x103 => unary!(|a| u64::from(f64_of(a) as u32)),
-        0x104 => unary!(|a| f32_of(a) as i64 as u64),
-        0x105 => unary!(|a| f32_of(a) as u64),
-        0x106 => unary!(|a| f64_of(a) as i64 as u64),
-        0x107 => unary!(|a| f64_of(a) as u64),
+        0x83 => a & b,
+        0x84 => a | b,
+        0x85 => a ^ b,
+        0x86 => a.wrapping_shl(b as u32),
+        0x87 => (a as i64).wrapping_shr(b as u32) as u64,
+        0x88 => a.wrapping_shr(b as u32),
+        0x89 => a.rotate_left((b % 64) as u32),
+        0x8A => a.rotate_right((b % 64) as u32),
+        0x92 => of_f32(f32_of(a) + f32_of(b)),
+        0x93 => of_f32(f32_of(a) - f32_of(b)),
+        0x94 => of_f32(f32_of(a) * f32_of(b)),
+        0x95 => of_f32(f32_of(a) / f32_of(b)),
+        0x96 => of_f32(f32_min(f32_of(a), f32_of(b))),
+        0x97 => of_f32(f32_max(f32_of(a), f32_of(b))),
+        0x98 => (a & 0x7FFF_FFFF) | (b & 0x8000_0000),
+        0xA0 => (f64_of(a) + f64_of(b)).to_bits(),
+        0xA1 => (f64_of(a) - f64_of(b)).to_bits(),
+        0xA2 => (f64_of(a) * f64_of(b)).to_bits(),
+        0xA3 => (f64_of(a) / f64_of(b)).to_bits(),
+        0xA4 => f64_min(f64_of(a), f64_of(b)).to_bits(),
+        0xA5 => f64_max(f64_of(a), f64_of(b)).to_bits(),
+        0xA6 => (a & 0x7FFF_FFFF_FFFF_FFFF) | (b & 0x8000_0000_0000_0000),
         _ => unreachable!("compiled numeric opcodes"),
-    }
-    Ok(())
+    })
 }
 
 impl Exec {
@@ -1039,22 +1069,6 @@ impl Exec {
         debug_assert!(base + (index as usize) < self.stack.len());
         // SAFETY: as for `local`.
         unsafe { *self.stack.get_unchecked_mut(base + index as usize) = value }
-    }
-
-    /// Where a memory's bytes are and how many there are, for accesses
-    /// until the memory may change size: when it grows, or other code runs.
-    fn memory_view(memory: &Option<Rc<Memory>>) -> (*mut u8, usize) {
-        match memory {
-            Some(memory) => {
-                // Without a borrow: host code that calls back into
-                // WebAssembly may hold one.
-                let bytes: *mut Vec<u8> = memory.bytes.as_ptr();
-                // SAFETY: the vector lives as long as the memory, and only
-                // its buffer's address and length are read.
-                unsafe { ((*bytes).as_mut_ptr(), (*bytes).len()) }
-            }
-            None => (core::ptr::null_mut(), 0),
-        }
     }
 
     /// A value's slot.
@@ -1113,7 +1127,7 @@ impl Exec {
         self.stack.reserve(body.max_height as usize + 1);
         let mut operands = base + body.locals as usize;
         let mut memory = instance.memory.clone();
-        let mut view = Self::memory_view(&memory);
+        let mut view = memory_view(&memory);
         // Bodies end with `Return` and branches land inside them, so the
         // instruction at `pc` always exists.
         let mut ops: *const Op = body.ops.as_ptr();
@@ -1206,10 +1220,22 @@ impl Exec {
                     operands = base + body.locals as usize;
                     ops = body.ops.as_ptr();
                     memory = instance.memory.clone();
-                    view = Self::memory_view(&memory);
+                    view = memory_view(&memory);
                 }
                 Op::Call(callee) => {
                     let func = instance.funcs()[callee as usize].clone();
+                    if let Func::Wasm {
+                        instance: callee,
+                        index,
+                        ty,
+                        ..
+                    } = &*func
+                        && let Some(entry) = super::aot::entry_of(callee, *index)
+                    {
+                        self.call_compiled(host, callee, entry, ty)?;
+                        view = memory_view(&memory);
+                        continue;
+                    }
                     match &*func {
                         Func::Wasm {
                             instance: callee,
@@ -1236,13 +1262,13 @@ impl Exec {
                             operands = top;
                             ops = body.ops.as_ptr();
                             memory = instance.memory.clone();
-                            view = Self::memory_view(&memory);
+                            view = memory_view(&memory);
                             self.stack.reserve(body.max_height as usize + 1);
                             pc = 0;
                         }
                         Func::Host { ty, callable, .. } => {
                             self.call_host(host, callable, ty)?;
-                            view = Self::memory_view(&memory);
+                            view = memory_view(&memory);
                         }
                     }
                 }
@@ -1260,6 +1286,18 @@ impl Exec {
                     if func.ty() != &instance.module.types[ty as usize] {
                         return Err(Trap::SignatureMismatch);
                     }
+                    if let Func::Wasm {
+                        instance: callee,
+                        index,
+                        ty,
+                        ..
+                    } = &*func
+                        && let Some(entry) = super::aot::entry_of(callee, *index)
+                    {
+                        self.call_compiled(host, callee, entry, ty)?;
+                        view = memory_view(&memory);
+                        continue;
+                    }
                     match &*func {
                         Func::Wasm {
                             instance: callee,
@@ -1286,13 +1324,13 @@ impl Exec {
                             operands = top;
                             ops = body.ops.as_ptr();
                             memory = instance.memory.clone();
-                            view = Self::memory_view(&memory);
+                            view = memory_view(&memory);
                             self.stack.reserve(body.max_height as usize + 1);
                             pc = 0;
                         }
                         Func::Host { ty, callable, .. } => {
                             self.call_host(host, callable, ty)?;
-                            view = Self::memory_view(&memory);
+                            view = memory_view(&memory);
                         }
                     }
                 }
@@ -1433,7 +1471,7 @@ impl Exec {
                         .as_ref()
                         .and_then(|memory| memory.grow(delta))
                         .map_or(u64::from(u32::MAX), u64::from);
-                    view = Self::memory_view(&memory);
+                    view = memory_view(&memory);
                     self.push(result);
                 }
                 Op::Const(bits) => self.push(bits),
@@ -1534,6 +1572,23 @@ impl Exec {
                 }
             }
         }
+    }
+
+    /// Calls a compiled function with the arguments on the stack, leaving
+    /// its results there.
+    fn call_compiled(
+        &mut self,
+        host: &mut dyn Host,
+        instance: &Rc<Instance>,
+        entry: super::aot::Entry,
+        ty: &FuncType,
+    ) -> Result<(), Trap> {
+        let (params, results) = (ty.params.len(), ty.results.len());
+        let start = self.stack.len() - params;
+        self.stack.resize(start + params.max(results), 0);
+        super::aot::run(host, instance, entry, &mut self.stack[start..])?;
+        self.stack.truncate(start + results);
+        Ok(())
     }
 
     /// Calls a host function with the arguments on the stack, pushing its

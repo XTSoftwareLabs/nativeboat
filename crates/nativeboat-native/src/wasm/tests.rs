@@ -1,3 +1,4 @@
+use super::aot;
 use super::decode::{self, CompileError};
 use super::exec::{self, Extern, Func, Host, Memory, Trap, Val};
 use super::{FuncType, Limits, ValType};
@@ -908,4 +909,245 @@ fn fused_sequences_compute_as_their_parts() {
     let instance = instance(bytes, Vec::new());
     assert_eq!(i32_result(call(&instance, "run", vec![Val::I32(5)])), 27);
     assert_eq!(i32_result(call(&instance, "run", vec![Val::I32(1)])), 11);
+}
+
+/// Hand-written stand-ins for the functions the compiler makes of a module:
+/// `double(x) = x + x`.
+fn compiled_double(machine: &mut aot::Machine<'_>, slots: &mut [u64]) -> Result<(), Trap> {
+    machine.enter()?;
+    slots[0] = aot::binary(0x6A, slots[0], slots[0])?;
+    Ok(())
+}
+
+/// `peer(x)` calls the module's import.
+fn compiled_peer(machine: &mut aot::Machine<'_>, slots: &mut [u64]) -> Result<(), Trap> {
+    machine.enter()?;
+    machine.call(0, slots)
+}
+
+/// Counts down to zero, a call each step.
+fn compiled_deep(machine: &mut aot::Machine<'_>, slots: &mut [u64]) -> Result<(), Trap> {
+    machine.enter()?;
+    if slots[0] > 0 {
+        slots[0] -= 1;
+        compiled_deep(machine, slots)?;
+    }
+    Ok(())
+}
+
+/// Uses everything compiled code reaches of its instance, then adds its
+/// two parameters.
+fn compiled_everything(machine: &mut aot::Machine<'_>, slots: &mut [u64]) -> Result<(), Trap> {
+    machine.enter()?;
+    assert!(format!("{machine:?}").starts_with("Machine"));
+    let view = machine.view();
+    aot::store::<1>(view, 0, 0, [0x11])?;
+    aot::store::<2>(view, 0, 2, [0x22, 0x33])?;
+    aot::store::<4>(view, 4, 0, 0x4455_6677_u32.to_le_bytes())?;
+    aot::store::<8>(view, 8, 0, 0x0102_0304_0506_0708_u64.to_le_bytes())?;
+    assert_eq!(aot::load::<1>(view, 0, 0)?, [0x11]);
+    assert_eq!(aot::load::<2>(view, 2, 0)?, [0x22, 0x33]);
+    assert_eq!(u32::from_le_bytes(aot::load::<4>(view, 0, 4)?), 0x4455_6677);
+    assert_eq!(
+        u64::from_le_bytes(aot::load::<8>(view, 8, 0)?),
+        0x0102_0304_0506_0708
+    );
+    // Addresses are 32 bits.
+    assert_eq!(aot::load::<1>(view, 1 << 32, 0)?, [0x11]);
+    let end = 65536 - 1;
+    let outside = |trap: Result<(), Trap>| matches!(trap, Err(Trap::MemoryOutOfBounds));
+    assert!(outside(aot::load::<1>(view, end, 1).map(drop)));
+    assert!(outside(aot::load::<2>(view, end, 0).map(drop)));
+    assert!(outside(aot::load::<4>(view, end, 0).map(drop)));
+    assert!(outside(aot::load::<8>(view, end, 0).map(drop)));
+    assert!(outside(aot::store::<1>(view, end, 1, [0])));
+    assert!(outside(aot::store::<2>(view, end, 0, [0; 2])));
+    assert!(outside(aot::store::<4>(view, end, 0, [0; 4])));
+    assert!(outside(aot::store::<8>(view, end, 0, [0; 8])));
+    assert_eq!(machine.global(0), 7);
+    machine.set_global(0, 8);
+    assert_eq!(machine.global(0), 8);
+    // An interpreted function, which calls compiled ones, and the import.
+    let mut call = [5];
+    machine.call(2, &mut call)?;
+    assert_eq!(call, [20]);
+    machine.call(0, &mut call)?;
+    assert_eq!(call, [21]);
+    let mut call = [6];
+    machine.call_indirect(0, 0, 0, &mut call)?;
+    assert_eq!(call, [12]);
+    let mismatch = |trap: Result<(), Trap>| matches!(trap, Err(Trap::SignatureMismatch));
+    assert!(mismatch(machine.call_indirect(0, 0, 1, &mut call)));
+    assert!(matches!(
+        machine.call_indirect(0, 0, 2, &mut call),
+        Err(Trap::NullFunction)
+    ));
+    assert!(matches!(
+        machine.call_indirect(0, 0, 3, &mut call),
+        Err(Trap::TableOutOfBounds)
+    ));
+    assert!(mismatch(machine.call_indirect(1, 0, 0, &mut call)));
+    assert_eq!(machine.memory_size(), 1);
+    assert_eq!(machine.memory_grow(5), u64::from(u32::MAX));
+    assert_eq!(machine.memory_grow(1), 1);
+    assert_eq!(machine.memory_size(), 2);
+    let view = machine.view();
+    aot::store::<1>(view, 65536, 0, [9])?;
+    machine.memory_copy(100, 0, 4)?;
+    assert_eq!(aot::load::<4>(view, 100, 0)?, [0x11, 0, 0x22, 0x33]);
+    assert!(outside(machine.memory_copy(0, 2 * 65536 - 1, 2)));
+    machine.memory_fill(200, 0xAB, 3)?;
+    assert_eq!(aot::load::<4>(view, 200, 0)?, [0xAB, 0xAB, 0xAB, 0]);
+    assert!(outside(machine.memory_fill(2 * 65536, 0, 1)));
+    machine.memory_init(0, 300, 1, 3)?;
+    assert_eq!(aot::load::<4>(view, 300, 0)?, *b"ell\0");
+    machine.data_drop(0);
+    assert!(outside(machine.memory_init(0, 300, 0, 1)));
+    assert_eq!(machine.table_size(0), 3);
+    slots[0] = aot::binary(0x6A, slots[0], slots[1])?;
+    Ok(())
+}
+
+/// A module whose functions are compiled but one: `double`, `interp`
+/// (interpreted: double(x) + call_indirect double(x)), `everything` and
+/// `peer`, which calls the import `env.peer`.
+fn compiled_module() -> Vec<u8> {
+    let mut import = name("env");
+    import.extend(name("peer"));
+    import.extend([0, 0]);
+    let mut global = vec![I32, 1];
+    global.extend(i32_const(7));
+    global.push(0x0B);
+    let mut elem = vec![0];
+    elem.extend(i32_const(0));
+    elem.push(0x0B);
+    elem.extend(vector(&[u(1), u(3)]));
+    let mut data = vec![1];
+    data.extend(name("hello"));
+    module(&[
+        (
+            1,
+            vector(&[func_type(&[I32], &[I32]), func_type(&[I32, I32], &[I32])]),
+        ),
+        (2, vector(&[import])),
+        (3, vector(&[u(0), u(0), u(1), u(0)])),
+        (4, vector(&[vec![FUNCREF, 0, 3], vec![0x6F, 0, 1]])),
+        (5, vector(&[vec![1, 1, 2]])),
+        (6, vector(&[global])),
+        (
+            7,
+            vector(&[
+                export("double", 0, 1),
+                export("interp", 0, 2),
+                export("everything", 0, 3),
+                export("peer", 0, 4),
+            ]),
+        ),
+        (9, vector(&[elem])),
+        (12, u(1)),
+        (
+            10,
+            vector(&[
+                body(&[], &[0x20, 0, 0x20, 0, 0x6A]),
+                body(&[], &[0x20, 0, 0x10, 1, 0x20, 0, 0x41, 0, 0x11, 0, 0, 0x6A]),
+                body(&[], &[0x20, 0]),
+                body(&[], &[0x20, 0, 0x10, 0]),
+            ]),
+        ),
+        (11, vector(&[data])),
+    ])
+}
+
+/// Instances of a module the program compiled run its compiled functions,
+/// which call the interpreter, the host and each other.
+#[test]
+fn compiled_functions_run_beside_the_interpreter() {
+    let bytes = compiled_module();
+    let functions: Vec<Option<aot::Entry>> = vec![
+        Some(compiled_double as aot::Entry),
+        None,
+        Some(compiled_everything),
+        Some(compiled_peer),
+    ];
+    let compiled: &'static aot::Compiled = Box::leak(Box::new(aot::Compiled {
+        length: bytes.len(),
+        hashes: decode::module_hashes(&bytes),
+        functions: Box::leak(functions.into_boxed_slice()),
+    }));
+    let modules: &'static [&'static aot::Compiled] = Box::leak(vec![compiled].into_boxed_slice());
+    aot::register(Box::leak(Box::new(modules)));
+    let mut host = TestHost {
+        calls: Rc::new(RefCell::new(Vec::new())),
+        reply: |args| match args {
+            [Val::I32(value)] => Ok(vec![Val::I32(value + 1)]),
+            _ => Err(Trap::Unreachable),
+        },
+    };
+    let peer = Rc::new(Func::Host {
+        ty: FuncType {
+            params: vec![ValType::I32],
+            results: vec![ValType::I32],
+        },
+        callable: Value::Undefined,
+        export: RefCell::new(None),
+    });
+    let module = Rc::new(decode::decode(bytes).expect("a valid module"));
+    // SAFETY: no other test reads or writes this variable.
+    unsafe { std::env::set_var("NATIVEBOAT_TRACE_WASM", "1") };
+    let first = match exec::instantiate(&mut host, module.clone(), vec![Extern::Func(peer)]) {
+        Ok(instance) => instance,
+        Err(error) => panic!("{error:?}"),
+    };
+    assert!(first.compiled.is_some());
+    // The second instance's import is the first's compiled `double`.
+    let double = first.funcs()[1].clone();
+    let second = match exec::instantiate(&mut host, module, vec![Extern::Func(double)]) {
+        Ok(instance) => instance,
+        Err(error) => panic!("{error:?}"),
+    };
+    // Modules the program did not compile are interpreted.
+    let interpreted = instance(memory_module(), Vec::new());
+    assert!(interpreted.compiled.is_none());
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("NATIVEBOAT_TRACE_WASM") };
+    first.tables[1].elements.borrow_mut()[0] = Some(exec::Ref::Extern(Value::Undefined));
+    let mut run = |instance: &Rc<exec::Instance>, index: usize, args: Vec<Val>| {
+        let func = instance.funcs()[index].clone();
+        exec::invoke(&mut host, &func, args)
+    };
+    assert_eq!(i32_result(run(&first, 1, vec![Val::I32(21)])), 42);
+    assert_eq!(i32_result(run(&first, 2, vec![Val::I32(5)])), 20);
+    assert_eq!(i32_result(run(&first, 4, vec![Val::I32(9)])), 10);
+    assert_eq!(i32_result(run(&second, 4, vec![Val::I32(9)])), 18);
+    assert_eq!(
+        i32_result(run(&first, 3, vec![Val::I32(3), Val::I32(4)])),
+        7
+    );
+    // Compiled calls trap before they exhaust the native stack.
+    let mut count = [10];
+    aot::run(&mut host, &first, compiled_deep, &mut count).expect("a shallow call");
+    assert_eq!(count, [0]);
+    let mut count = [u64::MAX];
+    assert!(matches!(
+        aot::run(&mut host, &first, compiled_deep, &mut count),
+        Err(Trap::StackOverflow)
+    ));
+    // Slots of every numeric type; compiled code passes no references.
+    for (ty, slot) in [
+        (ValType::I32, 1),
+        (ValType::I64, 2),
+        (ValType::F32, 3),
+        (ValType::F64, 4),
+    ] {
+        assert_eq!(aot::numeric_slot(&aot::numeric_val(ty, slot)), slot);
+    }
+    assert!(matches!(
+        aot::numeric_val(ValType::FuncRef, 5),
+        Val::Ref(None)
+    ));
+    assert!(matches!(
+        aot::numeric_val(ValType::ExternRef, 5),
+        Val::Ref(None)
+    ));
+    assert_eq!(aot::numeric_slot(&Val::Ref(None)), 0);
 }

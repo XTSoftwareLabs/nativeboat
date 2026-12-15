@@ -61,6 +61,7 @@ fn two_package_layouts_use_production_metadata_and_root_build_configuration() {
         scripts: None,
         steps: Some(vec!["node fetch.js".to_owned()]),
         child_executable: None,
+        web_assembly: None,
         unknown: vec!["later".to_owned()],
     };
     let project = crate::load_with(fixture.root(), &settings).unwrap();

@@ -107,6 +107,17 @@ fn settings_files_choose_a_child_executable() {
 }
 
 #[test]
+fn settings_files_name_web_assembly_modules() {
+    let path = file("wasm", "{\"webAssembly\": [\"lib/a.wasm\"]}");
+    assert_eq!(
+        Settings::read(&path).unwrap().web_assembly,
+        Some(vec!["lib/a.wasm".to_owned()])
+    );
+    let error = Settings::read(&file("bad-wasm", "{\"webAssembly\": \"a.wasm\"}")).unwrap_err();
+    assert!(error.contains("list of .wasm file paths"), "{error}");
+}
+
+#[test]
 fn settings_files_name_scripts_pages_load() {
     let path = file(
         "scripts",

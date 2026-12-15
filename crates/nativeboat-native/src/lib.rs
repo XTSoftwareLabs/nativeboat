@@ -143,6 +143,9 @@ mod url_binding;
 mod uv_error;
 mod value;
 pub(crate) mod wasm;
+/// WebAssembly functions compiled ahead of time, for the crates the
+/// compiler makes of an application's modules.
+pub use wasm::aot as wasm_aot;
 mod wasm_binding;
 mod weak_builtin;
 #[cfg(feature = "dom")]

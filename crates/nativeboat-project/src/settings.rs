@@ -35,6 +35,10 @@ pub struct Settings {
     /// for programs whose code would make one executable larger than
     /// Windows loads (see [`crate::Project::child_executable`]).
     pub child_executable: Option<bool>,
+    /// Paths of the WebAssembly modules the program ships whose functions
+    /// are compiled ahead of time rather than interpreted (see
+    /// [`crate::Project::web_assembly`]).
+    pub web_assembly: Option<Vec<String>>,
     /// The settings the file gives that this NativeBoat does not know.
     pub unknown: Vec<String>,
 }
@@ -106,6 +110,15 @@ impl Settings {
                             path.display()
                         )
                     })?)
+                }
+                "webAssembly" => {
+                    settings.web_assembly =
+                        Some(crate::plugins::patterns(&value).ok_or_else(|| {
+                            format!(
+                                "\"webAssembly\" in the settings file {} must be a list of .wasm file paths",
+                                path.display()
+                            )
+                        })?)
                 }
                 // Editors use it to find a schema for the file.
                 "$schema" => {}

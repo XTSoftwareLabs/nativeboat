@@ -114,6 +114,21 @@ pub(crate) enum Op {
     LocalI32Load8U(u32, u32),
 }
 
+/// Whether a numeric instruction, by its opcode as [`Op::Numeric`] holds
+/// it, takes one operand rather than two.
+pub(crate) fn is_unary(code: u16) -> bool {
+    matches!(
+        code,
+        0x45 | 0x50
+            | 0x67..=0x69
+            | 0x79..=0x7B
+            | 0x8B..=0x91
+            | 0x99..=0x9F
+            | 0xA7..=0xC4
+            | 0x100..=0x107
+    )
+}
+
 /// A compiled function body.
 #[derive(Debug)]
 pub(crate) struct Body {
@@ -125,6 +140,9 @@ pub(crate) struct Body {
     pub(crate) results: u32,
     /// The deepest the operand stack goes above the locals.
     pub(crate) max_height: u32,
+    /// Whether a parameter or local holds references, which compiled
+    /// functions do not handle.
+    pub(crate) references: bool,
 }
 
 /// What compiling a module's bodies needs from the module.
@@ -267,6 +285,7 @@ pub(crate) fn compile(
     if !reader.done() {
         return reader.error("operators remaining after end of function");
     }
+    let references = compiler.locals.iter().any(|local| local.is_reference());
     Ok(Body {
         ops: compiler.ops,
         targets: compiler.targets,
@@ -274,6 +293,7 @@ pub(crate) fn compile(
         params: ty.params.len() as u32,
         results: ty.results.len() as u32,
         max_height: compiler.max_height,
+        references,
     })
 }
 

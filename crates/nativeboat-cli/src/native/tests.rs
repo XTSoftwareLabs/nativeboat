@@ -9987,3 +9987,94 @@ fn aborted_compilers_are_told_from_compile_errors() {
         "native toolchain failed (exit code: 1), command []:\nerror[E0308]: mismatched types"
     ));
 }
+
+/// WebAssembly modules the project names run compiled, with the results
+/// the interpreter gives: a copy of the module with other bytes is
+/// interpreted, and both instances agree.
+#[test]
+fn listed_web_assembly_modules_run_compiled() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-wasm-test","type":"module","main":"main.js","nativeboat":{"webAssembly":["every.wasm"]}}"#,
+        ),
+        (
+            "main.js",
+            "import { readFileSync } from 'node:fs';\n\
+             const bytes = readFileSync(process.env.WASM_FILE);\n\
+             const run = (bytes) => {\n\
+               const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { f: () => 5, g: () => {} } });\n\
+               const results = [exports.main(0), exports.swap(3, 4), exports.sum(100), String(exports.fac(10n))];\n\
+               return JSON.stringify([results, Array.from(new Uint8Array(exports.memory.buffer, 0, 32))]);\n\
+             };\n\
+             const compiled = run(bytes);\n\
+             const interpreted = run(Buffer.concat([bytes, Buffer.from([0, 2, 1, 0x61])]));\n\
+             console.log(compiled === interpreted ? 'same' : `different ${interpreted}`, compiled);",
+        ),
+    ]);
+    let bytes = crate::wasm_aot::tests::every_instruction_module();
+    fixture.write("every.wasm", &bytes);
+    let project = nativeboat_project::load(fixture.root()).unwrap();
+    let source = application_source(&project, &compile(&project), false, false).unwrap();
+    assert!(
+        source.contains("extern crate nativeboat_wasm_0;"),
+        "{source}"
+    );
+    assert!(source.contains("wasm_aot::register(&__NATIVEBOAT_WASM);"));
+    let (code, stdout, stderr) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let executed = Command::new(fixture.path("native-output/native-wasm-test.exe"))
+        .env("WASM_FILE", fixture.path("every.wasm"))
+        .env("NATIVEBOAT_TRACE_WASM", "1")
+        .output()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&executed.stdout);
+    let traced = String::from_utf8_lossy(&executed.stderr);
+    assert!(executed.status.success(), "{executed:?}");
+    assert!(
+        printed.starts_with("same [[0,[4,3],5050,\"3628800\"],"),
+        "{printed}{traced}"
+    );
+    assert!(
+        traced.contains(&format!(
+            "wasm module of {} bytes runs 7 of 10 functions compiled",
+            bytes.len()
+        )),
+        "{traced}"
+    );
+    assert!(traced.contains("runs interpreted"), "{traced}");
+}
+
+/// A listed module that is missing or not WebAssembly fails the build.
+#[test]
+fn listed_web_assembly_modules_must_be_valid() {
+    let fixture = Fixture::new(&[
+        (
+            "package.json",
+            r#"{"name":"native-bad-wasm","main":"main.js","nativeboat":{"webAssembly":["bad.wasm"]}}"#,
+        ),
+        ("main.js", "console.log(1);"),
+    ]);
+    let project = nativeboat_project::load(fixture.root()).unwrap();
+    let toolchain = select_toolchain(None, Path::new("nativeboat.exe"));
+    let compile_listed = || {
+        compile_web_assembly(
+            &toolchain,
+            (fixture.root(), 0),
+            fixture.root(),
+            &[],
+            &project,
+        )
+    };
+    let error = compile_listed().unwrap_err();
+    assert!(
+        error.contains("cannot read the WebAssembly module"),
+        "{error}"
+    );
+    fixture.write("bad.wasm", b"text");
+    let error = compile_listed().unwrap_err();
+    assert!(
+        error.contains("is not valid: expected magic word"),
+        "{error}"
+    );
+}
