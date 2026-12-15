@@ -859,3 +859,61 @@ fn ancestral_has_rules_follow_changed_answers() {
     let reparsed = Styles::compute_reusing(&dom, &fresh, &environment, Some(&off));
     assert_eq!(color(&reparsed, t1), red);
 }
+
+/// An element that kept its style and context, whose subtree is as it was,
+/// keeps its descendants' styles wholesale; a query container with a new
+/// size restyles the elements above it and its subtree.
+#[test]
+fn unchanged_subtrees_keep_their_descendants_styles() {
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div id=a><p id=p><span id=s>x</span></p></div><div id=b><i id=i></i></div>\
+         <article><section id=c><em id=e></em></section></article>",
+    ));
+    let (sheet, diagnostics) = parse_stylesheet(
+        "div p span {color:red} .on i {color:blue} section {container-type:inline-size} \
+         @container (min-width: 100px) { em {opacity:.5} }",
+    );
+    assert!(diagnostics.is_empty());
+    let sheets = [SheetRef {
+        sheet: &sheet,
+        origin: Origin::Author,
+    }];
+    let environment = StyleEnvironment::default();
+    let rules = RuleMap::new(&sheets, &environment.media);
+    let id = |dom: &Dom, name| dom.get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let (b, i, s, c, e) = (
+        id(&dom, "b"),
+        id(&dom, "i"),
+        id(&dom, "s"),
+        id(&dom, "c"),
+        id(&dom, "e"),
+    );
+    let width = core::cell::Cell::new(50.0_f32);
+    let containers = |node: NodeId| (node == c).then(|| (width.get(), 10.0));
+    let style = |dom: &Dom, previous: Option<&Styles>| {
+        Styles::compute_with_containers(dom, &rules, &environment, previous, &containers, None)
+    };
+    let same_as_fresh = |dom: &Dom, styles: &Styles| {
+        let fresh = style(dom, None);
+        assert_eq!(fresh.len(), styles.len());
+        for (node, computed) in fresh.iter() {
+            assert_eq!(styles.get(node).map(|style| &**style), Some(computed));
+        }
+    };
+    let first = style(&dom, None);
+    assert_eq!(first.stats()[3], 0);
+    dom.set_attribute(b, "class", "on").unwrap();
+    let on = style(&dom, Some(&first));
+    assert_eq!(on.get(i).unwrap().color, Color::rgb(0, 0, 255));
+    assert!(Rc::ptr_eq(first.get(s).unwrap(), on.get(s).unwrap()));
+    // The paragraph and span, the section and its emphasis.
+    assert_eq!(on.stats()[3], 4);
+    same_as_fresh(&dom, &on);
+    width.set(150.0);
+    let wide = style(&dom, Some(&on));
+    assert_eq!(wide.get(e).unwrap().opacity, 0.5);
+    // Only the paragraph and span and the italic, whose subtrees hold no
+    // container.
+    assert_eq!(wide.stats()[3], 3);
+    same_as_fresh(&dom, &wide);
+}
