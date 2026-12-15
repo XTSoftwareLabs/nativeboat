@@ -127,7 +127,7 @@ enum Vertex {
 }
 
 impl Target<'_> {
-    fn address(&self) -> usize {
+    pub(crate) fn address(&self) -> usize {
         match self {
             Target::Object(object) => Rc::as_ptr(object) as *const u8 as usize,
             Target::Cell(cell) => Rc::as_ptr(cell) as *const u8 as usize,
@@ -482,6 +482,14 @@ fn collect_in(registry: &Registry, full: bool) -> Collected {
     // Held from outside: more references than the traced ones, beyond the
     // one this collection holds.
     let mut live = alloc::vec![false; vertices.len()];
+    // With NATIVEBOAT_TRACE_GC=paths, the vertex each was first reached
+    // from, to report what keeps wrappers of detached nodes alive.
+    let paths = full && trace_paths();
+    let mut parent: Vec<u32> = if paths {
+        alloc::vec![u32::MAX; vertices.len()]
+    } else {
+        Vec::new()
+    };
     let mut pending: Vec<usize> = Vec::new();
     for (position, vertex) in vertices.iter().enumerate() {
         if opaque[position] || vertex.strong().saturating_sub(1) > internal[position] as usize {
@@ -537,12 +545,18 @@ fn collect_in(registry: &Registry, full: bool) -> Collected {
         for target in edges(position) {
             if !live[target] {
                 live[target] = true;
+                if paths {
+                    parent[target] = position as u32;
+                }
                 pending.push(target);
                 wake(target, &mut live, &mut pending);
             }
         }
     }
     let scanned = vertices.len();
+    if paths {
+        report_paths(&vertices, &tables, &live, &parent);
+    }
     let mut dropped = Vec::new();
     // Garbage wrappers leave their tables.
     for table in &tables {
@@ -584,6 +598,90 @@ fn collect_in(registry: &Registry, full: bool) -> Collected {
         scanned,
         freed,
         full,
+    }
+}
+
+/// Whether NATIVEBOAT_TRACE_GC asks for the paths that keep detached
+/// nodes' wrappers alive.
+fn trace_paths() -> bool {
+    !cfg!(test)
+        && crate::platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_GC"))
+            .is_some_and(|value| alloc::format!("{value}") == "paths")
+}
+
+/// Reports on standard error, for a few live wrappers of detached trees,
+/// the chain of references that keeps them, from the vertex held from
+/// outside.
+fn report_paths(vertices: &[Vertex], tables: &[TableView], live: &[bool], parent: &[u32]) {
+    use alloc::string::String;
+    let mut report = String::new();
+    let mut shown = 0;
+    let mut seen_groups = 0;
+    for table in tables {
+        for group in &table.groups {
+            let Some(&member) = group.first() else {
+                continue;
+            };
+            if !live[member] {
+                continue;
+            }
+            seen_groups += 1;
+            // Every eighth kept tree, at most twelve.
+            if seen_groups % 8 != 1 || shown >= 12 {
+                continue;
+            }
+            shown += 1;
+            // The member reached first from outside the group.
+            let reached = group
+                .iter()
+                .copied()
+                .find(|member| parent[*member] != u32::MAX)
+                .unwrap_or(member);
+            report.push_str(&alloc::format!(
+                "nativeboat: gc path to a detached tree of {} wrappers:\n",
+                group.len()
+            ));
+            let mut position = reached;
+            for _ in 0..40 {
+                let above = parent[position];
+                let description = describe(&vertices[position]);
+                if above == u32::MAX {
+                    report.push_str(&alloc::format!("  held from outside: {description}\n"));
+                    break;
+                }
+                let name = edge_name(&vertices[above as usize], vertices[position].address());
+                report.push_str(&alloc::format!("  {description} <- .{name} of\n"));
+                position = above as usize;
+            }
+        }
+    }
+    report.push_str(&alloc::format!(
+        "nativeboat: gc kept {seen_groups} detached trees\n"
+    ));
+    crate::platform::write_stderr(&report);
+}
+
+fn describe(vertex: &Vertex) -> alloc::string::String {
+    match vertex {
+        Vertex::Object(object) => object
+            .try_borrow()
+            .map_or_else(|_| "(borrowed object)".into(), |data| data.describe()),
+        Vertex::Cell(_) => "captured variable".into(),
+        Vertex::Entries(_) => "Map or Set entries".into(),
+        Vertex::Promise(_) => "promise state".into(),
+    }
+}
+
+fn edge_name(vertex: &Vertex, address: usize) -> alloc::string::String {
+    match vertex {
+        Vertex::Object(object) => object
+            .try_borrow()
+            .ok()
+            .and_then(|data| data.edge_name(address))
+            .unwrap_or_else(|| "?".into()),
+        Vertex::Cell(_) => "value".into(),
+        Vertex::Entries(_) => "entry".into(),
+        Vertex::Promise(_) => "reaction".into(),
     }
 }
 

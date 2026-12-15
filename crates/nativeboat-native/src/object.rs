@@ -545,6 +545,112 @@ impl ObjectData {
         }
     }
 
+    /// The name of the object's edge to the object or cell at `address`, for
+    /// the collector's report of what keeps objects alive.
+    pub(crate) fn edge_name(&self, address: usize) -> Option<alloc::string::String> {
+        use alloc::string::ToString;
+        let leads = |value: &Value| {
+            crate::gc::Target::of(value).is_some_and(|target| target.address() == address)
+        };
+        let to_object = |object: &Object| Rc::as_ptr(&object.0) as *const u8 as usize == address;
+        if self.prototype.as_ref().is_some_and(to_object) {
+            return Some("[[Prototype]]".into());
+        }
+        let named = |key: &Key| match key {
+            Key::Index(index) => alloc::format!("[{index}]"),
+            Key::String(text) => text.to_string(),
+            Key::Symbol(symbol) => alloc::format!(
+                "[{}]",
+                symbol
+                    .description()
+                    .map_or_else(|| "symbol".into(), ToString::to_string)
+            ),
+        };
+        let holds = |property: &Property| match &property.slot {
+            Slot::Data { value, .. } => leads(value),
+            Slot::Accessor { get, set } => [get, set].into_iter().flatten().any(to_object),
+        };
+        for (key, own) in self.properties.entries.iter().flatten() {
+            if holds(own) {
+                return Some(named(key));
+            }
+        }
+        for (key, own) in &self.private {
+            if holds(own) {
+                let _ = key;
+                return Some("#private".into());
+            }
+        }
+        if let Kind::Array(array) = &self.kind
+            && let Some(position) = array
+                .elements
+                .iter()
+                .position(|element| element.as_ref().is_some_and(leads))
+        {
+            return Some(alloc::format!("[{position}]"));
+        }
+        if self.captured.is_some() {
+            return Some("[[Captured]]".into());
+        }
+        None
+    }
+
+    /// What the object is, for the collector's report: its kind, and the
+    /// name of the function or of its prototype's constructor.
+    pub(crate) fn describe(&self) -> alloc::string::String {
+        use alloc::string::ToString;
+        let name_of = |data: &ObjectData| match data
+            .properties
+            .get(&Key::name("name"))
+            .map(|property| &property.slot)
+        {
+            Some(Slot::Data {
+                value: Value::String(name),
+                ..
+            }) => Some(name.to_string()),
+            _ => None,
+        };
+        let kind = match &self.kind {
+            Kind::Function { .. }
+            | Kind::BuiltinConstructor { .. }
+            | Kind::BoundFunction { .. } => {
+                return alloc::format!("function {}", name_of(self).unwrap_or_default());
+            }
+            Kind::Array(array) => return alloc::format!("Array({})", array.elements.len()),
+            Kind::Collection(_) => "Collection",
+            Kind::Promise(_) => "Promise",
+            Kind::Native(_) => "Native",
+            Kind::Proxy(_) => "Proxy",
+            Kind::WeakCollection(_) => "WeakCollection",
+            Kind::Environment => "Environment",
+            Kind::Error => "Error",
+            _ => "Object",
+        };
+        let constructor = self.prototype.as_ref().and_then(|prototype| {
+            let prototype = prototype.0.try_borrow().ok()?;
+            match &prototype.properties.get(&Key::name("constructor"))?.slot {
+                Slot::Data {
+                    value: Value::Object(constructor),
+                    ..
+                } => name_of(&constructor.0.try_borrow().ok()?),
+                _ => None,
+            }
+        });
+        let keys = self
+            .properties
+            .entries
+            .iter()
+            .flatten()
+            .filter_map(|(key, _)| match key {
+                Key::String(text) => Some(text.to_string()),
+                _ => None,
+            })
+            .take(4)
+            .collect::<Vec<_>>()
+            .join(",");
+        alloc::format!("{kind} {} {{{keys}}}", constructor.unwrap_or_default())
+    }
+
     /// Records what a compiled function's closure captured.
     pub(crate) fn set_captured(&mut self, edges: alloc::boxed::Box<[crate::gc::Edge]>) {
         self.captured = Some(edges);
