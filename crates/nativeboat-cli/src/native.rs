@@ -3540,9 +3540,8 @@ fn compile_context_libraries(
             (0, "0"),
             // Start-up evaluates the main module only: forked modules run in
             // their own processes, and lazily imported ones when imported.
-            (main, 1),
+            (main, 1, children),
             &std::collections::BTreeMap::new(),
-            children,
         )?;
         libraries.push(library);
         child = child_library;
@@ -3600,9 +3599,8 @@ fn compile_context_libraries(
                 },
                 "renderer",
                 (index, &graph_name(root, &context.entry)),
-                (&context.module, context.entry_count),
+                (&context.module, context.entry_count, None),
                 &compilation.stylesheets,
-                None,
             )?
             .0,
         );
@@ -3664,11 +3662,12 @@ fn compile_split_context_library(
     cache_inputs: GeneratedCacheInputs<'_>,
     kind: &str,
     (index, graph): (usize, &str),
-    module_graph: (&DynamicModule, usize),
+    // The graph, the entries start-up evaluates and, with a child
+    // executable, the entries after the first that run in it.
+    module_graph: (&DynamicModule, usize, Option<usize>),
     stylesheets: &std::collections::BTreeMap<String, String>,
-    children: Option<usize>,
 ) -> Result<(ContextLibrary, Option<ContextLibrary>), String> {
-    let (module, entry_count) = module_graph;
+    let (module, entry_count, children) = module_graph;
     let units = ModuleUnits::of(module.module_rust_parts());
     // With a child executable, the graph's own executable holds only some
     // modules: chunks hold modules of one kind.
@@ -4226,6 +4225,7 @@ impl<'a> ModuleUnits<'a> {
     }
 }
 
+#[cfg(test)]
 fn module_chunk_map(
     units: &ModuleUnits<'_>,
     limit: usize,
