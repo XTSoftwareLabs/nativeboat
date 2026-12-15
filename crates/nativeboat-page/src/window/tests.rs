@@ -302,6 +302,20 @@ fn input_waits_while_the_realm_runs_and_errors_are_the_pages() {
     assert!(!fixture.window.handle(&Event::Text("x".into())));
 }
 
+/// A page whose viewport changed since it last rendered, as a zoom changes
+/// it, gets `resize`.
+#[test]
+fn rendering_tells_pages_their_viewport_changed() {
+    let fixture = Fixture::new();
+    fixture.window.render();
+    fixture.take();
+    fixture.window.render();
+    assert!(!fixture.take().iter().any(|call| call == "resize"));
+    nativeboat_win32::set_client_size(fixture.window.window, 500.0, 400.0);
+    fixture.window.render();
+    assert!(fixture.take().iter().any(|call| call == "resize"));
+}
+
 #[test]
 fn rendering_applies_only_changed_scenes() {
     let fixture = Fixture::new();
