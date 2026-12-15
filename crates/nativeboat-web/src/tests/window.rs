@@ -325,6 +325,8 @@ fn geometry_focus_and_observers() {
         throws(() => observer.observe(ids('#a'), {}), 'TypeError', 'no options'); throws(() => new MutationObserver(), 'TypeError', 'no callback');
         const failing = new MutationObserver(() => { throw new Error('observer failed'); }); failing.observe(document.body, { attributes: true }); document.body.title = 'x';
         const quiet = new MutationObserver(() => {}); quiet.observe(document.body, { attributes: true }); quiet.takeRecords();
+        // The nodes an observer observes keep it.
+        globalThis.keptRecords = []; (() => new MutationObserver(() => keptRecords.push('kept')).observe(ids('#s'), { attributes: true }))(); ids('#s').title = 'kept';
         const resized = []; const resize = new ResizeObserver((entries) => resized.push(entries.length)); resize.observe(even); resize.observe(odd); resize.unobserve(odd);
         globalThis.resizes = resized; globalThis.resizer = resize;
         const seen = []; const intersection = new IntersectionObserver((entries) => seen.push(entries[0].isIntersecting), { threshold: 0.5 }); intersection.observe(even);
@@ -341,6 +343,7 @@ fn geometry_focus_and_observers() {
     page.settle();
     page.check(
         r#"
+        eq(keptRecords, ['kept'], 'kept by its target');
         eq(mutationRecords, ['attributes:title:two:0'], 'delivered'); mutations.disconnect(); ids('#b').title = 'four';
         assert(decoded, 'decoded'); eq(loads.sort(), ['load', 'missing'], 'image events');
         web.frame(); eq(resizes, [1], 'resize observed'); web.resize(); web.frame(); eq(resizes, [1], 'unchanged size');
