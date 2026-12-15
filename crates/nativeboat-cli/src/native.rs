@@ -4678,6 +4678,16 @@ fn compile_generated_rlib(
         toolchain(rustc, &arguments, staging)?;
     }
     let source_name = generated.source_name;
+    // NATIVEBOAT_KEEP_GENERATED keeps the source of the crates whose files
+    // contain one of its comma-separated parts, to read what was compiled.
+    let kept = std::env::var("NATIVEBOAT_KEEP_GENERATED").is_ok_and(|names| {
+        names
+            .split(',')
+            .any(|name| !name.is_empty() && source_name.contains(name))
+    });
+    if kept {
+        return Ok(());
+    }
     std::fs::remove_file(staging.join(source_name))
         .map_err(|error| format!("cannot remove compiled source {source_name}: {error}"))
 }
