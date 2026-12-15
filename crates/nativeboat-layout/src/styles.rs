@@ -615,16 +615,24 @@ impl Styles {
         environment: &StyleEnvironment,
         previous: Option<&Styles>,
     ) -> Styles {
-        Self::compute_from(dom, sheets, None, environment, previous, None)
+        Self::compute_from(dom, sheets, None, environment, previous, None, None)
     }
 
     /// Whether these styles still hold for a document in an environment:
     /// nothing a selector or style reads has changed since, as when only
-    /// text changed.
-    pub fn reusable(&self, dom: &Dom, environment: &StyleEnvironment) -> bool {
+    /// text changed. `state` is the document's selector state, as
+    /// [`Styles::selector_state_of`] gives it.
+    pub fn reusable(&self, dom: &Dom, state: u64, environment: &StyleEnvironment) -> bool {
         self.source_environment == *environment
             && dom.document_element().is_some()
-            && self.selector_state == Some(selector_state(dom))
+            && self.selector_state == Some(state)
+    }
+
+    /// A hash of what selectors read of a document: the elements, their
+    /// places and their states. A caller that restyles after asking
+    /// whether styles still hold computes it once for both.
+    pub fn selector_state_of(dom: &Dom) -> u64 {
+        selector_state(dom)
     }
 
     /// [`Styles::compute_reusing`] with the rules of the style sheets
@@ -635,8 +643,9 @@ impl Styles {
         rules: &RuleMap<'_>,
         environment: &StyleEnvironment,
         previous: Option<&Styles>,
+        state: Option<u64>,
     ) -> Styles {
-        Self::compute_from(dom, &[], Some(rules), environment, previous, None)
+        Self::compute_from(dom, &[], Some(rules), environment, previous, None, state)
     }
 
     /// [`Styles::compute_with_rules`] for pages whose style sheets use
@@ -649,6 +658,7 @@ impl Styles {
         environment: &StyleEnvironment,
         previous: Option<&Styles>,
         containers: &dyn Fn(NodeId) -> Option<(f32, f32)>,
+        state: Option<u64>,
     ) -> Styles {
         Self::compute_from(
             dom,
@@ -657,6 +667,7 @@ impl Styles {
             environment,
             previous,
             Some(containers),
+            state,
         )
     }
 
@@ -667,6 +678,7 @@ impl Styles {
         environment: &StyleEnvironment,
         previous: Option<&Styles>,
         containers: Option<&dyn Fn(NodeId) -> Option<(f32, f32)>>,
+        state: Option<u64>,
     ) -> Styles {
         let mut styles = Styles {
             environment: *environment,
@@ -676,7 +688,7 @@ impl Styles {
         let Some(root) = dom.document_element() else {
             return styles;
         };
-        let state = selector_state(dom);
+        let state = state.unwrap_or_else(|| selector_state(dom));
         // Previous results hold for the same sheets, which the caller
         // checks, and the same environment.
         let previous = previous.filter(|previous| previous.source_environment == *environment);
