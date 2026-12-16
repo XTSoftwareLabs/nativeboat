@@ -1,5 +1,6 @@
 {
   "publish": null,
+  "childExecutable": true,
   "steps": [
     "npm run download-builtin-extensions",
     "node -e \"const fs = require('fs'); const from = '.build/builtInExtensions'; for (const name of fs.readdirSync(from)) fs.cpSync(from + '/' + name, 'extensions/' + name, { recursive: true });\""
@@ -11,6 +12,9 @@
     "!extensions/vscode-colorize-perf-tests",
     "!extensions/vscode-test-resolver",
     "!extensions/copilot"
+  ],
+  "webAssembly": [
+    "node_modules/vscode-oniguruma/release/onig.wasm"
   ],
   "documents": [
     "src/vs/workbench/contrib/webview/browser/pre/*.html"
@@ -25,7 +29,9 @@
     { "path": "extensions/ipynb/notebook-out/cellAttachmentRenderer.js", "source": "extensions/ipynb/notebook-out/cellAttachmentRenderer.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
     { "path": "extensions/media-preview/media/imagePreview.js", "source": "extensions/media-preview/media/imagePreview.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
     { "path": "extensions/media-preview/media/audioPreview.js", "source": "extensions/media-preview/media/audioPreview.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
-    { "path": "extensions/media-preview/media/videoPreview.js", "source": "extensions/media-preview/media/videoPreview.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] }
+    { "path": "extensions/media-preview/media/videoPreview.js", "source": "extensions/media-preview/media/videoPreview.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/mermaid-markdown-features/markdown-preview-out/index.js", "source": "extensions/mermaid-markdown-features/markdown-preview-out/index.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] },
+    { "path": "extensions/mermaid-markdown-features/notebook-out/index.js", "source": "extensions/mermaid-markdown-features/notebook-out/index.js", "pages": ["src/vs/workbench/contrib/webview/browser/pre/*.html"] }
   ],
   "forks": [
     "extensions/markdown-language-features/node_modules/vscode-markdown-languageserver/dist/node/workerMain",
