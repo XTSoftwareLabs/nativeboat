@@ -182,7 +182,15 @@ fn forced_breaks_and_empty_content() {
     assert_eq!(lines.lines.len(), 1);
     assert_eq!(lines.height, 10.0);
     assert!(empty.is_blank());
-    assert!(content(vec![segment("  ", WhiteSpace::Pre, 1.0)], TextAlign::Start).is_blank());
+    // Collapsible spaces are blank; preserved ones are content.
+    assert!(
+        content(
+            vec![segment("  ", WhiteSpace::Normal, 1.0)],
+            TextAlign::Start
+        )
+        .is_blank()
+    );
+    assert!(!content(vec![segment("  ", WhiteSpace::Pre, 1.0)], TextAlign::Start).is_blank());
     assert!(!inline.is_blank());
 }
 

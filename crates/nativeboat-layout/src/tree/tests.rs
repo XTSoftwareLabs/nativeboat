@@ -370,6 +370,23 @@ fn runs(result: &LayoutResult) -> Vec<(&str, f32, f32)> {
         .collect()
 }
 
+/// Preserved spaces are content: an inline block of nothing but spaces
+/// under `white-space: pre` is as wide as they are, as xterm's rows
+/// indent wrapped names with a span of spaces. Collapsible ones are not.
+#[test]
+fn preserved_spaces_make_lines() {
+    let (dom, result) = lay_out(
+        "<div style='white-space:pre;font-size:10px'><span id=pre style='display:inline-block'>    </span><span id=after style='display:inline-block'>x</span></div>\
+         <div id=only style='white-space:pre-wrap;font-size:10px'>  </div>\
+         <div id=collapsed style='font-size:10px'><span id=gone style='display:inline-block'>    </span></div>",
+        "body { margin: 0 }",
+    );
+    assert_eq!(rect(&dom, &result, "pre").width, 20.0);
+    assert_eq!(rect(&dom, &result, "after").x, 20.0);
+    assert!(rect(&dom, &result, "only").height > 0.0);
+    assert_eq!(rect(&dom, &result, "gone").width, 0.0);
+}
+
 #[test]
 fn block_flow_and_root_margins() {
     let (dom, result) = lay_out(

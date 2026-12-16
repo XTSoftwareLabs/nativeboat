@@ -279,14 +279,20 @@ pub struct Lines {
 
 impl InlineContent {
     /// Whether the content has no visible text: line boxes with nothing but
-    /// spaces and inline boxes without margins, borders or padding have no
-    /// height, so `<div><span></span></div>` is empty.
+    /// collapsible spaces and inline boxes without margins, borders or
+    /// padding have no height, so `<div><span></span></div>` is empty.
+    /// Preserved spaces, as `white-space: pre` keeps, are content.
     pub fn is_blank(&self) -> bool {
         self.segments
             .iter()
-            .flat_map(|segment| segment.pieces.iter())
-            .all(|piece| match piece {
-                Piece::Space(_) => true,
+            .flat_map(|segment| {
+                segment
+                    .pieces
+                    .iter()
+                    .map(|piece| (piece, segment.white_space.collapses_spaces()))
+            })
+            .all(|(piece, collapses)| match piece {
+                Piece::Space(_) => collapses,
                 Piece::Gap(width) => *width == 0.0,
                 _ => false,
             })
