@@ -240,10 +240,57 @@ pub fn read_file(path: &str) -> Option<alloc::vec::Vec<u8>> {
     }
 }
 
-/// Writes text to standard error.
+/// Writes text to standard error, and to the process's file in the folder
+/// `NATIVEBOAT_STDERR_DIR` names: a program's child processes, whose
+/// standard error their parent may keep, report their traces there.
 pub fn write_stderr(text: &str) -> bool {
+    if let Some(file) = stderr_copy() {
+        write(file, text.as_bytes());
+    }
     // SAFETY: GetStdHandle has no preconditions.
     write(unsafe { GetStdHandle(STD_ERROR_HANDLE) }, text.as_bytes())
+}
+
+/// The file standard error is copied to, `stderr-<pid>.log` in the folder
+/// `NATIVEBOAT_STDERR_DIR` names, opened at the first write.
+fn stderr_copy() -> Option<*mut c_void> {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    /// Zero until opened, one without a file, else the file's handle.
+    static FILE: AtomicUsize = AtomicUsize::new(0);
+    let mut file = FILE.load(Ordering::Relaxed);
+    if file == 0 {
+        file = environment_value(&JsStr::from("NATIVEBOAT_STDERR_DIR"))
+            .map(|folder| stderr_file_name(&folder.to_rust_lossy(), process_id()))
+            .and_then(|path| open_for_append(&path))
+            .map_or(1, |handle| handle as usize);
+        FILE.store(file, Ordering::Relaxed);
+    }
+    (file != 1).then_some(file as *mut c_void)
+}
+
+fn stderr_file_name(folder: &str, pid: u32) -> alloc::string::String {
+    alloc::format!("{}\\stderr-{pid}.log", folder.trim_end_matches(['\\', '/']))
+}
+
+/// Opens a file to add to its end, creating it; `None` when it cannot.
+fn open_for_append(path: &str) -> Option<*mut c_void> {
+    const FILE_APPEND_DATA: u32 = 4;
+    const FILE_SHARE_READ_WRITE: u32 = 3;
+    const OPEN_ALWAYS: u32 = 4;
+    let name: alloc::vec::Vec<u16> = path.encode_utf16().chain([0]).collect();
+    // SAFETY: a null-terminated name; the handle lives with the process.
+    let file = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            FILE_APPEND_DATA,
+            FILE_SHARE_READ_WRITE,
+            core::ptr::null_mut(),
+            OPEN_ALWAYS,
+            0,
+            core::ptr::null_mut(),
+        )
+    };
+    (file as isize != -1).then_some(file)
 }
 
 /// Whether `NATIVEBOAT_TRACE_MODULE_EVALUATION` asks for module tracing.
