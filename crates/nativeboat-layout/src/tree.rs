@@ -2278,6 +2278,36 @@ impl Builder<'_> {
         })
     }
 
+    /// The empty block marking an absolutely positioned box's static
+    /// position between blocks, which margins collapse through as they
+    /// would without it. `beside` floats, for a box that was inline, it
+    /// starts its own formatting context, so that it sits beside them,
+    /// where the box's line would start.
+    fn static_marker(&mut self, beside: bool) -> usize {
+        let overflow = if beside {
+            taffy::Overflow::Hidden
+        } else {
+            taffy::Overflow::Visible
+        };
+        self.add(
+            None,
+            Kind::Leaf {
+                width: 0.0,
+                height: 0.0,
+                ratio: None,
+                compressible: false,
+            },
+            Style {
+                display: TaffyDisplay::Block,
+                overflow: taffy::Point {
+                    x: overflow,
+                    y: overflow,
+                },
+                ..Style::DEFAULT
+            },
+        )
+    }
+
     /// Turns items into layout children: blocks, and runs of text and
     /// atomic boxes between them as inline content. The absolute boxes of
     /// `owner`, a block container, stay in order between its blocks, so
@@ -2368,6 +2398,16 @@ impl Builder<'_> {
                     if in_flow && let Some(owner) = owner {
                         run.clear();
                         self.deferred.retain(|deferred| *deferred != (owner, child));
+                        // One that was inline starts beside the floats
+                        // before it, which its own layout does not know.
+                        if after_float
+                            && self.originally_inline(child)
+                            && let Some((across, down)) = self.static_axes(child)
+                        {
+                            let marker = self.static_marker(true);
+                            children.push(marker);
+                            self.statics.insert(child, (marker, across, down));
+                        }
                         children.push(child);
                         continue;
                     }
@@ -2385,34 +2425,8 @@ impl Builder<'_> {
                         let text = core::mem::take(&mut run);
                         children.extend(self.inline_content(text, Vec::new(), style));
                     }
-                    // An empty block, which margins collapse through as
-                    // they would without it. After a float, one for a box
-                    // that was inline starts its own formatting context, so
-                    // that it sits beside the float, where the box's line
-                    // would start.
                     let beside = after_float && self.originally_inline(child);
-                    let overflow = if beside {
-                        taffy::Overflow::Hidden
-                    } else {
-                        taffy::Overflow::Visible
-                    };
-                    let marker = self.add(
-                        None,
-                        Kind::Leaf {
-                            width: 0.0,
-                            height: 0.0,
-                            ratio: None,
-                            compressible: false,
-                        },
-                        Style {
-                            display: TaffyDisplay::Block,
-                            overflow: taffy::Point {
-                                x: overflow,
-                                y: overflow,
-                            },
-                            ..Style::DEFAULT
-                        },
-                    );
+                    let marker = self.static_marker(beside);
                     children.push(marker);
                     self.statics.insert(child, (marker, across, down));
                 }
