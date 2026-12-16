@@ -23,7 +23,8 @@ foreach ($setting in $Environment | Where-Object { $_ }) {
     $name, $value = $setting -split '=', 2
     Set-Item "env:$($name.Trim())" $value
 }
-$executable = Get-ChildItem $Out -Filter *.exe | Select-Object -First 1
+# The application, not the executable that runs its child processes.
+$executable = Get-ChildItem $Out -Filter *.exe | Where-Object { $_.Name -notlike '*-node.exe' } | Select-Object -First 1
 if (-not $executable) { throw "No executable in $Out" }
 $user = Join-Path $OutputDirectory 'data\User'
 New-Item -ItemType Directory -Force $user | Out-Null
