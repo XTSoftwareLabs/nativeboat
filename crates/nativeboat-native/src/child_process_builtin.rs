@@ -96,6 +96,7 @@ unsafe extern "system" {
         overlapped: *mut c_void,
     ) -> i32;
     fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+    fn Sleep(milliseconds: u32);
     fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
     fn CloseHandle(handle: Handle) -> i32;
     fn GetLastError() -> u32;
@@ -121,13 +122,18 @@ struct ChildHandles {
     thread: Handle,
     stdout: Handle,
     stderr: Handle,
+    /// The exit code, once the process has exited and it was reported.
+    exited: Option<u32>,
 }
 
 struct ChildChunk {
     handles: ChildHandles,
     stdout: Option<Vec<u8>>,
     stderr: Option<Vec<u8>>,
+    /// The exit code of a process that exited since the last chunk.
     status: Option<u32>,
+    /// Whether the process has exited and its output pipes have ended.
+    finished: bool,
 }
 
 #[derive(Clone)]
@@ -1001,6 +1007,7 @@ fn create_child(
             thread: info.thread,
             stdout: stdout_read,
             stderr: stderr_read,
+            exited: None,
         },
         stdin_write,
     ))
@@ -1049,8 +1056,14 @@ fn submit_capture(
                             false,
                         )?;
                     }
-                    if let Some(status) = chunk.status {
+                    let code = chunk
+                        .handles
+                        .exited
+                        .map(|code| Value::Number(f64::from(code)));
+                    if chunk.status.is_some() {
                         close_input(&events.stdin);
+                    }
+                    if chunk.finished {
                         emit_stream_data(realm, &events.stdout, &events.stdout_pending, &[], true)?;
                         emit_stream_data(realm, &events.stderr, &events.stderr_pending, &[], true)?;
                         emit_event(realm, &events.stdout, "end", &[])?;
@@ -1059,8 +1072,16 @@ fn submit_capture(
                         // child's own close.
                         emit_event(realm, &events.stdout, "close", &[Value::Boolean(false)])?;
                         emit_event(realm, &events.stderr, "close", &[Value::Boolean(false)])?;
-                        let code = Value::Number(f64::from(status));
+                    }
+                    // A child exits when its process does, even while a
+                    // process it started holds its output pipes open, as
+                    // one that inherited them on Windows does; it closes
+                    // when the pipes end.
+                    if let (Some(_), Some(code)) = (chunk.status, &code) {
                         emit_event(realm, &events.child, "exit", &[code.clone(), Value::Null])?;
+                    }
+                    if chunk.finished {
+                        let code = code.unwrap_or(Value::Null);
                         emit_event(realm, &events.child, "close", &[code, Value::Null])?;
                     } else if let Err(error) = submit_capture(realm, chunk.handles, events.clone())
                     {
@@ -1149,6 +1170,19 @@ fn emit_stream_data(
 
 fn capture_child_chunk(mut handles: ChildHandles) -> Result<ChildChunk, u32> {
     loop {
+        // The wait comes first, so that the reads after it see all that an
+        // exited process wrote.
+        let wait = if handles.exited.is_some() {
+            0
+        } else {
+            // SAFETY: this worker owns the valid process handle until it returns.
+            unsafe { WaitForSingleObject(handles.process, 0) }
+        };
+        if wait != 0 && wait != WAIT_TIMEOUT {
+            // SAFETY: immediately retrieves the failed wait's thread-local error.
+            let error = unsafe { GetLastError() };
+            return close_child_after_error(handles, error);
+        }
         let stdout = match read_pipe_chunk(handles.stdout) {
             Ok(Some(bytes)) if !bytes.is_empty() => Some(bytes),
             Ok(Some(_)) => None,
@@ -1169,40 +1203,47 @@ fn capture_child_chunk(mut handles: ChildHandles) -> Result<ChildChunk, u32> {
             }
             Err(error) => return close_child_after_error(handles, error),
         };
-        // SAFETY: this worker owns the valid process handle until it returns.
-        let wait = unsafe { WaitForSingleObject(handles.process, 0) };
-        if wait != 0 && wait != WAIT_TIMEOUT {
-            // SAFETY: immediately retrieves the failed wait's thread-local error.
-            let error = unsafe { GetLastError() };
-            return close_child_after_error(handles, error);
-        }
         if stdout.is_some() || stderr.is_some() {
             return Ok(ChildChunk {
                 handles,
                 stdout,
                 stderr,
                 status: None,
+                finished: false,
             });
         }
-        if wait == 0 && handles.stdout.is_null() && handles.stderr.is_null() {
-            let mut status = 0;
-            // SAFETY: process handle and writable status pointer remain valid.
-            if unsafe { GetExitCodeProcess(handles.process, &mut status) } == 0 {
-                // SAFETY: immediately retrieves the failed query's thread-local error.
-                let error = unsafe { GetLastError() };
-                return close_child_after_error(handles, error);
+        if wait == 0 {
+            let mut status = None;
+            if handles.exited.is_none() {
+                let mut code = 0;
+                // SAFETY: process handle and writable status pointer remain valid.
+                if unsafe { GetExitCodeProcess(handles.process, &mut code) } == 0 {
+                    // SAFETY: immediately retrieves the failed query's thread-local error.
+                    let error = unsafe { GetLastError() };
+                    return close_child_after_error(handles, error);
+                }
+                handles.exited = Some(code);
+                status = Some(code);
             }
-            close_handles(&[handles.thread, handles.process]);
-            return Ok(ChildChunk {
-                handles: ChildHandles {
-                    thread: core::ptr::null_mut(),
-                    process: core::ptr::null_mut(),
-                    ..handles
-                },
-                stdout: None,
-                stderr: None,
-                status: Some(status),
-            });
+            let finished = handles.stdout.is_null() && handles.stderr.is_null();
+            if finished {
+                close_handles(&[handles.thread, handles.process]);
+                handles.thread = core::ptr::null_mut();
+                handles.process = core::ptr::null_mut();
+            }
+            if status.is_some() || finished {
+                return Ok(ChildChunk {
+                    handles,
+                    stdout: None,
+                    stderr: None,
+                    status,
+                    finished,
+                });
+            }
+            // An exited process's pipes, which a process it started holds.
+            // SAFETY: Sleep has no preconditions.
+            unsafe { Sleep(10) };
+            continue;
         }
         // SAFETY: this worker owns the valid process handle until it returns.
         if unsafe { WaitForSingleObject(handles.process, 10) } == u32::MAX {
@@ -1852,6 +1893,49 @@ mod tests {
             &[Value::str("nativeboat-missing-executable.exe"), no_args],
         );
         assert!(launch_error.is_err());
+    }
+
+    /// A child exits when its process does, while a process it started
+    /// holds its output open; it closes when the output ends, as in Node.
+    #[test]
+    fn children_exit_before_the_output_a_grandchild_holds_ends() {
+        let mut realm = Realm::new();
+        let exports = module(&realm);
+        let spawn_args = [
+            Value::str("cmd.exe"),
+            strings(
+                &realm,
+                &["/d", "/c", "start", "/b", "ping", "-n", "3", "127.0.0.1"],
+            ),
+        ];
+        let Value::Object(child) = call(&mut realm, &exports, "spawn", &spawn_args).unwrap() else {
+            panic!("spawn should return a child object")
+        };
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        for event in ["exit", "close"] {
+            let events = events.clone();
+            let callback = realm.function(event, 2, false, move |_, _, _| {
+                events.borrow_mut().push(event.to_owned());
+                Ok(Value::Undefined)
+            });
+            listen(&mut realm, &child, event, &callback);
+        }
+        let Value::Object(stdout) = ops::get(
+            &mut realm,
+            &Value::Object(child.clone()),
+            &Key::name("stdout"),
+        )
+        .unwrap() else {
+            panic!("stdout should be an object")
+        };
+        let ended = events.clone();
+        let end = realm.function("end", 0, false, move |_, _, _| {
+            ended.borrow_mut().push("end".to_owned());
+            Ok(Value::Undefined)
+        });
+        listen(&mut realm, &stdout, "end", &end);
+        realm.run_event_loop().unwrap();
+        assert_eq!(*events.borrow(), ["exit", "end", "close"]);
     }
 
     #[test]
