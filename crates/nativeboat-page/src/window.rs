@@ -407,7 +407,11 @@ impl PageWindow {
             dump: nativeboat_native::platform::environment_value(&nativeboat_native::JsStr::from(
                 "NATIVEBOAT_DUMP_PAGE",
             ))
-            .map(|path| path.to_rust_lossy()),
+            .map(|path| path.to_rust_lossy())
+            .map(|path| match parent {
+                Some(_) => frame_dump_path(&path),
+                None => path,
+            }),
             dumped: Cell::new(None),
             rendered_viewport: Cell::new(None),
             memory_reported: Cell::new(
@@ -1475,6 +1479,27 @@ impl core::fmt::Debug for PageWindow {
             .debug_struct("PageWindow")
             .field("window", &self.window)
             .finish_non_exhaustive()
+    }
+}
+
+/// Where a frame's description goes: beside its top page's, numbered in
+/// the order frames open, as `page.frame1.txt` beside `page.txt`.
+fn frame_dump_path(path: &str) -> alloc::string::String {
+    static FRAMES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    numbered_frame_path(
+        path,
+        FRAMES.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1,
+    )
+}
+
+fn numbered_frame_path(path: &str, number: u32) -> alloc::string::String {
+    let name_start = path.rfind(['\\', '/']).map_or(0, |at| at + 1);
+    match path[name_start..].rfind('.') {
+        Some(dot) => {
+            let dot = name_start + dot;
+            alloc::format!("{}.frame{number}{}", &path[..dot], &path[dot..])
+        }
+        None => alloc::format!("{path}.frame{number}"),
     }
 }
 
