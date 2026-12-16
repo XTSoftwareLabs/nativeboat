@@ -959,7 +959,12 @@ fn compute_node_kind(
                 Some(_) => &tree.nodes[index].style,
                 None => tree.item_style(node),
             };
-            let output =
+            // The marker of an absolute box's static position beside floats
+            // starts a formatting context only to sit beside them; margins
+            // still collapse through it, as through the box's place.
+            let marker = tree.nodes[index].dom.is_none()
+                && tree.nodes[index].style.overflow.y == taffy::Overflow::Hidden;
+            let mut output =
                 compute_leaf_layout(inputs, style, CalcStore::resolve, |known, available| {
                     let width = if compressible
                         && known.width.is_none()
@@ -971,6 +976,7 @@ fn compute_node_kind(
                     };
                     measure_leaf(width, height, ratio, known, available.width)
                 });
+            output.margins_can_collapse_through |= marker;
             if !tree.nodes[index].children.is_empty() {
                 // Positioned author decorations use this control's
                 // already measured box without changing its size.
@@ -2286,6 +2292,9 @@ impl Builder<'_> {
         let mut children = Vec::new();
         let mut run: Vec<Segment> = Vec::new();
         let mut atoms: Vec<Atom> = Vec::new();
+        // Whether a float came before, which a box that was inline before
+        // it was positioned sits beside, as its line would.
+        let mut after_float = false;
         for item in items {
             match item {
                 Item::Text(segment) => run.push(segment),
@@ -2304,6 +2313,9 @@ impl Builder<'_> {
                     let boxes = core::mem::take(&mut atoms);
                     children.extend(self.inline_content(text, boxes, style));
                     children.push(child);
+                    after_float |= self
+                        .box_style(child)
+                        .is_some_and(|style| style.float != nativeboat_css::types::Float::None);
                 }
                 Item::Absolute(child) => {
                     if mode != Mode::Block {
@@ -2374,7 +2386,16 @@ impl Builder<'_> {
                         children.extend(self.inline_content(text, Vec::new(), style));
                     }
                     // An empty block, which margins collapse through as
-                    // they would without it.
+                    // they would without it. After a float, one for a box
+                    // that was inline starts its own formatting context, so
+                    // that it sits beside the float, where the box's line
+                    // would start.
+                    let beside = after_float && self.originally_inline(child);
+                    let overflow = if beside {
+                        taffy::Overflow::Hidden
+                    } else {
+                        taffy::Overflow::Visible
+                    };
                     let marker = self.add(
                         None,
                         Kind::Leaf {
@@ -2385,6 +2406,10 @@ impl Builder<'_> {
                         },
                         Style {
                             display: TaffyDisplay::Block,
+                            overflow: taffy::Point {
+                                x: overflow,
+                                y: overflow,
+                            },
                             ..Style::DEFAULT
                         },
                     );

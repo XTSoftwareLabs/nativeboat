@@ -1997,6 +1997,27 @@ fn absolute_boxes_keep_their_static_position_in_their_parent() {
 }
 
 #[test]
+fn inline_absolute_boxes_start_beside_floats() {
+    // As VS Code's sticky scroll lines are: a float of line numbers, then an
+    // absolute inline block with automatic insets, which starts where its
+    // line would, beside the float. A block one ignores the float.
+    let (dom, result) = lay_out(
+        "<div style='position:relative;width:200px'><div style='float:left;width:68px;height:27px'></div>\
+         <div id=i style='position:absolute;display:inline-block;width:100px;height:27px'></div>\
+         <div id=b style='position:absolute;width:100px;height:27px'></div></div>",
+        "body { margin: 0 }",
+    );
+    assert_eq!(rect(&dom, &result, "i").x, 68.0);
+    assert_eq!(rect(&dom, &result, "b").x, 0.0);
+    // The floats beside it still leave the container empty.
+    let (dom, result) = lay_out(
+        "<p>a</p><figure><i style='float:left;width:10px;height:5px'></i><b style='position:absolute;display:inline-block'>x</b></figure><p id=c>b</p>",
+        "body{margin:0} p,figure{margin:8px 0;line-height:20px}",
+    );
+    assert_eq!(rect(&dom, &result, "c").y, 36.0);
+}
+
+#[test]
 fn empty_blocks_let_margins_collapse_through_and_floats_stay_in_their_context() {
     // An empty block, with an empty child or an absolutely positioned one,
     // is no gap: the margins around it collapse into one, as in Chromium.
