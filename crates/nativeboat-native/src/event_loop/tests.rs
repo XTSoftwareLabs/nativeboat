@@ -834,3 +834,32 @@ fn next_wakes_follow_work_scheduled_since_the_last_step() {
     global(&mut realm, "setImmediate", &[callback]).unwrap();
     assert_eq!(realm.next_wake(), Some(0));
 }
+
+#[test]
+fn the_event_loop_frees_garbage_cycles_between_turns() {
+    let mut realm = Realm::new();
+    let cycle = Rc::new(RefCell::new(None));
+    let kept = cycle.clone();
+    let immediate = Value::Object(realm.function("churn", 0, false, move |realm, _, _| {
+        let first = realm.object();
+        let second = realm.object();
+        first.define(
+            Key::name("next"),
+            Property::data(Value::Object(second.clone())),
+        );
+        second.define(
+            Key::name("next"),
+            Property::data(Value::Object(first.clone())),
+        );
+        *kept.borrow_mut() = Some(first.downgrade());
+        // Enough short-lived objects to make a collection due.
+        for _ in 0..crate::gc::THRESHOLD {
+            drop(realm.object());
+        }
+        Ok(Value::Undefined)
+    }));
+    global(&mut realm, "setImmediate", &[immediate]).unwrap();
+    realm.run_event_loop().unwrap();
+    let weak = cycle.borrow_mut().take().expect("the callback ran");
+    assert!(!weak.alive(), "the cycle was collected");
+}

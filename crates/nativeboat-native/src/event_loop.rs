@@ -525,6 +525,8 @@ impl Realm {
                     return Err(thrown);
                 }
             }
+            // Garbage cycles go between turns, while no script runs.
+            crate::gc::collect_when_due();
             if !self.alive() {
                 return Ok(());
             }
