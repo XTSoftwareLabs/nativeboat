@@ -263,7 +263,7 @@ impl Registry {
 }
 
 /// New objects and cells that make a collection due.
-const THRESHOLD: usize = 100_000;
+pub(crate) const THRESHOLD: usize = 100_000;
 
 /// Survivors before the first full collection.
 const FIRST_FULL: usize = 1_000_000;
