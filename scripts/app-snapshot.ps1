@@ -197,7 +197,9 @@ if ($process.HasExited) {
 } else {
     $size = Save-Window $process.MainWindowHandle "$OutputDirectory\window.png"
     "window '$($process.MainWindowTitle)' $size working set $([int]($process.WorkingSet64 / 1MB)) MB"
-    $report = foreach ($running in Get-Process | Where-Object { $_.Path -eq $process.Path }) {
+    # Child processes may run as <name>-node.exe beside the executable.
+    $childPath = $process.Path -replace '\.exe$', '-node.exe'
+    $report = foreach ($running in Get-Process | Where-Object { $_.Path -eq $process.Path -or $_.Path -eq $childPath }) {
         $command = (Get-CimInstance Win32_Process -Filter "ProcessId=$($running.Id)").CommandLine
         # Working set, then private bytes: what the process holds, which
         # Windows does not trim.
