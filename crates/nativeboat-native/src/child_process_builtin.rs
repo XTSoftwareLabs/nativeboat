@@ -1036,25 +1036,36 @@ fn submit_capture(
         move || capture_child_chunk(handles),
         referenced,
         move |realm, result| {
+            // A listener that throws is an uncaught exception, as in Node,
+            // and the child's I/O goes on: the first error is reported
+            // once the rest of this chunk's events went out.
+            let mut thrown = None;
+            let mut keep = |outcome: Completion| {
+                if let Err(error) = outcome
+                    && thrown.is_none()
+                {
+                    thrown = Some(error);
+                }
+            };
             match result {
                 Ok(chunk) => {
                     if let Some(bytes) = &chunk.stdout {
-                        emit_stream_data(
+                        keep(emit_stream_data(
                             realm,
                             &events.stdout,
                             &events.stdout_pending,
                             bytes,
                             false,
-                        )?;
+                        ));
                     }
                     if let Some(bytes) = &chunk.stderr {
-                        emit_stream_data(
+                        keep(emit_stream_data(
                             realm,
                             &events.stderr,
                             &events.stderr_pending,
                             bytes,
                             false,
-                        )?;
+                        ));
                     }
                     let code = chunk
                         .handles
@@ -1064,25 +1075,57 @@ fn submit_capture(
                         close_input(&events.stdin);
                     }
                     if chunk.finished {
-                        emit_stream_data(realm, &events.stdout, &events.stdout_pending, &[], true)?;
-                        emit_stream_data(realm, &events.stderr, &events.stderr_pending, &[], true)?;
-                        emit_event(realm, &events.stdout, "end", &[])?;
-                        emit_event(realm, &events.stderr, "end", &[])?;
+                        keep(emit_stream_data(
+                            realm,
+                            &events.stdout,
+                            &events.stdout_pending,
+                            &[],
+                            true,
+                        ));
+                        keep(emit_stream_data(
+                            realm,
+                            &events.stderr,
+                            &events.stderr_pending,
+                            &[],
+                            true,
+                        ));
+                        keep(emit_event(realm, &events.stdout, "end", &[]));
+                        keep(emit_event(realm, &events.stderr, "end", &[]));
                         // Node's pipes close after they end, before the
                         // child's own close.
-                        emit_event(realm, &events.stdout, "close", &[Value::Boolean(false)])?;
-                        emit_event(realm, &events.stderr, "close", &[Value::Boolean(false)])?;
+                        keep(emit_event(
+                            realm,
+                            &events.stdout,
+                            "close",
+                            &[Value::Boolean(false)],
+                        ));
+                        keep(emit_event(
+                            realm,
+                            &events.stderr,
+                            "close",
+                            &[Value::Boolean(false)],
+                        ));
                     }
                     // A child exits when its process does, even while a
                     // process it started holds its output pipes open, as
                     // one that inherited them on Windows does; it closes
                     // when the pipes end.
                     if let (Some(_), Some(code)) = (chunk.status, &code) {
-                        emit_event(realm, &events.child, "exit", &[code.clone(), Value::Null])?;
+                        keep(emit_event(
+                            realm,
+                            &events.child,
+                            "exit",
+                            &[code.clone(), Value::Null],
+                        ));
                     }
                     if chunk.finished {
                         let code = code.unwrap_or(Value::Null);
-                        emit_event(realm, &events.child, "close", &[code, Value::Null])?;
+                        keep(emit_event(
+                            realm,
+                            &events.child,
+                            "close",
+                            &[code, Value::Null],
+                        ));
                     } else if let Err(error) = submit_capture(realm, chunk.handles, events.clone())
                     {
                         let _ = platform::kill(events.pid, 9);
@@ -1091,8 +1134,18 @@ fn submit_capture(
                             ErrorKind::Error,
                             &format!("Could not queue child process I/O (Windows error {error})"),
                         );
-                        emit_event(realm, &events.child, "error", &[Value::Object(error)])?;
-                        emit_event(realm, &events.child, "close", &[Value::Null, Value::Null])?;
+                        keep(emit_event(
+                            realm,
+                            &events.child,
+                            "error",
+                            &[Value::Object(error)],
+                        ));
+                        keep(emit_event(
+                            realm,
+                            &events.child,
+                            "close",
+                            &[Value::Null, Value::Null],
+                        ));
                     }
                 }
                 Err(error) => {
@@ -1101,11 +1154,21 @@ fn submit_capture(
                         ErrorKind::Error,
                         &format!("Child process failed (Windows error {error})"),
                     );
-                    emit_event(realm, &events.child, "error", &[Value::Object(error)])?;
-                    emit_event(realm, &events.child, "close", &[Value::Null, Value::Null])?;
+                    keep(emit_event(
+                        realm,
+                        &events.child,
+                        "error",
+                        &[Value::Object(error)],
+                    ));
+                    keep(emit_event(
+                        realm,
+                        &events.child,
+                        "close",
+                        &[Value::Null, Value::Null],
+                    ));
                 }
             }
-            Ok(())
+            thrown.map_or(Ok(()), Err)
         },
     );
     if result.is_err() {
@@ -1652,7 +1715,7 @@ mod tests {
     use core::cell::{Cell, RefCell};
 
     use super::{module, quote};
-    use crate::{Key, Object, Property, Realm, Value, ops};
+    use crate::{ErrorKind, Key, Object, Property, Realm, Value, ops};
 
     fn call(
         realm: &mut Realm,
@@ -1936,6 +1999,59 @@ mod tests {
         listen(&mut realm, &stdout, "end", &end);
         realm.run_event_loop().unwrap();
         assert_eq!(*events.borrow(), ["exit", "end", "close"]);
+    }
+
+    /// A listener that throws is an uncaught exception; the child's
+    /// output, exit and close still come, as in Node.
+    #[test]
+    fn children_go_on_after_a_listener_throws() {
+        let mut realm = Realm::new();
+        let exports = module(&realm);
+        let spawn_args = [
+            Value::str("cmd.exe"),
+            strings(&realm, &["/d", "/c", "echo one&& echo two"]),
+        ];
+        let Value::Object(child) = call(&mut realm, &exports, "spawn", &spawn_args).unwrap() else {
+            panic!("spawn should return a child object")
+        };
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        for event in ["exit", "close"] {
+            let events = events.clone();
+            let callback = realm.function(event, 2, false, move |_, _, _| {
+                events.borrow_mut().push(event.to_owned());
+                Ok(Value::Undefined)
+            });
+            listen(&mut realm, &child, event, &callback);
+        }
+        let Value::Object(stdout) = ops::get(
+            &mut realm,
+            &Value::Object(child.clone()),
+            &Key::name("stdout"),
+        )
+        .unwrap() else {
+            panic!("stdout should be an object")
+        };
+        let seen = events.clone();
+        let data = realm.function("data", 1, false, move |realm, _, _| {
+            seen.borrow_mut().push("data".to_owned());
+            Err(realm.throw(ErrorKind::Error, "listener failed"))
+        });
+        listen(&mut realm, &stdout, "data", &data);
+        let mut failures = 0;
+        while let Err(thrown) = realm.run_event_loop() {
+            let text = ops::to_string(&mut realm, &thrown.0)
+                .unwrap()
+                .to_rust_lossy();
+            assert!(text.contains("listener failed"), "{text}");
+            failures += 1;
+        }
+        assert!(failures >= 1);
+        let events = events.borrow();
+        assert!(
+            events.first().is_some_and(|event| event == "data"),
+            "{events:?}"
+        );
+        assert_eq!(events[events.len() - 2..], ["exit", "close"], "{events:?}");
     }
 
     #[test]
