@@ -815,6 +815,9 @@ fn spawn(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
     }
     match create_child(&command, &argv, &options, shell) {
         Ok((pid, handles, input)) => {
+            if tracing_children() {
+                platform::write_stderr(&format!("nativeboat: child {pid}: {command} {argv:?}\n"));
+            }
             stdin_handle.set(input);
             child.define(
                 Key::name("pid"),
@@ -1049,6 +1052,16 @@ fn submit_capture(
             };
             match result {
                 Ok(chunk) => {
+                    if tracing_children() {
+                        platform::write_stderr(&format!(
+                            "nativeboat: child {}: stdout {}, stderr {}, status {:?}, finished {}\n",
+                            events.pid,
+                            chunk.stdout.as_ref().map_or(0, Vec::len),
+                            chunk.stderr.as_ref().map_or(0, Vec::len),
+                            chunk.status,
+                            chunk.finished
+                        ));
+                    }
                     if let Some(bytes) = &chunk.stdout {
                         keep(emit_stream_data(
                             realm,
@@ -1149,6 +1162,12 @@ fn submit_capture(
                     }
                 }
                 Err(error) => {
+                    if tracing_children() {
+                        platform::write_stderr(&format!(
+                            "nativeboat: child {}: failed with Windows error {error}\n",
+                            events.pid
+                        ));
+                    }
                     close_input(&events.stdin);
                     let error = realm.error(
                         ErrorKind::Error,
@@ -1176,6 +1195,26 @@ fn submit_capture(
         close_handles(&owned_handles);
     }
     result
+}
+
+/// Whether `NATIVEBOAT_TRACE_CHILDREN` asks for each child's start and
+/// output chunks on standard error.
+fn tracing_children() -> bool {
+    use core::sync::atomic::{AtomicU8, Ordering};
+    /// Zero until looked up, then 1 when tracing, 2 when not.
+    static TRACING: AtomicU8 = AtomicU8::new(0);
+    let mut known = TRACING.load(Ordering::Relaxed);
+    if known == 0 {
+        known = if platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_CHILDREN"))
+            .is_some()
+        {
+            1
+        } else {
+            2
+        };
+        TRACING.store(known, Ordering::Relaxed);
+    }
+    known == 1
 }
 
 fn emit_stream_data(
