@@ -107,7 +107,7 @@ jobs:
         env:
           SETTINGS: ${{ inputs.environment }}
         run: |
-          $executable = Get-ChildItem "$env:ROOT\out" -Filter *.exe | Select-Object -First 1
+          $executable = Get-ChildItem "$env:ROOT\out" -Filter *.exe | Where-Object { $_.Name -notlike '*-node.exe' } | Select-Object -First 1
           foreach ($setting in $env:SETTINGS -split ';' | Where-Object { $_ }) {
             $name, $value = $setting -split '=', 2
             Set-Item "env:$($name.Trim())" $value
