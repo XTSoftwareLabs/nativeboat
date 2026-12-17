@@ -348,6 +348,7 @@ fn geometry_focus_and_observers() {
         assert(decoded, 'decoded'); eq(loads.sort(), ['load', 'missing'], 'image events');
         web.frame(); eq(resizes, [1], 'resize observed'); web.resize(); web.frame(); eq(resizes, [1], 'unchanged size');
         assert(!web.hasFrames(), 'no check due'); ids('#b').title = 'five'; assert(web.hasFrames(), 'changes are checked'); web.frame(); eq(resizes, [1], 'changed nothing');
+        web.rendered(); assert(web.hasFrames(), 'a new rendering is checked'); web.frame(); eq(resizes, [1], 'rendered the same sizes');
         resizer.disconnect();
         const failing = new ResizeObserver(() => { throw new Error('resize failed'); }); failing.observe(ids('#a')); web.frame();
         globalThis.failingResize = failing;

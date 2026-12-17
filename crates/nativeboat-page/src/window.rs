@@ -55,6 +55,8 @@ pub struct PageWindow {
     memory_reported: Cell<Option<f64>>,
     /// The viewport the page last learned of from rendering.
     rendered_viewport: Cell<Option<(f32, f32)>>,
+    /// The page revision its observers last looked at.
+    observed: Cell<Option<(u64, u64)>>,
     /// The frames the page's `<iframe>` elements show, each in a window of
     /// its own inside this one.
     frames: RefCell<Vec<(NodeId, Rc<PageWindow>)>>,
@@ -414,6 +416,7 @@ impl PageWindow {
             }),
             dumped: Cell::new(None),
             rendered_viewport: Cell::new(None),
+            observed: Cell::new(None),
             memory_reported: Cell::new(
                 nativeboat_native::platform::environment_value(&nativeboat_native::JsStr::from(
                     "NATIVEBOAT_TRACE_MEMORY",
@@ -580,6 +583,15 @@ impl PageWindow {
             }
         }
         self.page.set_scrollbar_room((size[2], size[3]));
+        // Its resize and intersection observers look again whenever what
+        // the page shows changed, not only after its scripts changed it.
+        let revision = self.page.revision();
+        if self.observed.get() != Some(revision) && !self.busy.get() {
+            self.observed.set(Some(revision));
+            self.busy.set(true);
+            self.call("rendered", &[]);
+            self.busy.set(false);
+        }
         self.page.refresh_spelling();
         self.dump();
         self.report_memory(now);
