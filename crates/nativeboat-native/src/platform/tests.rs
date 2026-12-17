@@ -510,3 +510,23 @@ fn preferred_languages_follow_windows_language_settings() {
     assert_eq!(or_ui_languages(Vec::new()), preferred_ui_languages());
     assert_eq!(or_ui_languages(vec!["fr-FR".into()]), ["fr-FR"]);
 }
+
+#[test]
+fn standard_error_copies_go_to_a_file_for_each_process() {
+    assert_eq!(
+        stderr_file_name("D:\\nb\\logs\\", 42),
+        "D:\\nb\\logs\\stderr-42.log"
+    );
+    let path = std::env::temp_dir().join(format!("nativeboat-stderr-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let path_text = path.to_str().unwrap();
+    for text in [&b"first "[..], b"second"] {
+        let file = open_for_append(path_text).unwrap();
+        assert!(write(file, text));
+        // SAFETY: the test owns the handle it just opened.
+        unsafe { CloseHandle(file) };
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), b"first second");
+    std::fs::remove_file(&path).unwrap();
+    assert!(open_for_append("Z:\\missing-folder\\nativeboat\\x.log").is_none());
+}
