@@ -693,3 +693,15 @@ fn selects_the_page_draws_open_their_options_and_report_the_choice() {
         "{calls:?}"
     );
 }
+
+#[test]
+fn frames_describe_themselves_beside_their_top_page() {
+    assert_eq!(
+        super::numbered_frame_path("D:\\nb\\result\\page.txt", 2),
+        "D:\\nb\\result\\page.frame2.txt"
+    );
+    assert_eq!(
+        super::numbered_frame_path("out.d/page", 1),
+        "out.d/page.frame1"
+    );
+}
