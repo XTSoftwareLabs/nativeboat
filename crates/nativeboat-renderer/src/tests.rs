@@ -1121,6 +1121,49 @@ fn keys_wheels_scrolling_and_resizing() {
 }
 
 #[test]
+fn content_that_changes_under_a_still_pointer_takes_the_hover() {
+    let mut fixture = fixture(
+        "<div id=old class=item>Old</div>",
+        "body{margin:0} .item{height:40px} .item:hover{background:red}",
+        &[],
+    );
+    fixture.renderer.render();
+    fixture.eval(
+        "globalThis.seen = []; for (const type of ['mouseover', 'mouseout', 'mousemove']) \
+         document.addEventListener(type, (e) => seen.push(type + ':' + e.target.id)); 0",
+    );
+    fixture.renderer.handle(&Event::Pointer {
+        kind: PointerKind::Move,
+        button: 0,
+        buttons: 0,
+        count: 0,
+        x: 20.0,
+        y: 20.0,
+        modifiers: Modifiers::default(),
+    });
+    assert_eq!(fixture.eval("String(old.matches(':hover'))"), "true");
+    fixture.eval(
+        "seen.length = 0; const made = document.createElement('div'); made.id = 'made'; \
+         made.className = 'item'; document.body.prepend(made); 0",
+    );
+    // A frame, then the task after it.
+    std::thread::sleep(FRAME);
+    fixture.renderer.tick();
+    fixture.renderer.tick();
+    assert_eq!(fixture.eval("seen.join()"), "mouseout:old,mouseover:made");
+    assert_eq!(
+        fixture.eval("made.matches(':hover') + ' ' + old.matches(':hover')"),
+        "true false"
+    );
+    // Nothing moves again while the content stays.
+    fixture.eval("seen.length = 0; made.textContent = 'Made'; 0");
+    std::thread::sleep(FRAME);
+    fixture.renderer.tick();
+    fixture.renderer.tick();
+    assert_eq!(fixture.eval("seen.join()"), "");
+}
+
+#[test]
 fn timers_and_animation_frames() {
     let mut fixture = fixture(
         "<p id=p>0</p>",
