@@ -552,6 +552,185 @@ fn text_lengths_fit_and_anchor_text() {
     assert!(items.contains(&DisplayItem::PushTransform([0.1, 0.0, 0.0, 0.1, 0.0, 0.0])));
 }
 
+/// The gradients a shape's fill names: their areas, rounded angles and
+/// end colors, each clipped to its shape.
+fn gradients(items: &[DisplayItem]) -> Vec<(Rect, f32, Color, Color)> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| match item {
+            DisplayItem::Gradient {
+                rect, angle, stops, ..
+            } => {
+                assert!(matches!(items[index - 1], DisplayItem::PushClipPath { .. }));
+                assert_eq!(items[index + 1], DisplayItem::PopClip);
+                Some((
+                    *rect,
+                    crate::math::round(*angle),
+                    stops[0].0,
+                    stops[stops.len() - 1].0,
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Badges fill their shapes with gradients, as GitHub's workflow badges
+/// do, and round their corners with clip paths, as shields.io's do.
+#[test]
+fn fills_paint_gradients_and_clip_paths_clip() {
+    let github = r##"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="20"><defs>
+        <linearGradient id="workflow-fill" x1="50%" y1="0%" x2="50%" y2="100%"><stop stop-color="#444D56" offset="0%"></stop><stop stop-color="#24292E" offset="100%"></stop></linearGradient>
+        <linearGradient id="state-fill" x1="50%" y1="0%" x2="50%" y2="100%"><stop stop-color="#34D058" offset="0%"></stop><stop stop-color="#28A745" offset="100%"></stop></linearGradient></defs>
+        <g fill="none" fill-rule="evenodd"><g font-size="11"><path d="M0,3 C0,1.3431 1.3552,0 3.02702703,0 L40,0 L40,20 L3.02702703,20 C1.3552,20 0,18.6569 0,17 L0,3 Z" fill="url(#workflow-fill)"></path>
+        <text fill="#FFFFFF"><tspan x="22" y="14">CI</tspan></text></g>
+        <g transform="translate(40)"><path d="M0 0h46.939C48.629 0 50 1.343 50 3v14c0 1.657-1.37 3-3.061 3H0V0z" fill="url(#state-fill)"></path></g>
+        <path fill="#959DA5" d="M11 3h4v4h-4z"></path></g></svg>"##;
+    let (_, items) = image(github, None).unwrap();
+    assert_eq!(
+        gradients(&items),
+        [
+            (
+                Rect::new(0.0, 0.0, 40.0, 20.0),
+                180.0,
+                Color::rgb(0x44, 0x4D, 0x56),
+                Color::rgb(0x24, 0x29, 0x2E)
+            ),
+            (
+                Rect::new(40.0, 0.0, 50.0, 20.0),
+                180.0,
+                Color::rgb(0x34, 0xD0, 0x58),
+                Color::rgb(0x28, 0xA7, 0x45)
+            ),
+        ]
+    );
+    // Shapes with gradients paint no fill of their own; the others do.
+    let fills: Vec<_> = paths(&items).iter().map(|path| path.2).collect();
+    assert_eq!(fills, [Some(Color::rgb(0x95, 0x9D, 0xA5))]);
+    assert_eq!(texts(&items).len(), 1);
+    let shields = r##"<svg xmlns="http://www.w3.org/2000/svg" width="78" height="20"><linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient>
+        <clipPath id="r"><rect width="78" height="20" rx="3"/></clipPath><g clip-path="url(#r)"><rect width="47" height="20" fill="#555"/><rect x="47" width="31" height="20" fill="#007ec6"/><rect width="78" height="20" fill="url(#s)"/></g></svg>"##;
+    let (_, items) = image(shields, None).unwrap();
+    let clip = items
+        .iter()
+        .position(
+            |item| matches!(item, DisplayItem::PushClipPath { segments, .. } if segments.len() > 5),
+        )
+        .expect("the rounded clip");
+    assert!(
+        matches!(items[clip + 1], DisplayItem::Path { fill: Some(color), .. } if color == Color::rgb(0x55, 0x55, 0x55))
+    );
+    assert_eq!(
+        gradients(&items),
+        [(
+            Rect::new(0.0, 0.0, 78.0, 20.0),
+            180.0,
+            Color {
+                a: 0.1,
+                ..Color::rgb(0xbb, 0xbb, 0xbb)
+            },
+            Color {
+                a: 0.1,
+                ..Color::rgb(0, 0, 0)
+            }
+        )]
+    );
+    assert_eq!(
+        items[items.len() - 2],
+        DisplayItem::PopClip,
+        "the group's clip ends"
+    );
+}
+
+#[test]
+fn paint_servers_fall_back_and_yield_to_style_rules() {
+    let source = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20"><style>.own { fill: blue }</style>
+        <linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="lime"/></linearGradient>
+        <radialGradient id="round"><stop stop-color="red"/><stop offset="1" stop-color="yellow"/></radialGradient>
+        <linearGradient id="bare"/><linearGradient id="flat" gradientUnits="userSpaceOnUse"><stop/></linearGradient>
+        <g fill="url(#g)"><rect class="own" width="10" height="10"/></g>
+        <rect x="10" width="10" height="10" fill="url(#missing) red"/><rect x="20" width="10" height="10" fill="url(#missing)"/>
+        <rect x="30" width="10" height="10" fill="url(#round)"/><rect x="40" width="10" height="10" fill="url(#bare)"/>
+        <line x2="10" fill="url(#g)" stroke="black"/><rect x="50" width="0" height="10" fill="url(#flat)"/>
+        <text y="15" fill="url(#g)">a</text><text y="15" fill="url(#missing) red">b</text><text y="15" fill="url(#bare)">c</text><text y="15" fill="url(#missing)">d</text></svg>"##;
+    let (_, items) = image(source, None).unwrap();
+    let fills: Vec<_> = paths(&items)
+        .iter()
+        .map(|path| (path.2, path.3.is_some()))
+        .collect();
+    assert_eq!(
+        fills,
+        [
+            // A rule's own fill wins over the inherited gradient.
+            (Some(Color::rgb(0, 0, 255)), false),
+            (Some(Color::rgb(255, 0, 0)), false),
+            // A line takes its stroke; its fill has no area.
+            (None, true),
+        ]
+    );
+    // Radial gradients fill with their last stop.
+    assert_eq!(
+        gradients(&items),
+        [(
+            Rect::new(30.0, 0.0, 10.0, 10.0),
+            180.0,
+            Color::rgb(255, 255, 0),
+            Color::rgb(255, 255, 0)
+        )]
+    );
+    // Text takes a gradient's middle color.
+    let colors: Vec<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            DisplayItem::Text { text, color, .. } => Some((text.clone(), *color)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        colors,
+        [
+            ("a".to_owned(), Color::rgb(128, 128, 0)),
+            ("b".to_owned(), Color::rgb(255, 0, 0)),
+        ]
+    );
+}
+
+#[test]
+fn clip_paths_name_shapes_in_user_space_or_the_bounding_box() {
+    let source = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+        <clipPath id="half" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath><clipPath id="none"></clipPath>
+        <desc id="plain"></desc><rect x="10" y="10" width="40" height="20" clip-path="url(#half)" fill="red"/>
+        <rect width="5" height="5" clip-path="url(#none)" fill="blue"/><rect width="6" height="6" clip-path="url(#plain)" fill="lime"/>
+        <rect width="7" height="7" clip-path="url(#nowhere)" fill="lime"/><rect width="8" height="8" style="clip-path: url(local)" fill="lime"/></svg>"##;
+    let (_, items) = image(source, None).unwrap();
+    let clip = items.iter().find_map(|item| match item {
+        DisplayItem::PushClipPath { segments, .. } if segments.len() == 5 => Some(segments.clone()),
+        _ => None,
+    });
+    // Half of the box: from 10 to 30 across, all of its height.
+    assert_eq!(
+        clip.unwrap()[..3],
+        [
+            PathSegment::Move(10.0, 10.0),
+            PathSegment::Line(30.0, 10.0),
+            PathSegment::Line(30.0, 30.0)
+        ]
+    );
+    // An empty clip path hides its element; references to other elements
+    // or to none leave theirs unclipped.
+    let fills: Vec<_> = paths(&items).iter().map(|path| path.2).collect();
+    assert_eq!(
+        fills,
+        [
+            Some(Color::rgb(255, 0, 0)),
+            Some(Color::rgb(0, 255, 0)),
+            Some(Color::rgb(0, 255, 0)),
+            Some(Color::rgb(0, 255, 0)),
+        ]
+    );
+}
+
 #[test]
 fn elements_without_styles_are_skipped() {
     let dom = Dom::from_document(&nativeboat_html::parse_document(

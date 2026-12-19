@@ -1353,6 +1353,30 @@ fn vector_image_transforms_are_placed_in_the_image_box() {
         ),
         DisplayItem::PopTransform
     );
+    // Gradients keep their stops; stretched twice as much across, a
+    // diagonal turns towards the vertical.
+    let stops = vec![(Color::rgb(255, 0, 0), 0.0), (Color::rgb(0, 0, 255), 1.0)];
+    let DisplayItem::Gradient {
+        rect,
+        angle,
+        stops: kept,
+        ..
+    } = placed(
+        &DisplayItem::Gradient {
+            rect: Rect::new(1.0, 2.0, 4.0, 2.0),
+            angle: 45.0,
+            stops: stops.clone(),
+            radii: [Corner::SQUARE; 4],
+        },
+        Rect::new(5.0, 6.0, 64.0, 16.0),
+        (16.0, 8.0),
+    )
+    else {
+        panic!("a gradient");
+    };
+    assert_eq!(rect, Rect::new(9.0, 10.0, 16.0, 4.0));
+    assert_eq!((angle * 100.0).round(), 2657.0);
+    assert_eq!(kept, stops);
 }
 
 #[test]
