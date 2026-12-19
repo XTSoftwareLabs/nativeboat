@@ -187,6 +187,9 @@ pub struct TextRun {
     /// Whether the text runs right to left: its first character is on the
     /// right.
     pub rtl: bool,
+    /// The `opacity` of the generated content the run is, when it has no
+    /// box of its own.
+    pub opacity: f32,
 }
 
 /// An empty positioned generated box, without a DOM node of its own.
@@ -1391,6 +1394,7 @@ impl Builder<'_> {
             shift: self.shift,
             level: self.bidi.0,
             overridden: self.bidi.1,
+            opacity: 1.0,
         }
     }
 
@@ -1732,17 +1736,16 @@ impl Builder<'_> {
                 }
             })
             .collect();
-        Some((
-            self.segment(
-                &text,
-                style,
-                element,
-                element,
-                self.decorate(lines, style),
-                after_space,
-            ),
-            style.clone(),
-        ))
+        let mut segment = self.segment(
+            &text,
+            style,
+            element,
+            element,
+            self.decorate(lines, style),
+            after_space,
+        );
+        segment.opacity = style.opacity.clamp(0.0, 1.0);
+        Some((segment, style.clone()))
     }
 
     /// Collects generated text once, or gives empty positioned content native
@@ -3337,6 +3340,13 @@ fn collect_results(
                         .map(|symbol| (symbol, symbol_rect(tree.measurer, segment, symbol))),
                     pseudo: pseudo.cloned(),
                     rtl: fragment.level % 2 == 1,
+                    // Generated content with a box of its own fades with
+                    // its layer.
+                    opacity: if pseudo.is_some() {
+                        1.0
+                    } else {
+                        segment.opacity
+                    },
                 });
             }
         }
