@@ -8,8 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: VS Code workflow run that built the application
+        description: VS Code workflow run that built the application, or for Electron a run of this that built it, or 'build'
         required: true
+      app:
+        description: native, or electron to run VS Code built from the same source on Electron, the reference
+        default: native
+      vscode_ref:
+        description: The VS Code tag Electron builds
+        default: '1.145.0'
       environment:
         description: NAME=VALUE settings separated by semicolons
         default: ''
@@ -39,17 +45,61 @@ permissions:
 jobs:
   run:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.app == 'electron' && inputs.run_id == 'build' && 150 || 30 }}
     env:
       ROOT: D:\nb
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
+        if: inputs.app != 'electron'
         with:
           name: vscode-app
           path: ${{ env.ROOT }}\out
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
+      # Electron: VS Code built as its own scripts build it for development,
+      # kept as `vscode-electron` for later runs.
+      - name: Clone VS Code
+        if: inputs.app == 'electron' && inputs.run_id == 'build'
+        shell: pwsh
+        run: git clone --quiet --depth 1 --branch '${{ inputs.vscode_ref }}' https://github.com/microsoft/vscode "$env:ROOT\vscode"
+      - uses: actions/setup-node@v5
+        if: inputs.app == 'electron' && inputs.run_id == 'build'
+        with:
+          node-version-file: ${{ env.ROOT }}\vscode\.nvmrc
+      - name: Build VS Code for Electron
+        if: inputs.app == 'electron' && inputs.run_id == 'build'
+        shell: pwsh
+        working-directory: ${{ env.ROOT }}\vscode
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { throw "npm ci failed" }
+          npm run compile
+          if ($LASTEXITCODE) { throw "compile failed" }
+          # Downloads Electron and the built-in extensions VS Code fetches.
+          cmd /c "scripts\code.bat --version"
+          Get-ChildItem .build\electron -Filter *.exe | Select-Object Name, Length
+          7z a -tzip -mx1 "$env:ROOT\vscode-electron.zip" * -xr!.git | Select-Object -Last 3
+      - uses: actions/upload-artifact@v4
+        if: inputs.app == 'electron' && inputs.run_id == 'build'
+        with:
+          name: vscode-electron
+          path: ${{ env.ROOT }}\vscode-electron.zip
+          retention-days: 14
+          compression-level: 0
+      - uses: actions/download-artifact@v4
+        if: inputs.app == 'electron' && inputs.run_id != 'build'
+        with:
+          name: vscode-electron
+          path: ${{ env.ROOT }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Unpack VS Code for Electron
+        if: inputs.app == 'electron' && inputs.run_id != 'build'
+        shell: pwsh
+        run: 7z x -y "-o$env:ROOT\vscode" "$env:ROOT\vscode-electron.zip" | Select-Object -Last 2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -63,6 +113,7 @@ jobs:
           SAMPLED: ${{ inputs.sample_process }}
           VSCODE_SETTINGS: ${{ inputs.settings }}
           STEPS: ${{ inputs.steps }}
+          APP: ${{ inputs.app }}
         run: |
           # Stack samples of a process (the main one by default), while VS
           # Code runs.
@@ -89,9 +140,16 @@ jobs:
                 --out "$root\result\stacks.txt" --seconds $seconds 2>&1
             }
           }
+          $app = @{}
+          if ($env:APP -eq 'electron') {
+            # As scripts\code.bat runs it: Electron with the source folder.
+            $env:NODE_ENV = 'development'; $env:VSCODE_DEV = '1'; $env:VSCODE_CLI = '1'
+            $electron = Get-ChildItem "$env:ROOT\vscode\.build\electron" -Filter *.exe | Select-Object -First 1
+            $app = @{ Executable = $electron.FullName; AppArguments = @("$env:ROOT\vscode") }
+          }
           ./scripts/compat/vscode-run.ps1 -Out "$env:ROOT\out" -OutputDirectory "$env:ROOT\result" -Folder $env:GITHUB_WORKSPACE `
             -WaitSeconds $env:WAIT -Environment ($env:SETTINGS -split ';') -Settings $env:VSCODE_SETTINGS `
-            -Steps ($env:STEPS -split ';')
+            -Steps ($env:STEPS -split ';') @app
           if ($sampler) { Receive-Job $sampler -Wait | Select-Object -Last 30 }
           # The module map names the source files of the module functions
           # (`m<index>`) that stacks and traces show.

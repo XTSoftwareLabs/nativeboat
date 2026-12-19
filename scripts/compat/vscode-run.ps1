@@ -8,7 +8,8 @@
 # README) for the run, and -Settings is a JSON object of
 # more settings, such as {"workbench.editorAssociations": {...}}. -Steps
 # drives the window after the wait (see app-snapshot.ps1), such as
-# chord:ctrl+shift+F, type:needle, wait:5, shot:search.
+# chord:ctrl+shift+F, type:needle, wait:5, shot:search. -Executable runs
+# another build, such as Electron's, with -AppArguments first.
 param(
     [Parameter(Mandatory)][string]$Out,
     [Parameter(Mandatory)][string]$OutputDirectory,
@@ -16,7 +17,9 @@ param(
     [int]$WaitSeconds = 120,
     [string[]]$Environment = @(),
     [string]$Settings = '',
-    [string[]]$Steps = @()
+    [string[]]$Steps = @(),
+    [string]$Executable = '',
+    [string[]]$AppArguments = @()
 )
 $ErrorActionPreference = 'Stop'
 foreach ($setting in $Environment | Where-Object { $_ }) {
@@ -24,7 +27,9 @@ foreach ($setting in $Environment | Where-Object { $_ }) {
     Set-Item "env:$($name.Trim())" $value
 }
 # The application, not the executable that runs its child processes.
-$executable = Get-ChildItem $Out -Filter *.exe | Where-Object { $_.Name -notlike '*-node.exe' } | Select-Object -First 1
+$executable = if ($Executable) { Get-Item $Executable } else {
+    Get-ChildItem $Out -Filter *.exe | Where-Object { $_.Name -notlike '*-node.exe' } | Select-Object -First 1
+}
 if (-not $executable) { throw "No executable in $Out" }
 $user = Join-Path $OutputDirectory 'data\User'
 New-Item -ItemType Directory -Force $user | Out-Null
@@ -53,7 +58,7 @@ New-Item -ItemType Directory -Force $tasks | Out-Null
         presentation = @{ reveal = 'always' }
     })
 } | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $tasks 'tasks.json')
-$arguments = "--user-data-dir=$OutputDirectory\data", "--extensions-dir=$OutputDirectory\extensions",
+$arguments = @($AppArguments) + "--user-data-dir=$OutputDirectory\data", "--extensions-dir=$OutputDirectory\extensions",
     '--enable-smoke-test-driver', '--disable-workspace-trust', $Folder
 # The file to open: VSCODE_OPEN, relative to the folder, or its README.
 $arguments += Join-Path $Folder ($env:VSCODE_OPEN ? $env:VSCODE_OPEN : 'README.md')
