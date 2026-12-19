@@ -2351,7 +2351,8 @@ fn positive_layers_leave_auto_positioned_parents_for_the_enclosing_context() {
         page.hit(preview.x + 1.0, preview.y + 1.0).as_deref(),
         Some("preview")
     );
-    // A clip keeps its descendants, which it cuts.
+    // A clip cuts its descendants but makes no stacking context: they
+    // still paint after the heading, in the clip.
     let page = render(
         "<div style='position:relative;overflow:hidden;height:10px'>\
            <div style='position:absolute;z-index:10;width:30px;height:30px;background:red'></div>\
@@ -2359,7 +2360,7 @@ fn positive_layers_leave_auto_positioned_parents_for_the_enclosing_context() {
          <h3 style='position:relative;margin:0;height:30px;background:blue'></h3>",
         "body{margin:0}",
     );
-    assert_eq!(paint_order(&page)[1..], [RED, BLUE]);
+    assert_eq!(paint_order(&page)[1..], [BLUE, RED]);
 }
 
 #[test]
