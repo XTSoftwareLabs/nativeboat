@@ -565,7 +565,70 @@ impl Painter {
         self.corners.borrow_mut().pop();
     }
 
+    /// The part of a rectangle in drawing coordinates that can show. GDI+
+    /// draws nothing at coordinates past about 2^23 pixels, which the
+    /// 16777216-pixel layers of Monaco's editors reach: edges far beyond
+    /// the clip move to just outside it, past any rounded corner, so what
+    /// shows stays the same.
+    fn reachable(&self, rect: RectF, radii: Radii) -> RectF {
+        const REACH: f32 = 1_048_576.0;
+        let (right, bottom) = (rect.X + rect.Width, rect.Y + rect.Height);
+        if [rect.X, rect.Y, right, bottom]
+            .iter()
+            .all(|edge| edge.abs() < REACH)
+        {
+            return rect;
+        }
+        // The clip's device bounds, mapped back through the transform
+        // `apply_transform` gives drawing.
+        let [a, b, c, d, e, f] = self.current();
+        let determinant = a * d - b * c;
+        if determinant.abs() < 1e-6 {
+            return rect;
+        }
+        let (x, y) = self.scroll;
+        let dx = self.scale * (a * x + c * y + e - x);
+        let dy = self.scale * (b * x + d * y + f - y);
+        let bounds = self.clip_bounds();
+        let corners = [
+            (bounds.left, bounds.top),
+            (bounds.right, bounds.top),
+            (bounds.left, bounds.bottom),
+            (bounds.right, bounds.bottom),
+        ]
+        .map(|(across, down)| {
+            let (across, down) = (across as f32 - dx, down as f32 - dy);
+            (
+                (d * across - c * down) / determinant,
+                (a * down - b * across) / determinant,
+            )
+        });
+        let margin = radii
+            .iter()
+            .fold(0.0_f32, |reach, corner| reach.max(corner.x).max(corner.y))
+            * self.scale
+            + 2.0;
+        let lowest = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min) - margin;
+        let highest =
+            |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max) + margin;
+        let (left, top) = (
+            rect.X.max(lowest(corners.map(|point| point.0))),
+            rect.Y.max(lowest(corners.map(|point| point.1))),
+        );
+        let (right, bottom) = (
+            right.min(highest(corners.map(|point| point.0))),
+            bottom.min(highest(corners.map(|point| point.1))),
+        );
+        RectF {
+            X: left,
+            Y: top,
+            Width: (right - left).max(0.0),
+            Height: (bottom - top).max(0.0),
+        }
+    }
+
     fn fill(&self, brush: *mut GpBrush, rect: RectF, radii: Radii) {
+        let rect = self.reachable(rect, radii);
         if let Some(shape) = self.shape(rect, radii, None) {
             self.begin_corners(shape);
             // SAFETY: the graphics and brush are live.
