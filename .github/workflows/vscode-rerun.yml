@@ -150,7 +150,11 @@ jobs:
           if ($env:APP -eq 'electron') {
             # As scripts\code.bat runs it: Electron with the source folder.
             $env:NODE_ENV = 'development'; $env:VSCODE_DEV = '1'; $env:VSCODE_CLI = '1'
-            $electron = Get-ChildItem "$env:ROOT\vscode\.build\electron" -Filter *.exe | Select-Object -First 1
+            $electron = Get-ChildItem -Force "$env:ROOT\vscode\.build\electron" -Filter *.exe | Select-Object -First 1
+            if (-not $electron) {
+              Get-ChildItem -Force "$env:ROOT\vscode", "$env:ROOT\vscode\.build" | Select-Object FullName, Attributes | Format-Table | Out-String | Write-Host
+              throw 'No Electron executable'
+            }
             $app = @{ Executable = $electron.FullName; AppArguments = @("$env:ROOT\vscode") }
           }
           ./scripts/compat/vscode-run.ps1 -Out "$env:ROOT\out" -OutputDirectory "$env:ROOT\result" -Folder $env:GITHUB_WORKSPACE `
