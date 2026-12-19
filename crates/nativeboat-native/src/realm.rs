@@ -1476,6 +1476,9 @@ impl Realm {
         if self.depth >= self.max_depth {
             return Err(self.throw(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
+        // A long task frees its garbage cycles between calls, once enough
+        // was made: what its frames hold counts as held from outside.
+        crate::gc::collect_when_due();
         self.depth += 1;
         let result = code(self);
         self.depth -= 1;
