@@ -3215,6 +3215,15 @@ const web = {
     scheduleIntersectionCheck();
   },
 
+  // What the page shows changed: sizes and places can change without a
+  // script changing the document (sheets, fonts and images load,
+  // scrollbars come and go, a frame's viewport resizes), and Chromium
+  // gathers observations after every layout.
+  rendered() {
+    if (observingResizes()) scheduleResizeCheck();
+    scheduleIntersectionCheck();
+  },
+
   // The user scrolled: the scroll events are due now.
   scroll() {
     fireScrolls();
