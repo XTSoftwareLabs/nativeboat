@@ -24,11 +24,11 @@ const BLUE: Color = Color {
 #[test]
 fn fills_name_servers_as_fill_inherits() {
     let dom = document(
-        r##"<svg><linearGradient id=g></linearGradient><radialGradient id=r></radialGradient><rect id=other/>
-        <g id=outer fill="url(#g)"><g id=inner fill="inherit"><rect id=a/></g>
+        r##"<svg><linearGradient id=g></linearGradient><radialGradient id=r></radialGradient><rect id=other />
+        <g id=outer fill="url(#g)"><g id=inner fill="inherit"><rect id=a /></g>
         <rect id=b style="color: blue; fill: url('#r') !important"/><rect id=c fill="red"/>
         <rect id=d fill="url(#missing) currentcolor"/><rect id=e fill="URL(&quot;#other&quot;) #00f"/>
-        <rect id=f fill="url(#g"/><rect id=h fill="url(g)"/><rect id=i style="stroke: red"/></g><rect id=j/></svg>"##,
+        <rect id=f fill="url(#g"/><rect id=h fill="url(g)"/><rect id=i style="stroke: red"/></g><rect id=j /></svg>"##,
     );
     let server = |name: &str| fill_server(&dom, id(&dom, name), RED);
     let named = |name: &str| Server {
@@ -132,7 +132,7 @@ fn colors_between_stops_mix_and_pad() {
 #[test]
 fn linear_gradients_become_box_gradients() {
     let dom = document(
-        r##"<svg><linearGradient id=across/><linearGradient id=down x1="50%" x2="50%" y2="100%"/>
+        r##"<svg><linearGradient id=across /><linearGradient id=down x1="50%" x2="50%" y2="100%"/>
         <linearGradient id=half y2="0.5" x2="0"/><linearGradient id=turned gradientTransform="rotate(90 .5 .5)"/>
         <linearGradient id=back x1="1" x2="0"/><linearGradient id=user gradientUnits="userSpaceOnUse" x1="10" x2="50%"/>
         <linearGradient id=point x2="0"/><linearGradient id=flat gradientTransform="scale(0)"/></svg>"##,
