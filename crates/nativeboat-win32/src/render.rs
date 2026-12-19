@@ -162,7 +162,7 @@ fn placed(item: &DisplayItem, rect: Rect, size: (f32, f32)) -> DisplayItem {
                     area.width * scale_x,
                     area.height * scale_y,
                 ),
-                angle: (scale_y * sin).atan2(scale_x * cos).to_degrees(),
+                angle: libm::atan2f(scale_y * sin, scale_x * cos).to_degrees(),
                 stops: stops.clone(),
                 radii: *radii,
             }
