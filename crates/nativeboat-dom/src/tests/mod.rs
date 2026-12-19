@@ -469,3 +469,22 @@ fn documents_a_page_shows_keep_their_own_state() {
     dom.show_document(Dom::DOCUMENT, false);
     assert!(dom.is_connected(main));
 }
+
+#[test]
+fn unreachable_nodes_are_those_of_unwrapped_trees_outside_the_document() {
+    let mut dom = Dom::new();
+    let shown = element(&mut dom, "div");
+    dom.append_child(Dom::DOCUMENT, shown).unwrap();
+    let kept = element(&mut dom, "p");
+    let kept_text = dom.create_text("kept");
+    dom.append_child(kept, kept_text).unwrap();
+    let lost = element(&mut dom, "p");
+    let lost_text = dom.create_text("lost");
+    dom.append_child(lost, lost_text).unwrap();
+    let before = dom.unreachable_nodes(|_| false);
+    // The text keeps its detached tree; the other tree is lost.
+    let unreachable = dom.unreachable_nodes(|node| node == kept_text);
+    assert_eq!(before - unreachable, 2);
+    assert!(dom.unreachable_nodes(|node| node == lost) <= before - 2);
+    assert_eq!(dom.unreachable_nodes(|node| node == shown), before);
+}

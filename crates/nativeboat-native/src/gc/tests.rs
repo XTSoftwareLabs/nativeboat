@@ -293,3 +293,22 @@ fn collections_of_new_objects_free_only_new_cycles() {
     collect();
     assert!(!held_weak.alive());
 }
+
+#[test]
+fn kind_reports_count_what_collections_keep_and_free() {
+    let kept = object();
+    link(&kept, "tag", &kept);
+    let freed = object();
+    let cell: Rc<CellData> = Rc::new(RefCell::new(None));
+    let vertices = alloc::vec![
+        Vertex::Object(kept.0.clone()),
+        Vertex::Object(freed.0.clone()),
+        Vertex::Cell(cell),
+    ];
+    let report = report_kinds(&vertices, &[true, false, false]);
+    assert_eq!(
+        report,
+        "nativeboat: gc kept 1, most:\n  1 Object  {tag}\nnativeboat: gc freed 2, most:\n  1 Object  {}\n  1 captured variable\n"
+    );
+    kept.data_mut().clear(&mut Vec::new());
+}
