@@ -600,7 +600,7 @@ const elementMethods = {
   focus(options = {}) {
     // An element that is not rendered keeps the focus where it is.
     if (native.focused() !== this[ID] && !renderedForFocus(this)) return;
-    focusNode(this, options, false);
+    focusNode(this, options, scriptFocusVisible(options));
     placeEditingCaret(this);
   },
   blur() {
