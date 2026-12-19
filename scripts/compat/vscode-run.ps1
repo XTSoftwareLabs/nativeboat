@@ -27,10 +27,11 @@ foreach ($setting in $Environment | Where-Object { $_ }) {
     Set-Item "env:$($name.Trim())" $value
 }
 # The application, not the executable that runs its child processes.
-$executable = if ($Executable) { Get-Item $Executable } else {
+# (A name of its own: PowerShell's names ignore case, and $Executable is a string.)
+$program = if ($Executable) { Get-Item $Executable } else {
     Get-ChildItem $Out -Filter *.exe | Where-Object { $_.Name -notlike '*-node.exe' } | Select-Object -First 1
 }
-if (-not $executable) { throw "No executable in $Out" }
+if (-not $program) { throw "No executable in $Out" }
 $user = Join-Path $OutputDirectory 'data\User'
 New-Item -ItemType Directory -Force $user | Out-Null
 $values = @{
@@ -64,10 +65,10 @@ $arguments = @($AppArguments) + "--user-data-dir=$OutputDirectory\data", "--exte
 $arguments += Join-Path $Folder ($env:VSCODE_OPEN ? $env:VSCODE_OPEN : 'README.md')
 # More command line arguments, such as --log=trace, from VSCODE_ARGUMENTS.
 if ($env:VSCODE_ARGUMENTS) { $arguments += $env:VSCODE_ARGUMENTS -split ' ' | Where-Object { $_ } }
-& (Join-Path $PSScriptRoot '..\app-snapshot.ps1') -Executable $executable.FullName -OutputDirectory $OutputDirectory `
+& (Join-Path $PSScriptRoot '..\app-snapshot.ps1') -Executable $program.FullName -OutputDirectory $OutputDirectory `
     -WaitSeconds $WaitSeconds -Arguments $arguments -Steps $Steps
-$childPath = $executable.FullName -replace '\.exe$', '-node.exe'
-Get-Process | Where-Object { $_.Path -eq $executable.FullName -or $_.Path -eq $childPath } |
+$childPath = $program.FullName -replace '\.exe$', '-node.exe'
+Get-Process | Where-Object { $_.Path -eq $program.FullName -or $_.Path -eq $childPath } |
     Stop-Process -Force -ErrorAction SilentlyContinue
 $logs = Join-Path $OutputDirectory 'data\logs'
 if (Test-Path $logs) { Copy-Item $logs (Join-Path $OutputDirectory 'logs') -Recurse }
