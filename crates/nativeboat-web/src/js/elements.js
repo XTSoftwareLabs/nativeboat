@@ -584,8 +584,22 @@ const setRenderedText = (element, value) => {
   });
 };
 
+// Whether an element is rendered as focusing it needs, as Chromium's
+// focusable style does: visible, and neither it nor an element it is in
+// (through shadow hosts) is display: none.
+const renderedForFocus = (element) => {
+  const visibility = styleValue(element, 'visibility');
+  if (visibility === 'hidden' || visibility === 'collapse') return false;
+  for (let node = element; node; node = node instanceof ShadowRoot ? node.host : node.parentNode) {
+    if (node.nodeType === 1 && styleValue(node, 'display') === 'none') return false;
+  }
+  return true;
+};
+
 const elementMethods = {
   focus(options = {}) {
+    // An element that is not rendered keeps the focus where it is.
+    if (native.focused() !== this[ID] && !renderedForFocus(this)) return;
     focusNode(this, options, false);
     placeEditingCaret(this);
   },
