@@ -37,6 +37,7 @@ fn segment(text: &str, white_space: WhiteSpace, line_height: f32) -> Segment {
         tab: (64.0, 8.0),
         level: 0,
         overridden: false,
+        opacity: 1.0,
     }
 }
 
