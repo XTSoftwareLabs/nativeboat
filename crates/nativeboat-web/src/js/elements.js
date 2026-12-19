@@ -1465,7 +1465,10 @@ const imageEvents = (image) => {
     });
     return;
   }
+  // A source replaced meanwhile fires nothing: the newer one fires its own,
+  // as a new source aborts the earlier one's load.
   setTimeout(() => {
+    if (image.getAttribute('src') !== source) return;
     fire(image, Event, page.imageSize(url) || page.imageSize(source) ? 'load' : 'error');
   }, 0);
 };
