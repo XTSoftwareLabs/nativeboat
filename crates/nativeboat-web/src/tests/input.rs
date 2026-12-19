@@ -563,6 +563,32 @@ fn sequential_focus_and_keyboard_activation() {
 }
 
 #[test]
+fn script_focus_shows_unless_the_user_last_focused_with_the_mouse() {
+    let mut page = fixture("<div id=a tabindex=0>a</div><div id=b tabindex=0>b</div><p id=c>c</p>");
+    let a = node(&mut page, "#a");
+    let b = node(&mut page, "#b");
+    let c = node(&mut page, "#c");
+    page.check(&format!(
+        r#"
+        const visible = (id) => document.getElementById(id).matches(':focus-visible');
+        const focus = (id, options) => document.getElementById(id).focus(options);
+        focus('a'); eq(visible('a'), true, 'script focus before any input');
+        web.pointer('down', {c}, {{ button: 0 }}); focus('b'); eq(visible('b'), true, 'a press that focuses nothing');
+        web.pointer('down', {a}, {{ button: 0 }}); eq(visible('a'), false, 'mouse focus');
+        focus('b'); eq(visible('b'), false, 'script focus after mouse focus');
+        web.key(true, {{ key: 'm', ctrlKey: true, shiftKey: true }}); eq(visible('b'), false, 'a shortcut');
+        web.key(true, {{ key: 'ArrowDown' }}); eq(visible('b'), true, 'a plain key shows the focus');
+        focus('a'); eq(visible('a'), true, 'script focus after a key');
+        web.pointer('down', {b}, {{ button: 0 }}); eq(visible('b'), false, 'mouse focus again');
+        focus('a', {{ focusVisible: true }}); eq(visible('a'), true, 'asked to show');
+        focus('b', {{ focusVisible: false }}); eq(visible('b'), false, 'asked to hide');
+        web.key(true, {{ key: 'Tab' }}); eq(visible(document.activeElement.id), true, 'keyboard navigation');
+        focus('a'); eq(visible('a'), true, 'script focus after keyboard navigation');
+        "#
+    ));
+}
+
+#[test]
 fn drawn_selects_open_and_follow_keys() {
     let mut page = fixture(
         "<select id=s><option>a</option><option disabled>b</option><option>c</option><option>d</option></select>\

@@ -1107,6 +1107,11 @@ impl Dom {
             return None;
         }
         if self.focused == node {
+            // Focus that stays may come to show, as a key press makes it.
+            if node.is_some() && self.focus_visible != visible {
+                self.focus_visible = visible;
+                self.touch();
+            }
             return None;
         }
         let previous = self.focused;

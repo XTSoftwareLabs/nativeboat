@@ -103,6 +103,12 @@ fn state_flags() {
     dom.set_focus(Some(text), true);
     dom.set_focus(Some(button), true);
     assert_ne!(flags(&dom, "btn") & state::FOCUS_VISIBLE, 0);
+    // Focus that stays may hide and show again, as key presses make it.
+    assert_eq!(dom.set_focus(Some(button), false), None);
+    assert_eq!(flags(&dom, "btn") & state::FOCUS_VISIBLE, 0);
+    assert_eq!(dom.set_focus(Some(button), true), None);
+    assert_ne!(flags(&dom, "btn") & state::FOCUS_VISIBLE, 0);
+    assert_eq!(dom.set_focus(Some(button), true), None);
     assert_ne!(flags(&dom, "box") & state::CHECKED, 0);
     dom.set_indeterminate(by_id(&dom, "box"), true);
     assert_ne!(flags(&dom, "box") & state::INDETERMINATE, 0);
