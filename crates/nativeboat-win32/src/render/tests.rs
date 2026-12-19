@@ -1079,6 +1079,35 @@ fn grayscale_text_is_rasterized_and_corrected_as_skia_does() {
 }
 
 #[test]
+fn cleartype_glyphs_start_at_fractions_of_a_pixel_as_skia_places_them() {
+    if !crate::fonts::cleartype() {
+        return;
+    }
+    // Skia positions smoothed glyphs between pixels: text half a pixel to
+    // the right is rasterized anew, not moved a whole pixel or not at all.
+    let at = |x: f32| {
+        let mut item = text("lil", Color::BLACK);
+        if let DisplayItem::Text {
+            rect, underline, ..
+        } = &mut item
+        {
+            (rect.x, *underline) = (x, false);
+        }
+        let canvas = Canvas::new(40, 20);
+        paint(canvas.dc, &[item], 1.0, (0.0, 0.0));
+        (0..40)
+            .flat_map(|x| (0..20).map(move |y| (x, y)))
+            .map(|(x, y)| canvas.pixel(x, y))
+            .collect::<Vec<_>>()
+    };
+    let (whole, half, next) = (at(2.0), at(2.5), at(3.0));
+    assert_ne!(half, whole);
+    assert_ne!(half, next);
+    // Each channel keeps its own coverage: the glyphs have colored fringes.
+    assert!(half.iter().any(|(r, g, b)| r != g || g != b));
+}
+
+#[test]
 fn grayscale_coverage_is_corrected_for_the_text_luminance_as_skia_does() {
     // Skia's tables for black, a dark and a light gray, and white text.
     for (color, expected) in [

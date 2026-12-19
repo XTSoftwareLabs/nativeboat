@@ -1123,6 +1123,8 @@ impl Painter {
             None
         };
         let beneath = gray.map(|region| self.pixels(region));
+        // ClearType text is blended into the target where it can be read.
+        let lcd = !grayscale && fonts::cleartype() && self.text_region(rect, font.size).is_some();
         let mut colored = false;
         let area = self.rect(rect);
         // An underline at an offset the style sets is drawn here, beneath
@@ -1217,20 +1219,21 @@ impl Painter {
                 let advances = glyphs
                     .as_ref()
                     .and_then(|glyphs| fonts::advances(self.dc, glyphs, size, fonts::kerns(font)));
-                // Grayscale glyphs without decorations are drawn as
-                // Chromium draws them, where they can be.
-                if let (Some(_), Some(glyphs), Some(advances), false) = (
-                    gray,
+                // Glyphs without decorations are drawn as Chromium draws
+                // them, where they can be: at the fractions of a pixel
+                // their advances reach, in grayscale or with ClearType.
+                if let (true, Some(glyphs), Some(advances), false) = (
+                    gray.is_some() || lcd,
                     &glyphs,
                     &advances,
                     underline || line_through || offset.is_some(),
                 ) && self
-                    .gray_glyphs(
+                    .smooth_glyphs(
                         (glyphs, advances, spacing),
                         size,
                         (left, baseline),
-                        paint,
-                        alpha,
+                        (paint, alpha),
+                        gray.is_none(),
                     )
                     .is_some()
                 {
@@ -1450,20 +1453,24 @@ impl Painter {
         }
     }
 
-    /// Draws grayscale glyphs of the DC's font, with their advances and
-    /// the letter spacing after each, at a size in device pixels from a
-    /// point on the baseline, as Chromium draws them: DirectWrite
-    /// rasterizes them with ClearType, Skia takes the mean of each pixel's
-    /// thirds, corrects it for the text's luminance and blends the color by
-    /// it. `false` leaves the target untouched, for GDI to draw the glyphs:
-    /// under a transform that scales or turns them, or without DirectWrite.
-    fn gray_glyphs(
+    /// Draws glyphs of the DC's font, with their advances and the letter
+    /// spacing after each, at a size in device pixels from a point on the
+    /// baseline, as Chromium draws them: DirectWrite rasterizes them with
+    /// ClearType at the fractions of a pixel they start at, as Skia
+    /// positions glyphs whenever text is smoothed. In grayscale Skia takes
+    /// the mean of each pixel's thirds and corrects it for the text's
+    /// luminance; with ClearType (`lcd`) each channel takes its own third,
+    /// corrected for that channel of the color and kept, as Skia keeps
+    /// subpixel masks, to five or six bits. `None` leaves the target
+    /// untouched, for GDI to draw the glyphs: under a transform that scales
+    /// or turns them, or without DirectWrite.
+    fn smooth_glyphs(
         &self,
         (glyphs, advances, spacing): (&[u16], &[f32], f32),
         size: f32,
         (x, baseline): (f32, i32),
-        color: Color,
-        alpha: f32,
+        (color, alpha): (Color, f32),
+        lcd: bool,
     ) -> Option<()> {
         let mut transform = XFORM::default();
         // SAFETY: the DC is live and `transform` writable.
@@ -1483,7 +1490,10 @@ impl Painter {
         let bounds = coverage.bounds;
         let width = (bounds.right - bounds.left) as usize;
         let table = mask_gamma(color);
-        let front = [color.b, color.g, color.r].map(f32::from);
+        // Blue, green and red, as the target stores them.
+        let channels = [color.b, color.g, color.r];
+        let tables = channels.map(channel_gamma);
+        let front = channels.map(f32::from);
         let whole = RECT {
             left: 0,
             top: 0,
@@ -1513,14 +1523,28 @@ impl Painter {
                         let at =
                             ((y - bounds.top) as usize * width + (x - bounds.left) as usize) * 3;
                         let thirds = &coverage.thirds[at..at + 3];
-                        let mean = thirds.iter().map(|third| u32::from(*third)).sum::<u32>() / 3;
-                        let cover = f32::from(table[mean as usize]) / 255.0 * alpha;
-                        if cover <= 0.0 || (complex && PtInRegion(clip, x, y) == 0) {
+                        let covers = if lcd {
+                            // Red, green and blue thirds, kept to 5-6-5 bits.
+                            let [red, green, blue] = [0, 1, 2].map(|index| thirds[index] as usize);
+                            [
+                                f32::from(tables[0][blue] >> 3) / 31.0,
+                                f32::from(tables[1][green] >> 2) / 63.0,
+                                f32::from(tables[2][red] >> 3) / 31.0,
+                            ]
+                        } else {
+                            let mean =
+                                thirds.iter().map(|third| u32::from(*third)).sum::<u32>() / 3;
+                            [f32::from(table[mean as usize]) / 255.0; 3]
+                        }
+                        .map(|cover| cover * alpha);
+                        if covers.iter().all(|cover| *cover <= 0.0)
+                            || (complex && PtInRegion(clip, x, y) == 0)
+                        {
                             continue;
                         }
                         let pixel = row.add(x as usize);
                         let mut blended = *pixel & 0xFF00_0000;
-                        for (front, shift) in front.iter().zip([0, 8, 16]) {
+                        for ((front, cover), shift) in front.iter().zip(covers).zip([0, 8, 16]) {
                             let back = ((*pixel >> shift) & 0xFF) as f32;
                             let value = (back + (front - back) * cover).round().clamp(0.0, 255.0);
                             blended |= (value as u32) << shift;
@@ -2995,6 +3019,13 @@ fn mask_gamma(color: Color) -> [u8; 256] {
     let luminance =
         (u32::from(color.r) * 54 + u32::from(color.g) * 183 + u32::from(color.b) * 19) >> 8;
     let level = (luminance >> 5) as usize;
+    MASK_GAMMA.with_borrow_mut(|tables| *tables[level].get_or_insert_with(|| correcting(level)))
+}
+
+/// Skia's correction of one channel of ClearType text's coverage, judged
+/// by that channel of the color as grayscale text is by its luminance.
+fn channel_gamma(value: u8) -> [u8; 256] {
+    let level = usize::from(value >> 5);
     MASK_GAMMA.with_borrow_mut(|tables| *tables[level].get_or_insert_with(|| correcting(level)))
 }
 
