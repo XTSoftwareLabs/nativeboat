@@ -559,6 +559,9 @@ fn collect_in(registry: &Registry, full: bool) -> Collected {
     if paths {
         report_paths(&vertices, &tables, &live, &parent);
     }
+    if full && trace_mode().as_deref() == Some("kinds") {
+        crate::platform::write_stderr(&report_kinds(&vertices, &live));
+    }
     let mut dropped = Vec::new();
     // Garbage wrappers leave their tables.
     for table in &tables {
@@ -606,9 +609,45 @@ fn collect_in(registry: &Registry, full: bool) -> Collected {
 /// Whether NATIVEBOAT_TRACE_GC asks for the paths that keep detached
 /// nodes' wrappers alive.
 fn trace_paths() -> bool {
-    !cfg!(test)
-        && crate::platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_GC"))
-            .is_some_and(|value| alloc::format!("{value}") == "paths")
+    !cfg!(test) && trace_mode().as_deref() == Some("paths")
+}
+
+/// The value of NATIVEBOAT_TRACE_GC, if set.
+fn trace_mode() -> Option<alloc::string::String> {
+    crate::platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_GC"))
+        .map(|value| alloc::format!("{value}"))
+}
+
+/// The most common kinds of what a collection kept and freed, as
+/// NATIVEBOAT_TRACE_GC=kinds reports on each full collection: what makes
+/// a program's memory.
+fn report_kinds(vertices: &[Vertex], live: &[bool]) -> alloc::string::String {
+    use alloc::string::String;
+    let mut tally: crate::table::HashMap<(bool, String), usize> = crate::table::HashMap::new();
+    for (position, vertex) in vertices.iter().enumerate() {
+        let key = (live[position], describe(vertex));
+        let count = tally.get(&key).copied().unwrap_or(0);
+        tally.insert(key, count + 1);
+    }
+    let mut counted: Vec<(&(bool, String), &usize)> = tally.iter().collect();
+    counted.sort_by(|left, right| right.1.cmp(left.1).then_with(|| left.0.cmp(right.0)));
+    let mut report = String::new();
+    for (kept, label) in [(true, "kept"), (false, "freed")] {
+        let total: usize = counted
+            .iter()
+            .filter(|((live, _), _)| *live == kept)
+            .map(|(_, count)| **count)
+            .sum();
+        report.push_str(&alloc::format!("nativeboat: gc {label} {total}, most:\n"));
+        for ((_, name), count) in counted
+            .iter()
+            .filter(|((live, _), _)| *live == kept)
+            .take(25)
+        {
+            report.push_str(&alloc::format!("  {count} {name}\n"));
+        }
+    }
+    report
 }
 
 /// Reports on standard error, for a few live wrappers of detached trees,
