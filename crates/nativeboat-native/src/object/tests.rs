@@ -671,7 +671,7 @@ fn many_properties_are_found_by_fingerprint_through_removal_and_growth() {
 fn sized_objects_hold_more_properties_than_their_room() {
     let realm = crate::Realm::new();
     let object = realm.object_sized(2);
-    assert_eq!(object.data().properties.entries.capacity(), 2);
+    assert_eq!(object.data().properties.slots.capacity(), 2);
     for (index, name) in ["a", "b", "c"].iter().enumerate() {
         object.define(Key::name(name), data(index as f64));
     }
@@ -687,4 +687,42 @@ fn objects_stay_small() {
     let size = core::mem::size_of::<ObjectData>();
     assert!(size <= 160, "an object takes {size} bytes");
     assert!(core::mem::size_of::<Properties>() <= 48);
+}
+
+/// Objects whose properties were made in the same order with the same
+/// attributes share one shape; one that removes a key or changes one's
+/// attributes gets its own, leaving the others as they were.
+#[test]
+fn objects_made_alike_share_their_shape() {
+    let made = || {
+        let object = Object::new(None, Kind::Ordinary);
+        object.define(Key::name("kind"), data(1.0));
+        object.define(Key::name("pos"), data(2.0));
+        object
+    };
+    let shape = |object: &Object| object.data().properties.shape.clone().unwrap();
+    let (first, second) = (made(), made());
+    assert!(Rc::ptr_eq(&shape(&first), &shape(&second)));
+    let other = Object::new(None, Kind::Ordinary);
+    other.define(Key::name("pos"), data(2.0));
+    other.define(Key::name("kind"), data(1.0));
+    assert!(!Rc::ptr_eq(&shape(&first), &shape(&other)));
+    assert!(second.delete(&Key::name("kind")));
+    assert!(!Rc::ptr_eq(&shape(&first), &shape(&second)));
+    assert_eq!(number(first.own_property(&Key::name("kind"))), Some(1.0));
+    assert_eq!(keys(&second), ["pos"]);
+    let third = made();
+    assert!(Rc::ptr_eq(&shape(&first), &shape(&third)));
+    third.define(Key::name("pos"), Property::hidden(Value::Number(3.0)));
+    assert!(first.own_property(&Key::name("pos")).unwrap().enumerable);
+    assert!(!third.own_property(&Key::name("pos")).unwrap().enumerable);
+    assert_eq!(number(third.own_property(&Key::name("pos"))), Some(3.0));
+    assert_eq!(keys(&first), ["kind", "pos"]);
+    // Many keys make a shape of the object's own.
+    let map = Object::new(None, Kind::Ordinary);
+    for index in 0..40 {
+        map.define(Key::Index(1000 + index), data(f64::from(index)));
+    }
+    assert!(shape(&map).shared.is_none());
+    assert_eq!(number(map.own_property(&Key::Index(1039))), Some(39.0));
 }
