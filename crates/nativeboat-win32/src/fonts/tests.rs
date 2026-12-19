@@ -431,8 +431,13 @@ fn documents_see_only_the_faces_they_declared() {
         assert!(register_font("Icons", 400, false, &arial));
     }
     let font = request(&["Icons", "serif"], 20.0);
-    let unscoped = GdiMeasurer::new().width("Wide words", &font);
-    assert_ne!(measurer.width("Wide words", &font), unscoped);
+    // Another document's measurer, which declared none, falls back.
+    let other = GdiMeasurer::new();
+    other.claim_font_scope();
+    assert_ne!(
+        measurer.width("Wide words", &font),
+        other.width("Wide words", &font)
+    );
     let _ = measurer.normal_extent("Wide", &font);
     assert!(measurer.metrics(&font).ascent > 0.0);
 }
