@@ -735,14 +735,26 @@ const fireScrolls = () => {
   scheduleIntersectionCheck();
   movePointerInPlace();
 };
-// The pointer's last position over the page. Content that scrolls under a
-// still pointer moves the hover to what is now there, with the boundary
-// events Chromium sends then but no move, unless a button is held.
+// The pointer's last position over the page. Content that scrolls or
+// changes under a still pointer moves the hover to what is now there, with
+// the boundary events Chromium sends then but no move, unless a button is
+// held.
 let lastPointer = null;
 const movePointerInPlace = () => {
   if (!lastPointer || lastPointer.buttons) return;
   const id = page.elementFromPoint(lastPointer.clientX, lastPointer.clientY);
+  native.hover(id ?? null);
   updateHover(id == null ? null : targetOf(id), { view: global, ...lastPointer, movementX: 0, movementY: 0 });
+};
+// As Chromium looks again once a frame that changed the page has rendered.
+let hoverCheckQueued = false;
+const scheduleHoverCheck = () => {
+  if (hoverCheckQueued || !lastPointer || lastPointer.buttons) return;
+  hoverCheckQueued = true;
+  requestAnimationFrame(() => setTimeout(() => {
+    hoverCheckQueued = false;
+    movePointerInPlace();
+  }, 0));
 };
 const detailsToggles = new Map();
 const queueDetailsToggles = () => {
@@ -787,8 +799,10 @@ for (const operation of [
     // A change can resize observed elements: the next frame checks them,
     // as Chromium's rendering steps gather resize observations every frame.
     if (!resizeCheckQueued && observingResizes()) scheduleResizeCheck();
-    // It can move them too, for intersection observers.
+    // It can move them too, for intersection observers, and move other
+    // content under the pointer.
     scheduleIntersectionCheck();
+    scheduleHoverCheck();
     return result;
   };
 }
@@ -3231,6 +3245,15 @@ const web = {
       }
     }
     if (resizeObservers.size) scheduleResizeCheck();
+    scheduleIntersectionCheck();
+  },
+
+  // What the page shows changed: sizes and places can change without a
+  // script changing the document (sheets, fonts and images load,
+  // scrollbars come and go, a frame's viewport resizes), and Chromium
+  // gathers observations after every layout.
+  rendered() {
+    if (observingResizes()) scheduleResizeCheck();
     scheduleIntersectionCheck();
   },
 

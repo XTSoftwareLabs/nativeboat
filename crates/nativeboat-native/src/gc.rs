@@ -14,8 +14,11 @@
 //!    counting frees them.
 //!
 //! An edge the collector does not see only makes its target look held from
-//! outside, so it may leak but never frees what is reachable. Collection
-//! runs when no script is running, between tasks.
+//! outside, so it may leak but never frees what is reachable. That makes
+//! collecting safe while a script runs, as long as no traced object is
+//! borrowed for writing: what the running code holds, in Rust locals, is
+//! held from outside. Collection runs between tasks, and before calls once
+//! enough was made, so a long task frees its garbage cycles as it goes.
 //!
 //! Most collections look only at what was made since the last one: the
 //! older objects' references then count as from outside, which keeps what
@@ -246,6 +249,9 @@ struct Registry {
     old: Cell<(usize, usize)>,
     /// The survivors that make the next collection a full one.
     full_at: Cell<usize>,
+    /// Whether a collection runs: what it frees may lead to calls, which
+    /// must not start another.
+    collecting: Cell<bool>,
 }
 
 impl Registry {
@@ -258,6 +264,7 @@ impl Registry {
             made: Cell::new(0),
             old: Cell::new((0, 0)),
             full_at: Cell::new(FIRST_FULL),
+            collecting: Cell::new(false),
         }
     }
 }
@@ -344,9 +351,17 @@ pub(crate) fn register_cell(cell: &Rc<CellData>) {
     });
 }
 
+/// Whether this is the thread whose objects are collected: the first one
+/// that made an object.
+#[cfg(not(test))]
+pub(crate) fn on_collecting_thread() -> bool {
+    with_registry(|_| ()).is_some()
+}
+
 /// Whether enough objects were made since the last collection for another.
 pub fn due() -> bool {
-    with_registry(|registry| registry.made.get() >= THRESHOLD).unwrap_or(false)
+    with_registry(|registry| registry.made.get() >= THRESHOLD && !registry.collecting.get())
+        .unwrap_or(false)
 }
 
 /// What a collection did.
@@ -368,17 +383,21 @@ pub fn collect_when_due() {
         return;
     }
     let start = crate::platform::now();
+    // Objects alive, and those the registry still has entries for: the
+    // memory of those gone stays until their entries go.
+    let alive = crate::object::live_objects();
+    let mut registered = 0;
     let collected = with_registry(|registry| {
+        registered = registry.objects.borrow().len();
         // Reporting what keeps detached trees, every collection is full.
-        let full = registry.objects.borrow().len() + registry.cells.borrow().len()
-            >= registry.full_at.get()
-            || trace_paths();
+        let full =
+            registered + registry.cells.borrow().len() >= registry.full_at.get() || trace_paths();
         collect_in(registry, full)
     })
     .unwrap_or_default();
     if crate::platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_GC")).is_some() {
         crate::platform::write_stderr(&alloc::format!(
-            "nativeboat: gc{} scanned {}, freed {} in {:.1} ms\n",
+            "nativeboat: gc{} scanned {}, freed {} in {:.1} ms ({alive} objects alive, {registered} registered)\n",
             if collected.full { " (full)" } else { "" },
             collected.scanned,
             collected.freed,
@@ -388,7 +407,7 @@ pub fn collect_when_due() {
 }
 
 /// Finds and frees the garbage cycles of this thread's objects. Call it
-/// only while no script runs and nothing borrows an object.
+/// only while nothing borrows an object for writing.
 pub fn collect() -> Collected {
     with_registry(|registry| collect_in(registry, true)).unwrap_or_default()
 }
@@ -414,6 +433,13 @@ fn retain_from<T>(list: &mut Vec<Weak<T>>, first: usize, mut keep: impl FnMut(Rc
 }
 
 fn collect_in(registry: &Registry, full: bool) -> Collected {
+    registry.collecting.set(true);
+    let collected = collect_unguarded(registry, full);
+    registry.collecting.set(false);
+    collected
+}
+
+fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     // The vertices, each held once more for the collection: every live
     // object and cell, or only the new ones.
     let (old_objects, old_cells) = if full { (0, 0) } else { registry.old.get() };
@@ -559,6 +585,10 @@ fn collect_in(registry: &Registry, full: bool) -> Collected {
     if paths {
         report_paths(&vertices, &tables, &live, &parent);
     }
+    if full && trace_mode().as_deref() == Some("kinds") {
+        crate::platform::write_stderr(&report_kinds(&vertices, &live));
+        crate::platform::write_stderr(&report_dom(&tables, &live));
+    }
     let mut dropped = Vec::new();
     // Garbage wrappers leave their tables.
     for table in &tables {
@@ -606,9 +636,80 @@ fn collect_in(registry: &Registry, full: bool) -> Collected {
 /// Whether NATIVEBOAT_TRACE_GC asks for the paths that keep detached
 /// nodes' wrappers alive.
 fn trace_paths() -> bool {
-    !cfg!(test)
-        && crate::platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_GC"))
-            .is_some_and(|value| alloc::format!("{value}") == "paths")
+    !cfg!(test) && trace_mode().as_deref() == Some("paths")
+}
+
+/// The value of NATIVEBOAT_TRACE_GC, if set.
+fn trace_mode() -> Option<alloc::string::String> {
+    crate::platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_GC"))
+        .map(|value| alloc::format!("{value}"))
+}
+
+/// The most common kinds of what a collection kept and freed, as
+/// NATIVEBOAT_TRACE_GC=kinds reports on each full collection: what makes
+/// a program's memory.
+/// For each document tree with a wrapper table: its nodes, and those no
+/// script can reach any more, given the wrappers that stay.
+#[cfg(feature = "dom")]
+fn report_dom(tables: &[TableView], live: &[bool]) -> alloc::string::String {
+    let mut out = alloc::string::String::new();
+    for table in tables {
+        let Some(dom) = table.dom.upgrade() else {
+            continue;
+        };
+        let Ok(dom) = dom.try_borrow() else {
+            continue;
+        };
+        let mut wrapped = alloc::vec![false; dom.node_count()];
+        for (key, member) in &table.members {
+            if let Value::Number(id) = key
+                && live[*member]
+                && let Some(slot) = wrapped.get_mut(*id as usize)
+            {
+                *slot = true;
+            }
+        }
+        let unreachable = dom.unreachable_nodes(|node| wrapped[node.0 as usize]);
+        out.push_str(&alloc::format!(
+            "nativeboat: dom {} nodes, {unreachable} unreachable\n",
+            dom.node_count()
+        ));
+    }
+    out
+}
+
+#[cfg(not(feature = "dom"))]
+fn report_dom(_: &[TableView], _: &[bool]) -> alloc::string::String {
+    alloc::string::String::new()
+}
+
+fn report_kinds(vertices: &[Vertex], live: &[bool]) -> alloc::string::String {
+    use alloc::string::String;
+    let mut tally: crate::table::HashMap<(bool, String), usize> = crate::table::HashMap::new();
+    for (position, vertex) in vertices.iter().enumerate() {
+        let key = (live[position], describe(vertex));
+        let count = tally.get(&key).copied().unwrap_or(0);
+        tally.insert(key, count + 1);
+    }
+    let mut counted: Vec<(&(bool, String), &usize)> = tally.iter().collect();
+    counted.sort_by(|left, right| right.1.cmp(left.1).then_with(|| left.0.cmp(right.0)));
+    let mut report = String::new();
+    for (kept, label) in [(true, "kept"), (false, "freed")] {
+        let total: usize = counted
+            .iter()
+            .filter(|((live, _), _)| *live == kept)
+            .map(|(_, count)| **count)
+            .sum();
+        report.push_str(&alloc::format!("nativeboat: gc {label} {total}, most:\n"));
+        for ((_, name), count) in counted
+            .iter()
+            .filter(|((live, _), _)| *live == kept)
+            .take(25)
+        {
+            report.push_str(&alloc::format!("  {count} {name}\n"));
+        }
+    }
+    report
 }
 
 /// Reports on standard error, for a few live wrappers of detached trees,
@@ -697,6 +798,8 @@ struct TableView {
     roots: Vec<usize>,
     groups: Vec<Vec<usize>>,
     members: Vec<(Value, usize)>,
+    #[cfg(feature = "dom")]
+    dom: Weak<RefCell<nativeboat_dom::Dom>>,
 }
 
 #[cfg(feature = "dom")]
@@ -730,6 +833,7 @@ fn wrapper_tables(
             roots: Vec::new(),
             groups: Vec::new(),
             members: Vec::new(),
+            dom: table.dom.clone(),
         };
         let mut group_by_root: crate::table::HashMap<u32, usize> = crate::table::HashMap::new();
         for (key, wrapper) in data.pairs() {

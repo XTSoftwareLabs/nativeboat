@@ -93,6 +93,94 @@ pub(crate) fn define(
     object.define(Key::name(name), Property::data(Value::Object(function)));
 }
 
+/// Electron's `titleBarOverlay` option: `true` for the default buttons, or
+/// their `color`, `symbolColor` and `height`; `None` for no buttons.
+pub(crate) fn title_bar_overlay(
+    realm: &mut Realm,
+    value: &Value,
+) -> Result<Option<app_host::TitleBarOverlay>, Thrown> {
+    match value {
+        Value::Object(_) => {
+            let mut overlay = app_host::TitleBarOverlay::default();
+            if let Value::String(color) = ops::get_named(realm, value, "color")? {
+                overlay.color = css_color(&color.to_rust_lossy());
+            }
+            if let Value::String(color) = ops::get_named(realm, value, "symbolColor")? {
+                overlay.symbol_color = css_color(&color.to_rust_lossy())
+                    .map(|[red, green, blue, _]| [red, green, blue]);
+            }
+            if let Value::Number(height) = ops::get_named(realm, value, "height")? {
+                overlay.height = Some(height);
+            }
+            Ok(Some(overlay))
+        }
+        value if ops::to_boolean(value) => Ok(Some(app_host::TitleBarOverlay::default())),
+        _ => Ok(None),
+    }
+}
+
+/// A CSS color as Electron's overlay options take it: `#rgb`, `#rgba`,
+/// `#rrggbb`, `#rrggbbaa`, `rgb()` or `rgba()`, or `transparent`; red,
+/// green, blue and alpha.
+pub(crate) fn css_color(text: &str) -> Option<[u8; 4]> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("transparent") {
+        return Some([0; 4]);
+    }
+    if let Some(digits) = text.strip_prefix('#') {
+        let value = u32::from_str_radix(digits, 16).ok()?;
+        let short = |shift: u32| ((value >> shift) & 0xf) as u8 * 17;
+        let long = |shift: u32| (value >> shift) as u8;
+        return match digits.len() {
+            3 => Some([short(8), short(4), short(0), 255]),
+            4 => Some([short(12), short(8), short(4), short(0)]),
+            6 => Some([long(16), long(8), long(0), 255]),
+            8 => Some([long(24), long(16), long(8), long(0)]),
+            _ => None,
+        };
+    }
+    let lower = text.to_ascii_lowercase();
+    let inner = lower
+        .strip_prefix("rgba(")
+        .or_else(|| lower.strip_prefix("rgb("))?
+        .strip_suffix(')')?;
+    let parts: Vec<&str> = inner
+        .split(|c: char| c == ',' || c == '/' || c.is_ascii_whitespace())
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() != 3 && parts.len() != 4 {
+        return None;
+    }
+    let channel = |part: &str| -> Option<u8> {
+        let value = match part.strip_suffix('%') {
+            Some(percent) => percent.parse::<f64>().ok()? * 2.55,
+            None => part.parse::<f64>().ok()?,
+        };
+        value
+            .is_finite()
+            .then(|| crate::float::floor(value.clamp(0.0, 255.0) + 0.5) as u8)
+    };
+    let alpha = match parts.get(3) {
+        Some(part) => {
+            let value = match part.strip_suffix('%') {
+                Some(percent) => percent.parse::<f64>().ok()? / 100.0,
+                None => part.parse::<f64>().ok()?,
+            };
+            if !value.is_finite() {
+                return None;
+            }
+            crate::float::floor(value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+        }
+        None => 255,
+    };
+    Some([
+        channel(parts[0])?,
+        channel(parts[1])?,
+        channel(parts[2])?,
+        alpha,
+    ])
+}
+
 fn arg(args: &[Value], index: usize) -> Value {
     args.get(index).cloned().unwrap_or_default()
 }
@@ -326,7 +414,6 @@ pub(crate) fn install_window_state_methods(realm: &Realm, instance: &Object, win
         "blur",
         "setBackgroundColor",
         "setOverlayIcon",
-        "setTitleBarOverlay",
         "setAccentColor",
         "setThumbnailClip",
         "setThumbnailToolTip",
@@ -336,6 +423,20 @@ pub(crate) fn install_window_state_methods(realm: &Realm, instance: &Object, win
     ] {
         define(realm, instance, name, 1, |_, _, _| Ok(Value::Undefined));
     }
+    define(
+        realm,
+        instance,
+        "setTitleBarOverlay",
+        1,
+        move |realm, _, args| {
+            let overlay = title_bar_overlay(realm, &arg(args, 0))?.unwrap_or_default();
+            if app_host::set_title_bar_overlay(window, &overlay) {
+                Ok(Value::Undefined)
+            } else {
+                Err(realm.throw(crate::ErrorKind::Error, "Titlebar overlay is not enabled"))
+            }
+        },
+    );
     // Electron's macOS window states exist on every platform: elsewhere a
     // window is never in simple full screen, has no represented file and is
     // not marked edited.
