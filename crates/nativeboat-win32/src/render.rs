@@ -146,6 +146,27 @@ fn placed(item: &DisplayItem, rect: Rect, size: (f32, f32)) -> DisplayItem {
             ),
             radii: *radii,
         },
+        // A gradient keeps its stops: corners map to corners. Its angle
+        // turns where the image is stretched more one way.
+        DisplayItem::Gradient {
+            rect: area,
+            angle,
+            stops,
+            radii,
+        } => {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            DisplayItem::Gradient {
+                rect: Rect::new(
+                    rect.x + area.x * scale_x,
+                    rect.y + area.y * scale_y,
+                    area.width * scale_x,
+                    area.height * scale_y,
+                ),
+                angle: (scale_y * sin).atan2(scale_x * cos).to_degrees(),
+                stops: stops.clone(),
+                radii: *radii,
+            }
+        }
         // The image's transforms, as its text's, hold all of the image's
         // own; they are placed in `rect` too.
         DisplayItem::PushTransform(transform) => DisplayItem::PushTransform(multiply(

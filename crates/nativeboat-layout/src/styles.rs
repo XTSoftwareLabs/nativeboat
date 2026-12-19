@@ -30,6 +30,7 @@ const PRESENTATION_ATTRIBUTES: &[&str] = &[
     "marker-mid",
     "marker-end",
     "opacity",
+    "clip-path",
     "color",
     "display",
     "visibility",
