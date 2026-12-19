@@ -757,6 +757,45 @@ fn pages_render_into_changes() {
 }
 
 #[test]
+fn removed_classes_take_their_generated_content_away() {
+    let css = ".icon[class*='icon-'] { font-family: monospace } .icon-check:before { content: 'V' } .box { width: 18px; height: 18px }";
+    let make = "const box = document.createElement('div'); box.className = 'toggle icon icon-check box'; row.appendChild(box); globalThis.box = box;";
+    // Removed after the page rendered.
+    let mut fixture = fixture("<div id=row></div>", css, &[make]);
+    fixture.renderer.render();
+    assert_eq!(fixture.texts(), ["V"]);
+    fixture.eval("box.classList.remove('icon', 'icon-check'); 0");
+    fixture.renderer.render();
+    assert!(
+        fixture.texts().is_empty(),
+        "after render: {:?}",
+        fixture.texts()
+    );
+    // Removed after a layout read, before any render.
+    let mut fixture = self::fixture("<div id=row></div>", css, &[]);
+    fixture.eval(&format!("{make} box.offsetHeight; getComputedStyle(box, '::before').content; box.classList.remove('icon', 'icon-check'); 0"));
+    assert_eq!(
+        fixture.eval("getComputedStyle(box, '::before').content"),
+        "none"
+    );
+    fixture.renderer.render();
+    assert!(
+        fixture.texts().is_empty(),
+        "after a layout read: {:?}",
+        fixture.texts()
+    );
+    // Toggled back and forth between renders.
+    fixture.eval("box.classList.add('icon', 'icon-check'); 0");
+    fixture.renderer.render();
+    assert_eq!(fixture.texts(), ["V"]);
+    fixture.eval(
+        "box.classList.toggle('checked', false); box.classList.remove('icon', 'icon-check'); 0",
+    );
+    fixture.renderer.render();
+    assert!(fixture.texts().is_empty(), "toggled: {:?}", fixture.texts());
+}
+
+#[test]
 fn drawn_selects_ask_for_their_options() {
     let mut fixture = fixture(
         "<select id=s class=s><option>one</option><option selected> two  words </option></select>\
