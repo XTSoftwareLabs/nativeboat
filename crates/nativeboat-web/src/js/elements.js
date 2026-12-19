@@ -590,10 +590,14 @@ const setRenderedText = (element, value) => {
 const renderedForFocus = (element) => {
   const visibility = styleValue(element, 'visibility');
   if (visibility === 'hidden' || visibility === 'collapse') return false;
+  // Nor is an element outside a document, such as one built before it is
+  // attached: VS Code opens terminals into elements it attaches later.
+  let root = null;
   for (let node = element; node; node = node instanceof ShadowRoot ? node.host : node.parentNode) {
     if (node.nodeType === 1 && styleValue(node, 'display') === 'none') return false;
+    root = node;
   }
-  return true;
+  return root !== null && root.nodeType === 9;
 };
 
 const elementMethods = {
