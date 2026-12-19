@@ -351,6 +351,13 @@ pub(crate) fn register_cell(cell: &Rc<CellData>) {
     });
 }
 
+/// Whether this is the thread whose objects are collected: the first one
+/// that made an object.
+#[cfg(not(test))]
+pub(crate) fn on_collecting_thread() -> bool {
+    with_registry(|_| ()).is_some()
+}
+
 /// Whether enough objects were made since the last collection for another.
 pub fn due() -> bool {
     with_registry(|registry| registry.made.get() >= THRESHOLD && !registry.collecting.get())

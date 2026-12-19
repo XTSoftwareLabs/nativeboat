@@ -166,48 +166,103 @@ fn key_fingerprint(key: &Key) -> u64 {
     }
 }
 
-/// Own properties in creation order, with removal tombstones compacted
-/// lazily. Every object has one, so it keeps what few objects need, the
-/// table for many properties, behind a box.
+/// Own properties in creation order: the object's slots, and the shape that
+/// names them. Objects made alike share their shape, so each keeps only its
+/// values.
 #[derive(Debug, Default)]
 struct Properties {
-    entries: Vec<Entry>,
-    /// Once there are more slots than a scan suits.
-    index: Option<alloc::boxed::Box<Index>>,
+    shape: Option<Rc<Shape>>,
+    /// The value or accessors of each of the shape's keys; a removed key's
+    /// slot holds `undefined` until the shape is compacted.
+    slots: Vec<Slot>,
+}
+
+/// The keys of objects whose own properties were made in the same order
+/// with the same attributes. A shared shape leads, for each key added to
+/// it, to the shared shape with that key last, made once; an object that
+/// removes a key or changes one's attributes gets a shape of its own, which
+/// it changes in place, as do objects with many keys.
+#[derive(Debug)]
+struct Shape {
+    keys: Vec<ShapeKey>,
+    /// Removed keys, in a shape of one object's own.
     removed: u32,
-    /// A bit for each slot's fingerprint, so most keys an object lacks,
-    /// as in lookups along prototype chains, are refused without a search.
+    /// A bit for each key's fingerprint, so most keys an object lacks, as in
+    /// lookups along prototype chains, are refused without a search.
     bloom: u64,
+    /// Once there are more keys than a scan suits.
+    index: Option<alloc::boxed::Box<Index>>,
+    /// Set for a shared shape.
+    shared: Option<Shared>,
 }
 
-/// A property slot: its key's fingerprint, zero once removed, and its key
-/// and property.
+/// What a shared shape keeps beyond its keys.
 #[derive(Debug)]
-struct Entry {
+struct Shared {
+    /// The shapes adding a key leads to, by that key's fingerprint, in
+    /// order. They hold nothing once their objects are gone, not even the
+    /// key, and are dropped as their number doubles.
+    transitions: RefCell<Vec<(u64, Weak<Shape>)>>,
+    /// How many transitions were left when dead ones were last dropped.
+    pruned: core::cell::Cell<usize>,
+    /// The shape this one adds its last key to: held, never read, so the
+    /// next objects made alike pass through the same shapes.
+    #[allow(dead_code)]
+    parent: Option<Rc<Shape>>,
+}
+
+/// A key of a shape: its fingerprint, zero once removed, and attributes.
+#[derive(Debug, Clone)]
+struct ShapeKey {
     fingerprint: u64,
-    own: Option<(Key, Property)>,
+    key: Option<Key>,
+    enumerable: bool,
+    configurable: bool,
 }
 
-/// An open-addressing table of slot positions plus one (zero is empty), by
+/// An open-addressing table of key positions plus one (zero is empty), by
 /// fingerprint.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Index {
     slots: Vec<u32>,
-    /// The occupied entries, including ones for removed slots.
+    /// The occupied entries, including ones for removed keys.
     indexed: usize,
 }
 
-/// A fingerprint's bit in [`Properties::bloom`].
+/// Shapes with more keys than this are not shared, so a shared shape never
+/// needs a table: objects used as maps would otherwise make a shape, each a
+/// copy of the last, for every key they add. Index keys, as maps by number
+/// use, are not shared either.
+const SHARED_KEYS: usize = LINEAR_PROPERTIES;
+
+/// A fingerprint's bit in [`Shape::bloom`].
 fn bloom_bit(fingerprint: u64) -> u64 {
     1 << (fingerprint >> 58)
 }
 
-impl Properties {
-    /// Room for `count` properties without growing.
-    fn with_capacity(count: usize) -> Properties {
-        Properties {
-            entries: Vec::with_capacity(count),
-            ..Properties::default()
+impl Shape {
+    fn empty(shared: bool) -> Shape {
+        Shape {
+            keys: Vec::new(),
+            removed: 0,
+            bloom: 0,
+            index: None,
+            shared: shared.then(|| Shared {
+                transitions: RefCell::new(Vec::new()),
+                pruned: core::cell::Cell::new(0),
+                parent: None,
+            }),
+        }
+    }
+
+    /// A copy for one object to change.
+    fn own(&self) -> Shape {
+        Shape {
+            keys: self.keys.clone(),
+            removed: self.removed,
+            bloom: self.bloom,
+            index: self.index.clone(),
+            shared: None,
         }
     }
 
@@ -216,23 +271,17 @@ impl Properties {
         if self.bloom & bloom_bit(fingerprint) == 0 {
             return None;
         }
-        let matches = |position: usize| {
-            let entry = &self.entries[position];
-            entry.fingerprint == fingerprint
-                && entry
-                    .own
-                    .as_ref()
-                    .is_some_and(|(candidate, _)| candidate == key)
-        };
         match &self.index {
-            None => (0..self.entries.len()).find(|position| matches(*position)),
+            None => (0..self.keys.len()).find(|position| self.matches(*position, fingerprint, key)),
             Some(index) => {
                 let mask = index.slots.len() - 1;
                 let mut slot = (fingerprint >> 7) as usize & mask;
                 loop {
                     match index.slots[slot] {
                         0 => return None,
-                        stored if matches(stored as usize - 1) => return Some(stored as usize - 1),
+                        stored if self.matches(stored as usize - 1, fingerprint, key) => {
+                            return Some(stored as usize - 1);
+                        }
                         _ => slot = (slot + 1) & mask,
                     }
                 }
@@ -240,48 +289,32 @@ impl Properties {
         }
     }
 
-    fn get(&self, key: &Key) -> Option<&Property> {
-        let position = self.position(key)?;
-        self.entries[position]
-            .own
-            .as_ref()
-            .map(|(_, property)| property)
+    /// Whether the key at `position` is `key`, whose fingerprint is
+    /// `fingerprint`.
+    fn matches(&self, position: usize, fingerprint: u64, key: &Key) -> bool {
+        self.keys.get(position).is_some_and(|entry| {
+            entry.fingerprint == fingerprint && entry.key.as_ref() == Some(key)
+        })
     }
 
-    fn get_mut(&mut self, key: &Key) -> Option<&mut Property> {
-        let position = self.position(key)?;
-        self.entries[position]
-            .own
-            .as_mut()
-            .map(|(_, property)| property)
-    }
-
-    fn insert(&mut self, key: Key, property: Property) {
-        match self.position(&key) {
-            Some(position) => self.entries[position].own = Some((key, property)),
-            None => {
-                let fingerprint = key_fingerprint(&key);
-                self.entries.push(Entry {
-                    fingerprint,
-                    own: Some((key, property)),
-                });
-                self.bloom |= bloom_bit(fingerprint);
-                if let Some(index) = &self.index {
-                    if (index.indexed + 1) * 2 > index.slots.len() {
-                        self.reindex();
-                    } else {
-                        self.place(self.entries.len() - 1);
-                    }
-                } else if self.entries.len() > LINEAR_PROPERTIES {
-                    self.reindex();
-                }
+    /// Adds a key at the end.
+    fn push(&mut self, entry: ShapeKey) {
+        self.bloom |= bloom_bit(entry.fingerprint);
+        self.keys.push(entry);
+        if let Some(index) = &self.index {
+            if (index.indexed + 1) * 2 > index.slots.len() {
+                self.reindex();
+            } else {
+                self.place(self.keys.len() - 1);
             }
+        } else if self.keys.len() > LINEAR_PROPERTIES {
+            self.reindex();
         }
     }
 
-    /// Adds a slot's position to the table.
+    /// Adds a key's position to the table.
     fn place(&mut self, position: usize) {
-        let fingerprint = self.entries[position].fingerprint;
+        let fingerprint = self.keys[position].fingerprint;
         let Some(index) = &mut self.index else {
             return;
         };
@@ -294,10 +327,10 @@ impl Properties {
         index.indexed += 1;
     }
 
-    /// Builds the table for the live slots, or drops it for few slots.
+    /// Builds the table for the live keys, or drops it for few keys.
     fn reindex(&mut self) {
-        let live = self.entries.len() - self.removed as usize;
-        if self.entries.len() <= LINEAR_PROPERTIES {
+        let live = self.keys.len() - self.removed as usize;
+        if self.keys.len() <= LINEAR_PROPERTIES {
             self.index = None;
             return;
         }
@@ -305,10 +338,172 @@ impl Properties {
             slots: alloc::vec![0; (live * 4).next_power_of_two()],
             indexed: 0,
         }));
-        for position in 0..self.entries.len() {
-            if self.entries[position].fingerprint != 0 {
+        for position in 0..self.keys.len() {
+            if self.keys[position].fingerprint != 0 {
                 self.place(position);
             }
+        }
+    }
+
+    /// The shared shape that follows this shared one with `entry` last.
+    fn follow(self: &Rc<Shape>, entry: ShapeKey) -> Rc<Shape> {
+        let shared = self
+            .shared
+            .as_ref()
+            .expect("only shared shapes are followed");
+        let fingerprint = entry.fingerprint;
+        let same = |next: &Shape| {
+            next.keys.last().is_some_and(|last| {
+                last.key == entry.key
+                    && last.enumerable == entry.enumerable
+                    && last.configurable == entry.configurable
+            })
+        };
+        let mut transitions = shared.transitions.borrow_mut();
+        let start = transitions.partition_point(|(known, _)| *known < fingerprint);
+        for (known, next) in &transitions[start..] {
+            if *known != fingerprint {
+                break;
+            }
+            if let Some(next) = next.upgrade()
+                && same(&next)
+            {
+                return next;
+            }
+        }
+        let mut next = Shape {
+            shared: Some(Shared {
+                transitions: RefCell::new(Vec::new()),
+                pruned: core::cell::Cell::new(0),
+                parent: Some(self.clone()),
+            }),
+            ..self.own()
+        };
+        next.push(entry);
+        let next = Rc::new(next);
+        transitions.insert(start, (fingerprint, Rc::downgrade(&next)));
+        if transitions.len() >= 2 * shared.pruned.get().max(8) {
+            transitions.retain(|(_, next)| next.strong_count() > 0);
+            shared.pruned.set(transitions.len());
+        }
+        next
+    }
+}
+
+/// The empty shared shape objects start from, for the thread that collects
+/// garbage; objects of other threads keep shapes of their own.
+#[cfg(not(test))]
+fn root_shape() -> Option<Rc<Shape>> {
+    struct Root(core::cell::UnsafeCell<Option<Rc<Shape>>>);
+    // SAFETY: only the collecting thread uses the root, below.
+    unsafe impl Sync for Root {}
+    static ROOT: Root = Root(core::cell::UnsafeCell::new(None));
+    if !crate::gc::on_collecting_thread() {
+        return None;
+    }
+    // SAFETY: this is the collecting thread, the only one that uses the
+    // root, and nothing borrows it across this call.
+    let root = unsafe { &mut *ROOT.0.get() };
+    Some(
+        root.get_or_insert_with(|| Rc::new(Shape::empty(true)))
+            .clone(),
+    )
+}
+
+#[cfg(test)]
+fn root_shape() -> Option<Rc<Shape>> {
+    std::thread_local! {
+        static ROOT: Rc<Shape> = Rc::new(Shape::empty(true));
+    }
+    Some(ROOT.with(Rc::clone))
+}
+
+impl Properties {
+    /// Room for `count` properties without growing.
+    fn with_capacity(count: usize) -> Properties {
+        Properties {
+            shape: None,
+            slots: Vec::with_capacity(count),
+        }
+    }
+
+    fn position(&self, key: &Key) -> Option<usize> {
+        self.shape.as_ref()?.position(key)
+    }
+
+    /// Whether most keys the object lacks are refused by its bloom: the
+    /// bit of `fingerprint` is unset.
+    fn lacks(&self, fingerprint: u64) -> bool {
+        self.shape
+            .as_ref()
+            .is_none_or(|shape| shape.bloom & bloom_bit(fingerprint) == 0)
+    }
+
+    /// The property at a position [`Properties::position`] gave.
+    fn property_at(&self, position: usize) -> Property {
+        let entry = &self.shape.as_ref().expect("a position has a shape").keys[position];
+        Property {
+            slot: self.slots[position].clone(),
+            enumerable: entry.enumerable,
+            configurable: entry.configurable,
+        }
+    }
+
+    fn get(&self, key: &Key) -> Option<Property> {
+        let position = self.position(key)?;
+        Some(self.property_at(position))
+    }
+
+    fn slot_mut(&mut self, key: &Key) -> Option<&mut Slot> {
+        let position = self.position(key)?;
+        self.slots.get_mut(position)
+    }
+
+    /// The shape for this object alone to change.
+    fn own_shape(&mut self) -> &mut Shape {
+        let shape = self
+            .shape
+            .get_or_insert_with(|| Rc::new(Shape::empty(false)));
+        if shape.shared.is_some() || Rc::get_mut(shape).is_none() {
+            *shape = Rc::new(shape.own());
+        }
+        Rc::get_mut(shape).expect("an object's own shape is not shared")
+    }
+
+    fn insert(&mut self, key: Key, property: Property) {
+        let Property {
+            slot,
+            enumerable,
+            configurable,
+        } = property;
+        if let Some(position) = self.position(&key) {
+            self.slots[position] = slot;
+            let entry = &self.shape.as_ref().expect("a position has a shape").keys[position];
+            if entry.enumerable != enumerable || entry.configurable != configurable {
+                let entry = &mut self.own_shape().keys[position];
+                entry.enumerable = enumerable;
+                entry.configurable = configurable;
+            }
+            return;
+        }
+        let entry = ShapeKey {
+            fingerprint: key_fingerprint(&key),
+            key: Some(key),
+            enumerable,
+            configurable,
+        };
+        self.slots.push(slot);
+        let sharable = !matches!(entry.key, Some(Key::Index(_)));
+        let shared = match &self.shape {
+            None if sharable => root_shape(),
+            Some(shape) if sharable && shape.shared.is_some() && shape.keys.len() < SHARED_KEYS => {
+                Some(shape.clone())
+            }
+            _ => None,
+        };
+        match shared {
+            Some(shape) => self.shape = Some(shape.follow(entry)),
+            None => self.own_shape().push(entry),
         }
     }
 
@@ -316,43 +511,69 @@ impl Properties {
         let Some(position) = self.position(key) else {
             return;
         };
-        // The table keeps the slot's entry, which no longer matches.
-        self.entries[position] = Entry {
+        // The table keeps the key's entry, which no longer matches.
+        let shape = self.own_shape();
+        shape.keys[position] = ShapeKey {
             fingerprint: 0,
-            own: None,
+            key: None,
+            enumerable: false,
+            configurable: false,
         };
-        self.removed += 1;
-        if self.removed as usize * 2 > self.entries.len() {
-            self.entries.retain(|entry| entry.own.is_some());
-            self.bloom = self
-                .entries
+        shape.removed += 1;
+        let compact = shape.removed as usize * 2 > shape.keys.len();
+        let removed = core::mem::replace(
+            &mut self.slots[position],
+            Slot::Data {
+                value: Value::Undefined,
+                writable: false,
+            },
+        );
+        if compact {
+            let shape = Rc::get_mut(self.shape.as_mut().expect("removal leaves a shape"))
+                .expect("an object's own shape is not shared");
+            let mut kept = 0;
+            for position in 0..shape.keys.len() {
+                if shape.keys[position].key.is_some() {
+                    shape.keys.swap(kept, position);
+                    self.slots.swap(kept, position);
+                    kept += 1;
+                }
+            }
+            shape.keys.truncate(kept);
+            self.slots.truncate(kept);
+            shape.bloom = shape
+                .keys
                 .iter()
                 .fold(0, |bloom, entry| bloom | bloom_bit(entry.fingerprint));
-            self.removed = 0;
-            self.reindex();
+            shape.removed = 0;
+            shape.reindex();
         }
+        drop(removed);
     }
 
     fn keys(&self) -> impl Iterator<Item = &Key> {
         self.iter().map(|(key, _)| key)
     }
 
-    /// The keys and properties, in creation order.
-    fn iter(&self) -> impl Iterator<Item = &(Key, Property)> {
-        self.entries.iter().filter_map(|entry| entry.own.as_ref())
+    /// The keys and their slots, in creation order.
+    fn iter(&self) -> impl Iterator<Item = (&Key, &Slot)> {
+        self.shape
+            .iter()
+            .flat_map(|shape| shape.keys.iter())
+            .zip(&self.slots)
+            .filter_map(|(entry, slot)| entry.key.as_ref().map(|key| (key, slot)))
     }
 
-    /// The key and property at `slot` if its key's fingerprint is
-    /// `fingerprint`, as an inline cache checks a remembered slot.
-    fn at(&self, slot: usize, fingerprint: u64) -> Option<&(Key, Property)> {
-        self.entries
-            .get(slot)
-            .filter(|entry| entry.fingerprint == fingerprint)
-            .and_then(|entry| entry.own.as_ref())
+    /// Whether the key at `position` is `key`, whose fingerprint is
+    /// `fingerprint`, as an inline cache checks a remembered position.
+    fn holds_at(&self, position: usize, fingerprint: u64, key: &Key) -> bool {
+        self.shape
+            .as_ref()
+            .is_some_and(|shape| shape.matches(position, fingerprint, key))
     }
 
-    fn into_owned(self) -> impl Iterator<Item = (Key, Property)> {
-        self.entries.into_iter().filter_map(|entry| entry.own)
+    fn into_slots(self) -> Vec<Slot> {
+        self.slots
     }
 }
 
@@ -570,8 +791,7 @@ impl ObjectData {
         if let Some(prototype) = &self.prototype {
             visit(Target::Object(&prototype.0));
         }
-        let property = |property: &Property, visit: &mut dyn FnMut(Target<'_>)| match &property.slot
-        {
+        let slot = |slot: &Slot, visit: &mut dyn FnMut(Target<'_>)| match slot {
             Slot::Data { value, .. } => {
                 if let Some(target) = Target::of(value) {
                     visit(target);
@@ -583,11 +803,12 @@ impl ObjectData {
                 }
             }
         };
-        for (_, own) in self.properties.iter() {
-            property(own, visit);
+        // A removed key's slot holds `undefined`.
+        for own in &self.properties.slots {
+            slot(own, visit);
         }
         for (_, own) in self.private() {
-            property(own, visit);
+            slot(&own.slot, visit);
         }
         for binding in self
             .rare
@@ -659,7 +880,7 @@ impl ObjectData {
                     .map_or_else(|| "symbol".into(), ToString::to_string)
             ),
         };
-        let holds = |property: &Property| match &property.slot {
+        let holds = |slot: &Slot| match slot {
             Slot::Data { value, .. } => leads(value),
             Slot::Accessor { get, set } => [get, set].into_iter().flatten().any(to_object),
         };
@@ -669,7 +890,7 @@ impl ObjectData {
             }
         }
         for (key, own) in self.private() {
-            if holds(own) {
+            if holds(&own.slot) {
                 let _ = key;
                 return Some("#private".into());
             }
@@ -713,7 +934,7 @@ impl ObjectData {
         let name_of = |data: &ObjectData| match data
             .properties
             .get(&Key::name("name"))
-            .map(|property| &property.slot)
+            .map(|property| property.slot)
         {
             Some(Slot::Data {
                 value: Value::String(name),
@@ -777,11 +998,11 @@ impl ObjectData {
             private,
         } = self.rare.take().map(|rare| *rare).unwrap_or_default();
         let held = properties
-            .into_owned()
-            .map(|(_, property)| property)
-            .chain(private.into_iter().map(|(_, property)| property));
-        for property in held {
-            match property.slot {
+            .into_slots()
+            .into_iter()
+            .chain(private.into_iter().map(|(_, property)| property.slot));
+        for slot in held {
+            match slot {
                 Slot::Data { value, .. } => dropped.push(value),
                 Slot::Accessor { get, set } => {
                     dropped.extend([get, set].into_iter().flatten().map(Value::Object));
@@ -1103,9 +1324,8 @@ impl Object {
         let at = |data: &ObjectData, slot: usize| -> Option<Property> {
             let properties = &data.properties;
             properties
-                .at(slot, fingerprint)
-                .filter(|(candidate, _)| candidate == key)
-                .map(|(_, property)| property.clone())
+                .holds_at(slot, fingerprint, key)
+                .then(|| properties.property_at(slot))
         };
         let places = cache.get();
         // Where the cache says.
@@ -1127,7 +1347,7 @@ impl Object {
                     }
                 }
                 // The key may be on this object, where the cache missed it.
-                if here || data.properties.bloom & bloom_bit(fingerprint) != 0 {
+                if here || !data.properties.lacks(fingerprint) {
                     break;
                 }
                 data.prototype.clone()
@@ -1152,12 +1372,7 @@ impl Object {
                         Rc::as_ptr(&current.0) as usize
                     };
                     cache.set(holder, position);
-                    return data.properties.entries[position]
-                        .own
-                        .as_ref()
-                        .map_or(Cached::Unknown, |(_, property)| {
-                            Cached::Found(property.clone())
-                        });
+                    return Cached::Found(data.properties.property_at(position));
                 }
                 data.prototype.clone()
             };
@@ -1191,7 +1406,7 @@ impl Object {
             return OwnLookup::Exotic;
         }
         match data.properties.get(key) {
-            Some(property) => OwnLookup::Found(property.clone()),
+            Some(property) => OwnLookup::Found(property),
             None => OwnLookup::Missing(data.prototype.clone()),
         }
     }
@@ -1233,7 +1448,7 @@ impl Object {
                 _ => {}
             }
         }
-        let mut property = data.properties.get(key).cloned()?;
+        let mut property = data.properties.get(key)?;
         if let Key::Index(index) = key
             && let Some(binding) = data.mapped(*index)
             && let Slot::Data { value, .. } = &mut property.slot
@@ -1362,11 +1577,7 @@ impl Object {
         let cached = cache.and_then(|cache| {
             let fingerprint = key_fingerprint(key);
             cache.get().into_iter().find_map(|(holder, slot)| {
-                (holder == 0
-                    && properties
-                        .at(slot, fingerprint)
-                        .is_some_and(|(candidate, _)| candidate == key))
-                .then_some(slot)
+                (holder == 0 && properties.holds_at(slot, fingerprint, key)).then_some(slot)
             })
         });
         let position = match cached {
@@ -1379,15 +1590,11 @@ impl Object {
                 position
             }
         };
-        let entry = position.and_then(|position| properties.entries[position].own.as_mut());
-        let old = match entry.map(|(_, property)| property) {
-            Some(Property {
-                slot:
-                    Slot::Data {
-                        value: slot,
-                        writable: true,
-                    },
-                ..
+        let entry = position.and_then(|position| properties.slots.get_mut(position));
+        let old = match entry {
+            Some(Slot::Data {
+                value: slot,
+                writable: true,
             }) => core::mem::replace(slot, value),
             _ => return Err(value),
         };
@@ -1435,14 +1642,10 @@ impl Object {
                 }
             }
         }
-        match properties.get_mut(key) {
-            Some(Property {
-                slot:
-                    Slot::Data {
-                        value: slot,
-                        writable,
-                    },
-                ..
+        match properties.slot_mut(key) {
+            Some(Slot::Data {
+                value: slot,
+                writable,
             }) if *writable => {
                 *slot = value.clone();
                 if let Some(binding) = mapped {
