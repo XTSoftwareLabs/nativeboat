@@ -81,8 +81,10 @@ jobs:
           if ($LASTEXITCODE) { throw "npm ci failed" }
           npm run compile
           if ($LASTEXITCODE) { throw "compile failed" }
-          # Downloads Electron and the built-in extensions VS Code fetches.
-          cmd /c "scripts\code.bat --version"
+          # Downloads Electron and the built-in extensions VS Code fetches, as
+          # scripts\code.bat does before it starts Electron.
+          node build/lib/preLaunch.ts
+          if ($LASTEXITCODE) { throw "preLaunch failed" }
           Get-ChildItem .build\electron -Filter *.exe | Select-Object Name, Length
           7z a -tzip -mx1 "$env:ROOT\vscode-electron.zip" * -xr!.git | Select-Object -Last 3
       - uses: actions/upload-artifact@v4
