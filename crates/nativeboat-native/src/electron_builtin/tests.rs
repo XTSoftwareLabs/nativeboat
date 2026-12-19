@@ -955,6 +955,82 @@ fn background_colors_accept_electrons_hex_forms() {
 }
 
 #[test]
+fn hidden_title_bars_drop_the_frame_and_overlays_show_caption_buttons() {
+    let _host_lock = crate::app_host::lock_host_tests();
+    let mut realm = Realm::new();
+    let exports = module(&mut realm);
+    let constructor = property(&mut realm, &exports, "BrowserWindow");
+    let make = |realm: &mut Realm, overlay: Option<Value>| {
+        let options = realm.object();
+        options.define(Key::name("show"), Property::data(Value::Boolean(false)));
+        options.define(
+            Key::name("titleBarStyle"),
+            Property::data(Value::str("hidden")),
+        );
+        if let Some(overlay) = overlay {
+            options.define(Key::name("titleBarOverlay"), Property::data(overlay));
+        }
+        let window = ops::construct(realm, &constructor, &[Value::Object(options)]).unwrap();
+        let raw = realm.electron_windows.last().unwrap().0;
+        (window, crate::app_host::Window::from_raw(raw))
+    };
+    let overlay = realm.object();
+    overlay.define(Key::name("color"), Property::data(Value::str("#191a1b")));
+    overlay.define(
+        Key::name("symbolColor"),
+        Property::data(Value::str("rgb(140, 140, 140)")),
+    );
+    overlay.define(Key::name("height"), Property::data(Value::Number(34.0)));
+    let (with, native) = make(&mut realm, Some(Value::Object(overlay)));
+    assert!(!crate::app_host::has_frame(native));
+    let update = realm.object();
+    update.define(Key::name("height"), Property::data(Value::Number(29.0)));
+    invoke(
+        &mut realm,
+        &with,
+        "setTitleBarOverlay",
+        &[Value::Object(update)],
+    );
+    invoke(&mut realm, &with, "destroy", &[]);
+
+    let (without, native) = make(&mut realm, None);
+    assert!(!crate::app_host::has_frame(native));
+    let method = property(
+        &mut realm,
+        without.as_object().unwrap(),
+        "setTitleBarOverlay",
+    );
+    assert!(
+        ops::call(
+            &mut realm,
+            &method,
+            without.clone(),
+            &[Value::Boolean(true)]
+        )
+        .is_err()
+    );
+    invoke(&mut realm, &without, "destroy", &[]);
+}
+
+#[test]
+fn overlay_colors_are_css_colors() {
+    use crate::electron_window::css_color;
+    assert_eq!(css_color("#123"), Some([0x11, 0x22, 0x33, 255]));
+    assert_eq!(css_color("#1234"), Some([0x11, 0x22, 0x33, 0x44]));
+    assert_eq!(css_color("#a0b1c2"), Some([0xa0, 0xb1, 0xc2, 255]));
+    assert_eq!(css_color("#a0b1c280"), Some([0xa0, 0xb1, 0xc2, 0x80]));
+    assert_eq!(css_color(" rgb(12, 13, 14) "), Some([12, 13, 14, 255]));
+    assert_eq!(css_color("RGBA(1,2,300,0.5)"), Some([1, 2, 255, 128]));
+    assert_eq!(css_color("rgb(10% 20% 30% / 50%)"), Some([26, 51, 77, 128]));
+    assert_eq!(css_color("transparent"), Some([0; 4]));
+    assert_eq!(css_color("#12"), None);
+    assert_eq!(css_color("rgb(1, 2)"), None);
+    assert_eq!(css_color("rgb(a, 2, 3)"), None);
+    assert_eq!(css_color("rgba(1, 2, 3, x)"), None);
+    assert_eq!(css_color("hsl(1, 2%, 3%)"), None);
+}
+
+#[test]
 fn browser_window_call_without_new_throws() {
     let mut realm = Realm::new();
     let exports = module(&mut realm);

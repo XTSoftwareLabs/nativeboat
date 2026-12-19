@@ -164,6 +164,9 @@ pub struct WindowOptions<'a> {
     pub always_on_top: bool,
     /// Whether the window has no taskbar button.
     pub skip_taskbar: bool,
+    /// The caption buttons a frameless window shows over its top right
+    /// corner, as Electron's `titleBarOverlay`.
+    pub title_bar_overlay: Option<super::TitleBarOverlay>,
 }
 
 impl<'a> WindowOptions<'a> {
@@ -185,6 +188,7 @@ impl<'a> WindowOptions<'a> {
             transparent: false,
             always_on_top: false,
             skip_taskbar: false,
+            title_bar_overlay: None,
         }
     }
 }
@@ -272,6 +276,14 @@ pub(super) fn slot(window: Hwnd) -> Option<usize> {
     let slot = HOST_WINDOWS.get(pending)?;
     slot.store(raw, Ordering::Release);
     Some(pending)
+}
+
+/// The color behind a window's page, as red, green and blue.
+pub(super) fn background(window: Hwnd) -> [u8; 3] {
+    frame(window).map_or([255; 3], |frame| {
+        let color = frame.background.load(Ordering::Acquire);
+        [color as u8, (color >> 8) as u8, (color >> 16) as u8]
+    })
 }
 
 pub(super) fn frame(window: Hwnd) -> Option<&'static Frame> {
@@ -819,6 +831,7 @@ pub fn set_full_screen(window: Window, full: bool) -> bool {
             frame.saved_styles[0].store(style, Ordering::Release);
             frame.saved_styles[1].store(extended, Ordering::Release);
             frame.full_screen.store(true, Ordering::Release);
+            super::caption::set_full_screen(hwnd, true);
             SetWindowLongPtrW(
                 hwnd,
                 GWL_STYLE,
@@ -839,6 +852,7 @@ pub fn set_full_screen(window: Window, full: bool) -> bool {
             );
         } else {
             frame.full_screen.store(false, Ordering::Release);
+            super::caption::set_full_screen(hwnd, false);
             let [style, extended] =
                 [0, 1].map(|index| frame.saved_styles[index].load(Ordering::Acquire));
             SetWindowLongPtrW(hwnd, GWL_STYLE, style as isize);
@@ -920,6 +934,9 @@ fn hit_test(window: Hwnd, lparam: isize) -> isize {
         if code != HTCLIENT {
             return code;
         }
+    }
+    if let Some(code) = super::caption::hit_test(window, point.x, point.y) {
+        return code;
     }
     let scale = dpi_scale(dpi);
     let (x, y) = (

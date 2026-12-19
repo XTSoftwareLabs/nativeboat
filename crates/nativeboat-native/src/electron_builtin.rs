@@ -1805,6 +1805,14 @@ fn window_options<'a>(
     window.transparent = flag("transparent", false)?;
     window.always_on_top = flag("alwaysOnTop", false)?;
     window.skip_taskbar = flag("skipTaskbar", false)?;
+    // Windows hide the title bar of the other styles with the frame.
+    let style = ops::get_named(realm, options, "titleBarStyle")?;
+    let styled = matches!(&style, Value::String(style) if style.to_rust_lossy() != "default");
+    if styled {
+        window.frame = false;
+        let overlay = ops::get_named(realm, options, "titleBarOverlay")?;
+        window.title_bar_overlay = crate::electron_window::title_bar_overlay(realm, &overlay)?;
+    }
     if let Value::String(color) = ops::get_named(realm, options, "backgroundColor")?
         && let Some(color) = hex_color(&color.to_rust_lossy())
     {

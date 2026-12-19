@@ -1668,6 +1668,7 @@ native_sources!(
     "date_builtin.rs",
     "dom_binding.rs",
     "app_host.rs",
+    "app_host/caption.rs",
     "app_host/frame.rs",
     "app_host/menu_draw.rs",
     "app_host/menu_frame.rs",
