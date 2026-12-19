@@ -532,6 +532,28 @@ impl CoverWalk {
     }
 }
 
+/// Which layers that descendants hand back a box paints among its own: a
+/// stacking context all of them; a box that only clips those up to zero,
+/// leaving the ones above to the enclosing context; a positioned box that
+/// is neither, those at zero.
+#[derive(Clone, Copy)]
+enum Keeps {
+    All,
+    UpToZero,
+    Zero,
+}
+
+impl Keeps {
+    fn keeps(self, layer: &Layer) -> bool {
+        layer.auto
+            || match self {
+                Keeps::All => true,
+                Keeps::UpToZero => layer.z <= 0,
+                Keeps::Zero => layer.z == 0,
+            }
+    }
+}
+
 /// Paints a box's outline, outside its border box by `outline-offset`.
 fn outline(style: &ComputedStyle, rect: Rect, radii: Radii, visible: bool, surface: &mut Surface) {
     let width = style.outline_width.0;
@@ -1470,8 +1492,26 @@ impl Painter<'_> {
         let positive = layers.split_off(layers.partition_point(|layer| layer.z < 0));
         let mut negative = layers;
         // The layers at zero and above paint after the content; boxes among
-        // them that make no stacking context hand back negative layers.
-        negative.extend(self.layers(positive, (painted.clip, outer), contains_fixed, surface));
+        // them that make no stacking context hand back negative layers, and
+        // those above zero that this box, too, leaves to the enclosing
+        // stacking context.
+        let keeps = if context {
+            Keeps::All
+        } else if stacks {
+            Keeps::UpToZero
+        } else {
+            Keeps::Zero
+        };
+        let handed = self.layers(
+            positive,
+            (painted.clip, outer),
+            contains_fixed,
+            keeps,
+            surface,
+        );
+        let (above, below): (Vec<_>, Vec<_>) = handed.into_iter().partition(|layer| layer.z > 0);
+        negative.extend(below);
+        escaped.extend(above);
         if stacks {
             self.paint_beneath(
                 negative,
@@ -1518,7 +1558,7 @@ impl Painter<'_> {
         negative.sort_by_key(|layer| layer.z);
         let items = surface.items.len();
         let hits = self.scene.hits.len();
-        let deeper = self.layers(negative, clips, contains_fixed, surface);
+        let deeper = self.layers(negative, clips, contains_fixed, Keeps::All, surface);
         debug_assert!(deeper.is_empty());
         let beneath: Vec<DisplayItem> = surface.items.drain(items..).collect();
         surface.items.splice(mark.0..mark.0, beneath);
@@ -1591,11 +1631,12 @@ impl Painter<'_> {
         layers: Vec<Layer>,
         (clip, outer): (Option<(Rect, Radii)>, Option<usize>),
         contains_fixed: bool,
+        keeps: Keeps,
         surface: &mut Surface,
     ) -> Vec<Layer> {
-        let mut negative = Vec::new();
+        let mut handed = Vec::new();
         if layers.is_empty() {
-            return negative;
+            return handed;
         }
         if let Some((rect, radii)) = clip {
             surface.items.push(DisplayItem::PushClip { rect, radii });
@@ -1631,9 +1672,13 @@ impl Painter<'_> {
             }
             for escaped in self.context(layer, surface) {
                 // Negative ones paint beneath the content painted already,
-                // where the stacking context puts them.
-                if escaped.z < 0 {
-                    negative.push(escaped);
+                // where the stacking context puts them; those the box
+                // painting these layers does not keep go on to its own
+                // enclosing context, as a menu with a `z-index` deep in
+                // boxes that only clip or position paints over the boxes
+                // after them all.
+                if escaped.z < 0 || !keeps.keeps(&escaped) {
+                    handed.push(escaped);
                     continue;
                 }
                 let at = pending.partition_point(|layer| layer.z <= escaped.z);
@@ -1647,7 +1692,7 @@ impl Painter<'_> {
         if clip.is_some() {
             surface.items.push(DisplayItem::PopClip);
         }
-        negative
+        handed
     }
 
     /// Paints a box and its in-flow content.
@@ -3054,7 +3099,7 @@ impl Painter<'_> {
         layers.sort_by_key(|layer| layer.z);
         let positive = layers.split_off(layers.partition_point(|layer| layer.z < 0));
         let mut negative = layers;
-        negative.extend(self.layers(positive, (None, inner_clip), false, &mut child));
+        negative.extend(self.layers(positive, (None, inner_clip), false, Keeps::All, &mut child));
         self.paint_beneath(negative, mark, (None, inner_clip), false, &mut child);
         shadows_over_children(&mut child);
         surface.children.push(child);

@@ -4049,3 +4049,41 @@ fn generated_boxes_paint_their_outlines() {
         Some((Rect::new(0.0, 0.0, 100.0, 20.0), RED, Corner::round(4.0)))
     );
 }
+
+#[test]
+fn layers_above_zero_leave_every_box_that_makes_no_stacking_context() {
+    // VS Code's suggest widget, deep in editor columns that clip or are only
+    // positioned, paints over the auxiliary bar beside them.
+    let page = render(
+        "<div class=row>\
+           <div class=column><div class=clip><div class=place><div class=clip>\
+             <div id=menu></div>\
+           </div></div></div></div>\
+           <div class=column id=aside></div>\
+         </div>",
+        "body{margin:0} .row{position:relative;width:200px;height:100px}\
+         .column{position:absolute;top:0;width:100px;height:100px}\
+         #aside{left:100px;background:blue}\
+         .clip{position:relative;overflow:hidden;width:100px;height:100px}\
+         .place{position:relative}\
+         #menu{position:fixed;left:50px;top:10px;width:100px;height:20px;z-index:40;background:red}",
+    );
+    assert_eq!(page.hit(120.0, 20.0).as_deref(), Some("menu"));
+    assert_eq!(page.hit(120.0, 50.0).as_deref(), Some("aside"));
+    // A stacking context still keeps them.
+    let page = render(
+        "<div class=row>\
+           <div class=column style='z-index:0'><div class=clip><div class=place>\
+             <div id=menu></div>\
+           </div></div></div>\
+           <div class=column id=aside></div>\
+         </div>",
+        "body{margin:0} .row{position:relative;width:200px;height:100px}\
+         .column{position:absolute;top:0;width:100px;height:100px}\
+         #aside{left:100px;background:blue}\
+         .clip{position:relative;overflow:hidden;width:100px;height:100px}\
+         .place{position:relative}\
+         #menu{position:fixed;left:50px;top:10px;width:100px;height:20px;z-index:40;background:red}",
+    );
+    assert_eq!(page.hit(120.0, 20.0).as_deref(), Some("aside"));
+}
