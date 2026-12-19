@@ -10,6 +10,10 @@
 # the application thread's keyboard state while the key is posted),
 # `type:TEXT` (key presses, or characters the layout lacks), `move:X,Y`, `click:X,Y`, `rclick:X,Y` and
 # `dclick:X,Y` (client pixels) and `shot:NAME` (saves shot-NAME.png).
+# `eval:NAME=EXPRESSION` evaluates script in the page through the DevTools
+# protocol of an application started with --remote-debugging-port (CDP_PORT,
+# 9333 by default), such as Electron, and saves the value in eval-NAME.txt;
+# `eval64:NAME=BASE64` takes the script in base64, for scripts with `;`.
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$OutputDirectory,
@@ -170,6 +174,45 @@ if ($Arguments.Count) { $start.ArgumentList = $Arguments }
 $process = Start-Process @start
 Start-Sleep -Milliseconds ([int]($WaitSeconds * 1000))
 $process.Refresh()
+# Evaluates script in the application's first page (the workbench, when
+# there is one) and saves its value, or why there is none.
+function Invoke-Page([string]$Name, [string]$Expression) {
+    $file = Join-Path $OutputDirectory "eval-$Name.txt"
+    try {
+        $port = if ($env:CDP_PORT) { [int]$env:CDP_PORT } else { 9333 }
+        $pages = @(Invoke-RestMethod "http://127.0.0.1:$port/json" | Where-Object { $_.type -eq 'page' })
+        $page = @($pages | Where-Object { $_.url -like '*workbench*' }) + $pages | Select-Object -First 1
+        $socket = [System.Net.WebSockets.ClientWebSocket]::new()
+        $none = [Threading.CancellationToken]::None
+        $socket.ConnectAsync([Uri]$page.webSocketDebuggerUrl, $none).Wait()
+        $request = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $Expression; returnByValue = $true; awaitPromise = $true } } |
+            ConvertTo-Json -Depth 5 -Compress
+        $bytes = [Text.Encoding]::UTF8.GetBytes($request)
+        $socket.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $none).Wait()
+        $buffer = [byte[]]::new(1MB)
+        do {
+            $stream = [IO.MemoryStream]::new()
+            do {
+                $received = $socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), $none).Result
+                $stream.Write($buffer, 0, $received.Count)
+            } while (-not $received.EndOfMessage)
+            $reply = [Text.Encoding]::UTF8.GetString($stream.ToArray()) | ConvertFrom-Json -Depth 64
+        } while ($reply.id -ne 1)
+        $socket.Dispose()
+        $text = if ($reply.result.exceptionDetails) {
+            'exception: ' + ($reply.result.exceptionDetails | ConvertTo-Json -Depth 8 -Compress)
+        } elseif ($reply.result.result.value -is [string]) {
+            $reply.result.result.value
+        } else {
+            $reply.result.result.value | ConvertTo-Json -Depth 32
+        }
+        Set-Content $file $text
+        "eval ${Name}: $($text.Length) characters"
+    } catch {
+        Set-Content $file "failed: $_"
+        "eval ${Name} failed: $_"
+    }
+}
 foreach ($step in $Steps | Where-Object { $_ }) {
     if ($process.HasExited) { break }
     $kind, $value = $step -split ':', 2
@@ -188,6 +231,11 @@ foreach ($step in $Steps | Where-Object { $_ }) {
             [Snapshot]::Mouse($handle, $kind.Trim(), [int]$x, [int]$y)
         }
         'shot' { "shot $($value.Trim()): $(Save-Window $handle (Join-Path $OutputDirectory "shot-$($value.Trim()).png"))" }
+        { $_ -in 'eval', 'eval64' } {
+            $name, $script = $value -split '=', 2
+            if ($kind.Trim() -eq 'eval64') { $script = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script)) }
+            Invoke-Page $name.Trim() $script
+        }
         default { throw "Unknown step '$step'" }
     }
     $process.Refresh()
