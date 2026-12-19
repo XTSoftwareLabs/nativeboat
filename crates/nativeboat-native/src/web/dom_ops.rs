@@ -634,6 +634,13 @@ pub(super) const OPERATIONS: &[(&str, DomOp)] = &[
             None => dom.borrow().focused(),
         }))
     }),
+    // Moves the hover to the element now under a still pointer, or off the
+    // page.
+    ("hover", |dom, realm, args| {
+        let target = optional_node(realm, dom, args, 0)?;
+        dom.borrow_mut().set_hovered(target);
+        unit()
+    }),
     // The document a page showing it made current, while it handles input
     // or renders.
     ("currentDocument", |dom, _, _| {

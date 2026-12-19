@@ -532,6 +532,29 @@ impl CoverWalk {
     }
 }
 
+/// Paints a box's outline, outside its border box by `outline-offset`.
+fn outline(style: &ComputedStyle, rect: Rect, radii: Radii, visible: bool, surface: &mut Surface) {
+    let width = style.outline_width.0;
+    if visible
+        && width > 0.0
+        && !matches!(style.outline_style, BorderStyle::None | BorderStyle::Hidden)
+    {
+        let grow = width + style.outline_offset.0;
+        surface.items.push(DisplayItem::Border {
+            rect: Rect::new(
+                rect.x - grow,
+                rect.y - grow,
+                rect.width + 2.0 * grow,
+                rect.height + 2.0 * grow,
+            ),
+            widths: [width; 4],
+            colors: [style.outline_color.0.unwrap_or(style.color); 4],
+            styles: [style.outline_style; 4],
+            radii,
+        });
+    }
+}
+
 /// Whether a transform only moves what it maps.
 fn translates_only(transform: [f32; 6]) -> bool {
     let near = |value: f32, expected: f32| (value - expected).abs() < 1e-6;
@@ -806,6 +829,17 @@ fn lcd_backdrop(
         .into_iter()
         .filter(|node| layout.boxes.contains_key(node))
         .rfind(fringes)
+}
+
+/// Paints items in an opacity group unless they are opaque.
+fn fade(opacity: f32, items: &mut Vec<DisplayItem>, paint: impl FnOnce(&mut Vec<DisplayItem>)) {
+    if opacity < 1.0 {
+        items.push(DisplayItem::PushOpacity(opacity));
+    }
+    paint(items);
+    if opacity < 1.0 {
+        items.push(DisplayItem::PopOpacity);
+    }
 }
 
 /// Whether a style makes a stacking context.
@@ -1660,6 +1694,9 @@ impl Painter<'_> {
             for (index, run) in own {
                 self.text(index, run, node, *frame, surface);
             }
+            // Outlines too, as notebook cells outline their editors with a
+            // `::before` box.
+            outline(style, rect, radii, visible, surface);
             return painted;
         }
         if let Some(kind) = crate::native_control(self.dom, node, Some(style)) {
@@ -1882,25 +1919,7 @@ impl Painter<'_> {
         {
             self.resizer(layer, surface);
         }
-        let outline = style.outline_width.0;
-        if visible
-            && outline > 0.0
-            && !matches!(style.outline_style, BorderStyle::None | BorderStyle::Hidden)
-        {
-            let grow = outline + style.outline_offset.0;
-            surface.items.push(DisplayItem::Border {
-                rect: Rect::new(
-                    rect.x - grow,
-                    rect.y - grow,
-                    rect.width + 2.0 * grow,
-                    rect.height + 2.0 * grow,
-                ),
-                widths: [outline; 4],
-                colors: [style.outline_color.0.unwrap_or(style.color); 4],
-                styles: [style.outline_style; 4],
-                radii,
-            });
-        }
+        outline(style, rect, radii, visible, surface);
         painted
     }
 
@@ -2396,6 +2415,10 @@ impl Painter<'_> {
             crate::tree::fixed(&padding.bottom),
             crate::tree::fixed(&padding.left),
         ];
+        let opacity = self.inline_opacity(part.node);
+        if opacity <= 0.0 {
+            return;
+        }
         let rect = frame.local(part.rect);
         let mut radii = radii(style, rect);
         if !part.start {
@@ -2424,7 +2447,22 @@ impl Painter<'_> {
             },
             frame,
         };
-        self.decorations(&layer, rect, radii, &mut surface.items);
+        fade(opacity, &mut surface.items, |items| {
+            self.decorations(&layer, rect, radii, items);
+        });
+    }
+
+    /// The opacity of the inline elements around an element that have no
+    /// box of their own, up to the first that does: no layer applies it.
+    fn inline_opacity(&self, element: NodeId) -> f32 {
+        core::iter::successors(Some(element), |element| {
+            self.dom.flat_parent_element(*element)
+        })
+        .take_while(|element| !self.layout.boxes.contains_key(element))
+        .filter_map(|element| self.styles.get(element))
+        .filter(|style| style.display != Display::Contents)
+        .map(|style| style.opacity.clamp(0.0, 1.0))
+        .product()
     }
 
     fn text(
@@ -2474,7 +2512,19 @@ impl Painter<'_> {
             return;
         }
         self.scene.texts.push(placed);
-        self.run_items(index, run, (rect, frame.grayscale || frame.no_lcd), surface);
+        // Inline elements and generated content fade their text, which
+        // still takes the pointer when transparent, as in Chromium.
+        let opacity = run.opacity * self.inline_opacity(run.element);
+        if opacity > 0.0 {
+            let grayscale = frame.grayscale || frame.no_lcd;
+            if opacity < 1.0 {
+                surface.items.push(DisplayItem::PushOpacity(opacity));
+            }
+            self.run_items(index, run, (rect, grayscale), surface);
+            if opacity < 1.0 {
+                surface.items.push(DisplayItem::PopOpacity);
+            }
+        }
         if pointer {
             self.scene.hits.push(frame.hit(rect, run.element));
         }

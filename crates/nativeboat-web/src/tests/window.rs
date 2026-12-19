@@ -318,6 +318,8 @@ fn geometry_focus_and_observers() {
         const loads = []; const made = new Image(4, 2); eq([made.width, made.height], [4, 2], 'image constructor'); made.onload = () => loads.push('load'); made.onerror = () => loads.push('error');
         made.src = 'logo.png'; const missing = new Image(); missing.addEventListener('error', () => loads.push('missing')); missing.setAttribute('src', 'none.png'); missing.setAttribute('alt', 'a');
         const unset = new Image(); eq([unset.naturalWidth, unset.width], [0, 0], 'no source'); globalThis.loads = loads;
+        // A cleared source's error is dropped once a new source is set.
+        const reused = new Image(); reused.src = ''; reused.addEventListener('error', () => loads.push('stale'), { once: true }); reused.addEventListener('load', () => loads.push('reused')); reused.src = 'logo.png';
         const records = []; const observer = new MutationObserver((list, self) => { records.push(...list.map((record) => record.type + ':' + (record.attributeName || '') + ':' + (record.oldValue || '') + ':' + record.addedNodes.length)); assert(self === observer, 'self'); });
         observer.observe(ids('#a'), { childList: true, attributeOldValue: true, subtree: true, characterDataOldValue: true, attributeFilter: ['title'] });
         ids('#b').title = 'one'; ids('#b').title = 'two'; ids('#b').className = 'ignored'; ids('#a').appendChild(document.createElement('em')); ids('#b').firstChild.data = 'changed';
@@ -345,9 +347,10 @@ fn geometry_focus_and_observers() {
         r#"
         eq(keptRecords, ['kept'], 'kept by its target');
         eq(mutationRecords, ['attributes:title:two:0'], 'delivered'); mutations.disconnect(); ids('#b').title = 'four';
-        assert(decoded, 'decoded'); eq(loads.sort(), ['load', 'missing'], 'image events');
+        assert(decoded, 'decoded'); eq(loads.sort(), ['load', 'missing', 'reused'], 'image events');
         web.frame(); eq(resizes, [1], 'resize observed'); web.resize(); web.frame(); eq(resizes, [1], 'unchanged size');
         assert(!web.hasFrames(), 'no check due'); ids('#b').title = 'five'; assert(web.hasFrames(), 'changes are checked'); web.frame(); eq(resizes, [1], 'changed nothing');
+        web.rendered(); assert(web.hasFrames(), 'a new rendering is checked'); web.frame(); eq(resizes, [1], 'rendered the same sizes');
         resizer.disconnect();
         const failing = new ResizeObserver(() => { throw new Error('resize failed'); }); failing.observe(ids('#a')); web.frame();
         globalThis.failingResize = failing;

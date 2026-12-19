@@ -333,6 +333,7 @@ impl DocumentPage {
     /// system's clipboard scripts then use.
     pub fn attach_window(&self, window: nativeboat_win32::WindowId) {
         self.window.set(Some(window));
+        nativeboat_win32::set_font_scope(window, self.measurer.font_scope());
     }
 
     /// Keeps the page's `localStorage` in a file, which later runs of the
@@ -697,6 +698,8 @@ impl DocumentPage {
     /// Loads the fonts the `@font-face` rules of style sheets declare: for
     /// each face, its first source that loads.
     fn load_fonts(&self, sheets: &[Rc<nativeboat_css::Stylesheet>]) {
+        // The faces are the document's own, as its text measures with them.
+        let _scope = nativeboat_win32::FontScope::enter(self.measurer.font_scope());
         fn faces<'a>(
             rules: &'a [nativeboat_css::Rule],
             found: &mut Vec<&'a [nativeboat_css::parser::Declaration]>,
@@ -890,12 +893,19 @@ impl DocumentPage {
         let areas = rendered
             .scene
             .painted_areas(nativeboat_ir::Rect::new(0.0, 0.0, width, height))?;
-        Some(
-            areas
-                .into_iter()
-                .map(|area| (area.x, area.y, area.width, area.height))
-                .collect(),
-        )
+        let mut areas: Vec<_> = areas
+            .into_iter()
+            .map(|area| (area.x, area.y, area.width, area.height))
+            .collect();
+        // The window's scrollbars show over a transparent canvas too.
+        let (across, down) = self.scrollbar_room.get();
+        if down > 0.0 {
+            areas.push((width - down, 0.0, down, height));
+        }
+        if across > 0.0 {
+            areas.push((0.0, height - across, width - down, across));
+        }
+        Some(areas)
     }
 
     /// Sets whether the window shows what lies behind it where the page

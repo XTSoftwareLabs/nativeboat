@@ -1029,6 +1029,7 @@ fn leaf_and_inline_measurement() {
             symbol: None,
             level: 0,
             overridden: false,
+            opacity: 1.0,
         }],
         text_align: TextAlign::Start,
         direction: nativeboat_css::types::Direction::Ltr,

@@ -235,6 +235,41 @@ fn fills_clip_and_opacity() {
 }
 
 #[test]
+fn fills_far_larger_than_the_clip_paint_what_shows() {
+    // Monaco's editor layers are 16777216 pixels square, past what GDI+
+    // draws; what shows of them, in the clip, is painted.
+    let huge = 16_777_216.0;
+    let canvas = Canvas::new(40, 40);
+    paint(
+        canvas.dc,
+        &[
+            DisplayItem::PushClip {
+                rect: Rect::new(5.0, 5.0, 10.0, 10.0),
+                radii: NONE,
+            },
+            fill(Rect::new(5.0, 5.0, huge, huge), RED),
+            DisplayItem::PopClip,
+            DisplayItem::PushTransform([0.5, 0.0, 0.0, 0.5, 20.0, 20.0]),
+            DisplayItem::Fill {
+                rect: Rect::new(-huge, 0.0, 2.0 * huge, huge),
+                color: BLUE,
+                radii: [Corner::round(4.0); 4],
+            },
+            DisplayItem::PopTransform,
+        ],
+        1.0,
+        (0.0, 0.0),
+    );
+    assert_eq!(canvas.pixel(10, 10), (255, 0, 0));
+    assert_eq!(canvas.pixel(16, 16), WHITE);
+    assert_eq!(canvas.pixel(2, 30), (0, 0, 255));
+    assert_eq!(canvas.pixel(38, 38), (0, 0, 255));
+    assert_eq!(canvas.pixel(2, 18), WHITE);
+    // Nothing spills past the fills.
+    assert_eq!(canvas.pixel(0, 0), WHITE);
+}
+
+#[test]
 fn group_opacity_does_not_accumulate_where_descendants_overlap() {
     let canvas = Canvas::new(40, 40);
     paint(
@@ -1353,6 +1388,30 @@ fn vector_image_transforms_are_placed_in_the_image_box() {
         ),
         DisplayItem::PopTransform
     );
+    // Gradients keep their stops; stretched twice as much across, a
+    // diagonal turns towards the vertical.
+    let stops = vec![(Color::rgb(255, 0, 0), 0.0), (Color::rgb(0, 0, 255), 1.0)];
+    let DisplayItem::Gradient {
+        rect,
+        angle,
+        stops: kept,
+        ..
+    } = placed(
+        &DisplayItem::Gradient {
+            rect: Rect::new(1.0, 2.0, 4.0, 2.0),
+            angle: 45.0,
+            stops: stops.clone(),
+            radii: [Corner::SQUARE; 4],
+        },
+        Rect::new(5.0, 6.0, 64.0, 16.0),
+        (16.0, 8.0),
+    )
+    else {
+        panic!("a gradient");
+    };
+    assert_eq!(rect, Rect::new(9.0, 10.0, 16.0, 4.0));
+    assert_eq!((angle * 100.0).round(), 2657.0);
+    assert_eq!(kept, stops);
 }
 
 #[test]

@@ -127,6 +127,8 @@ pub(crate) struct WindowData {
     /// Whether the keyboard focus was last in this window, one of its
     /// controls or a window inside it, as [`Event::FocusWithin`] told.
     pub focus_within: Option<bool>,
+    /// The document whose `@font-face` faces the window's text uses.
+    pub font_scope: u64,
     ime: ime::State,
 }
 
@@ -472,6 +474,7 @@ fn register(hwnd: HWND, min_size: Option<(f32, f32)>, max_size: Option<(f32, f32
                 caret_on: true,
                 transparent: is_marked_transparent(hwnd),
                 focus_within: None,
+                font_scope: 0,
                 ime: ime::State::default(),
             },
         );
@@ -1077,6 +1080,27 @@ pub fn set_client_size(window: WindowId, width: f32, height: f32) {
     }
 }
 
+/// Makes the window's text use the `@font-face` faces of the document
+/// `scope` names, as [`crate::FontScope`] does: those of the page it shows.
+pub fn set_font_scope(window: WindowId, scope: u64) {
+    STATE.with_borrow_mut(|state| {
+        if let Some(data) = state.windows.get_mut(&window) {
+            data.font_scope = scope;
+        }
+    });
+}
+
+/// The document whose faces a window's text uses.
+pub(crate) fn font_scope(window: WindowId) -> crate::fonts::FontScope {
+    // A message sent while the state changes keeps the scope it came in.
+    let scope = STATE.with(|state| {
+        state.try_borrow().map_or(0, |state| {
+            state.windows.get(&window).map_or(0, |data| data.font_scope)
+        })
+    });
+    crate::fonts::FontScope::enter(scope)
+}
+
 /// Sets the mouse cursor shown over painted content.
 pub fn set_cursor(window: WindowId, cursor: Cursor) {
     STATE.with_borrow_mut(|state| {
@@ -1096,6 +1120,7 @@ pub fn focus_control(window: WindowId, control: u64) {
 
 /// Applies changes computed by [`nativeboat_ir::diff`] to a window.
 pub fn apply(window: WindowId, changes: &[Change]) {
+    let _scope = font_scope(window);
     let tracing = crate::trace::painting();
     for change in changes {
         if tracing {
@@ -2751,6 +2776,8 @@ fn handle(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> Option<LRESULT> {
+    // What the window paints and measures uses its page's fonts.
+    let _scope = font_scope(window);
     if id == 0
         && let Some(result) = ime::handle(window, hwnd, message, wparam, lparam)
     {
