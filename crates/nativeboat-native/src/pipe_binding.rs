@@ -10,6 +10,10 @@
 //! writes and waits for clients are overlapped requests that a handle's
 //! cancel event ends when it closes. A pipe closes with the last of its
 //! handle and pending requests.
+//!
+//! Named pipes have no half-close, so a shutdown closes the pipe once its
+//! writes are done, as libuv's: at once when nothing reads it, else after
+//! the other end closes or [`EOF_WAIT_MS`] pass, ending its own stream.
 
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -51,6 +55,9 @@ const WAIT_OBJECT_0: u32 = 0;
 const INFINITE: u32 = u32::MAX;
 /// How long a client waits for a busy pipe, as libuv's 30 seconds.
 const BUSY_WAIT_MS: u32 = 30_000;
+/// How long a shut down pipe that is read waits for the other end to close,
+/// as libuv's end-of-file timer.
+const EOF_WAIT_MS: u32 = 50;
 /// The pipe's buffers and the most one read takes, as libuv's 64 KiB.
 const BUFFER_SIZE: u32 = 64 * 1024;
 
@@ -422,6 +429,12 @@ struct HandleState {
     shared: Option<Arc<Shared>>,
     referenced: Rc<Cell<bool>>,
     reading: bool,
+    /// Writes not yet done, which a shutdown waits for.
+    writes: usize,
+    shutting: bool,
+    /// Whether a shutdown closed the pipe and its reader has yet to see the
+    /// end of the stream.
+    ended: bool,
 }
 
 type State = Rc<RefCell<HandleState>>;
@@ -492,6 +505,9 @@ fn new_state(shared: Arc<Shared>) -> State {
         shared: Some(shared),
         referenced: Rc::new(Cell::new(true)),
         reading: false,
+        writes: 0,
+        shutting: false,
+        ended: false,
     }))
 }
 
@@ -562,33 +578,58 @@ fn connection_object(realm: &Realm, shared: Arc<Shared>) -> Object {
             return Ok(Value::Undefined);
         };
         let referenced = writer.borrow().referenced.clone();
-        realm
-            .submit_io_with_ref(
-                move || write(&shared, &bytes),
-                referenced,
-                move |realm, outcome| {
-                    let error = match outcome {
-                        Outcome::Done(()) | Outcome::Cancelled => Value::Null,
-                        Outcome::Failed(error) => pipe_error(
-                            realm,
-                            &Failure {
-                                error,
-                                syscall: "write",
-                            },
-                            None,
-                            false,
-                        ),
-                    };
-                    ops::call(realm, &callback, Value::Undefined, &[error])?;
-                    Ok(())
-                },
-            )
-            .map_err(|_| queue_error(realm))?;
+        writer.borrow_mut().writes += 1;
+        let state = writer.clone();
+        let submitted = realm.submit_io_with_ref(
+            move || write(&shared, &bytes),
+            referenced,
+            move |realm, outcome| {
+                let error = match outcome {
+                    Outcome::Done(()) | Outcome::Cancelled => Value::Null,
+                    Outcome::Failed(error) => pipe_error(
+                        realm,
+                        &Failure {
+                            error,
+                            syscall: "write",
+                        },
+                        None,
+                        false,
+                    ),
+                };
+                let finished = {
+                    let mut current = state.borrow_mut();
+                    current.writes -= 1;
+                    current.shutting && current.writes == 0
+                };
+                ops::call(realm, &callback, Value::Undefined, &[error])?;
+                if finished {
+                    finish_shutdown(realm, &state)?;
+                }
+                Ok(())
+            },
+        );
+        if submitted.is_err() {
+            writer.borrow_mut().writes -= 1;
+            return Err(queue_error(realm));
+        }
         Ok(Value::Undefined)
     });
-    // libuv's pipe shutdown waits for the writes, which complete in order;
-    // the other end sees the end of the stream when this one closes.
-    for name in ["shutdown", "setNoDelay", "setKeepAlive"] {
+    let shutter = state.clone();
+    define_function(realm, &handle, "shutdown", 0, move |realm, _| {
+        let pending = {
+            let mut current = shutter.borrow_mut();
+            if current.shutting {
+                return Ok(Value::Undefined);
+            }
+            current.shutting = true;
+            current.writes
+        };
+        if pending == 0 {
+            finish_shutdown(realm, &shutter)?;
+        }
+        Ok(Value::Undefined)
+    });
+    for name in ["setNoDelay", "setKeepAlive"] {
         define_function(realm, &handle, name, 0, |_, _| Ok(Value::Undefined));
     }
     for name in ["localAddress", "remoteAddress"] {
@@ -597,9 +638,65 @@ fn connection_object(realm: &Realm, shared: Arc<Shared>) -> Object {
     handle
 }
 
+/// Ends a shutdown whose writes are done. A pipe that is not read closes at
+/// once, so the other end sees the end of the stream; a read one first
+/// waits for the other end to close, or for [`EOF_WAIT_MS`].
+fn finish_shutdown(realm: &mut Realm, state: &State) -> Result<(), Thrown> {
+    let (shared, referenced) = {
+        let current = state.borrow();
+        let Some(shared) = current.shared.clone() else {
+            return Ok(());
+        };
+        if !current.reading {
+            drop(current);
+            close_after_shutdown(state);
+            return Ok(());
+        }
+        (shared, current.referenced.clone())
+    };
+    let waiting = state.clone();
+    realm
+        .submit_io_with_ref(
+            move || {
+                // SAFETY: the event is open while `shared` lives.
+                unsafe { WaitForSingleObject(shared.cancel.0, EOF_WAIT_MS) };
+            },
+            referenced,
+            move |_, ()| {
+                close_after_shutdown(&waiting);
+                Ok(())
+            },
+        )
+        .map_err(|_| queue_error(realm))
+}
+
+/// Closes a shut down pipe unless its handle closed already. A pending read
+/// ends, and its reader sees the end of the stream.
+fn close_after_shutdown(state: &State) {
+    let mut current = state.borrow_mut();
+    let Some(shared) = current.shared.take() else {
+        return;
+    };
+    current.ended = true;
+    // SAFETY: the event is open while `shared` lives; no write is pending.
+    unsafe { SetEvent(shared.cancel.0) };
+}
+
 fn queue_read(realm: &mut Realm, state: State, callback: Value) -> Result<(), Thrown> {
     let Some(shared) = state.borrow().shared.clone() else {
-        state.borrow_mut().reading = false;
+        let ended = {
+            let mut current = state.borrow_mut();
+            current.reading = false;
+            core::mem::take(&mut current.ended)
+        };
+        if ended {
+            ops::call(
+                realm,
+                &callback,
+                Value::Undefined,
+                &[Value::Null, Value::Null],
+            )?;
+        }
         return Ok(());
     };
     let referenced = state.borrow().referenced.clone();
@@ -609,6 +706,9 @@ fn queue_read(realm: &mut Realm, state: State, callback: Value) -> Result<(), Th
             referenced,
             move |realm, outcome| {
                 let (error, chunk) = match outcome {
+                    Outcome::Cancelled if core::mem::take(&mut state.borrow_mut().ended) => {
+                        (Value::Null, Value::Null)
+                    }
                     Outcome::Cancelled => return Ok(()),
                     Outcome::Done(bytes) if bytes.is_empty() => (Value::Null, Value::Null),
                     Outcome::Done(bytes) => (
