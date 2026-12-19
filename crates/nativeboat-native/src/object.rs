@@ -199,22 +199,16 @@ struct Shape {
 /// What a shared shape keeps beyond its keys.
 #[derive(Debug)]
 struct Shared {
-    /// The shapes adding a key leads to.
-    transitions: RefCell<Vec<Transition>>,
+    /// The shapes adding a key leads to, by that key's fingerprint, in
+    /// order. They hold nothing once their objects are gone, not even the
+    /// key, and are dropped as their number doubles.
+    transitions: RefCell<Vec<(u64, Weak<Shape>)>>,
+    /// How many transitions were left when dead ones were last dropped.
+    pruned: core::cell::Cell<usize>,
     /// The shape this one adds its last key to: held, never read, so the
     /// next objects made alike pass through the same shapes.
     #[allow(dead_code)]
     parent: Option<Rc<Shape>>,
-}
-
-/// A key added to a shared shape, with its attributes, and the shape that
-/// follows.
-#[derive(Debug)]
-struct Transition {
-    key: Key,
-    enumerable: bool,
-    configurable: bool,
-    next: Weak<Shape>,
 }
 
 /// A key of a shape: its fingerprint, zero once removed, and attributes.
@@ -255,6 +249,7 @@ impl Shape {
             index: None,
             shared: shared.then(|| Shared {
                 transitions: RefCell::new(Vec::new()),
+                pruned: core::cell::Cell::new(0),
                 parent: None,
             }),
         }
@@ -356,38 +351,41 @@ impl Shape {
             .shared
             .as_ref()
             .expect("only shared shapes are followed");
-        let key = entry.key.as_ref().expect("an added key is present");
-        let known = shared.transitions.borrow().iter().find_map(|transition| {
-            (transition.key == *key
-                && transition.enumerable == entry.enumerable
-                && transition.configurable == entry.configurable)
-                .then(|| transition.next.upgrade())
-                .flatten()
-        });
-        if let Some(next) = known {
-            return next;
-        }
-        let transition = Transition {
-            key: key.clone(),
-            enumerable: entry.enumerable,
-            configurable: entry.configurable,
-            next: Weak::new(),
+        let fingerprint = entry.fingerprint;
+        let same = |next: &Shape| {
+            next.keys.last().is_some_and(|last| {
+                last.key == entry.key
+                    && last.enumerable == entry.enumerable
+                    && last.configurable == entry.configurable
+            })
         };
+        let mut transitions = shared.transitions.borrow_mut();
+        let start = transitions.partition_point(|(known, _)| *known < fingerprint);
+        for (known, next) in &transitions[start..] {
+            if *known != fingerprint {
+                break;
+            }
+            if let Some(next) = next.upgrade()
+                && same(&next)
+            {
+                return next;
+            }
+        }
         let mut next = Shape {
             shared: Some(Shared {
                 transitions: RefCell::new(Vec::new()),
+                pruned: core::cell::Cell::new(0),
                 parent: Some(self.clone()),
             }),
             ..self.own()
         };
         next.push(entry);
         let next = Rc::new(next);
-        let mut transitions = shared.transitions.borrow_mut();
-        transitions.retain(|known| known.next.strong_count() > 0);
-        transitions.push(Transition {
-            next: Rc::downgrade(&next),
-            ..transition
-        });
+        transitions.insert(start, (fingerprint, Rc::downgrade(&next)));
+        if transitions.len() >= 2 * shared.pruned.get().max(8) {
+            transitions.retain(|(_, next)| next.strong_count() > 0);
+            shared.pruned.set(transitions.len());
+        }
         next
     }
 }

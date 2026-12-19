@@ -718,6 +718,13 @@ fn objects_made_alike_share_their_shape() {
     assert!(!third.own_property(&Key::name("pos")).unwrap().enumerable);
     assert_eq!(number(third.own_property(&Key::name("pos"))), Some(3.0));
     assert_eq!(keys(&first), ["kind", "pos"]);
+    // A shape gone with its objects keeps nothing of its keys.
+    let symbol = crate::Symbol::new(None);
+    let weak = symbol.downgrade();
+    let keyed = made();
+    keyed.define(Key::Symbol(symbol), data(0.0));
+    drop(keyed);
+    assert!(weak.upgrade().is_none());
     // Many keys make a shape of the object's own.
     let map = Object::new(None, Kind::Ordinary);
     for index in 0..40 {
