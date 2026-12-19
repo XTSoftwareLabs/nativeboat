@@ -312,6 +312,33 @@ fn user_drag_decides_what_dragging_drags() {
 }
 
 #[test]
+fn elements_that_are_not_rendered_take_no_focus() {
+    let mut page = fixture(
+        "<div id=gone><input id=inside></div><input id=hidden><input id=shown><div id=host></div>",
+    );
+    let gone = node(&mut page, "#gone");
+    let hidden = node(&mut page, "#hidden");
+    // The fake page computes what the elements' styles set.
+    for (id, name, value) in [(gone, "display", "none"), (hidden, "visibility", "hidden")] {
+        page.page
+            .styles
+            .borrow_mut()
+            .insert(id, vec![(name.to_owned(), value.to_owned())]);
+    }
+    page.check(
+        r#"
+        const shown = document.querySelector('#shown');
+        shown.focus(); eq(document.activeElement, shown, 'rendered');
+        document.querySelector('#inside').focus(); eq(document.activeElement, shown, 'inside display: none');
+        document.querySelector('#hidden').focus(); eq(document.activeElement, shown, 'hidden');
+        const root = document.querySelector('#host').attachShadow({ mode: 'open' }); root.innerHTML = '<input id=deep>';
+        root.querySelector('#deep').focus(); assert(document.activeElement !== shown, 'in a shadow tree');
+        shown.focus(); eq(document.activeElement, shown, 'already focused');
+        "#,
+    );
+}
+
+#[test]
 fn transfer_item_order_live_files_and_removed_item_references() {
     let mut page = fixture("<div></div>");
     page.check(r#"
