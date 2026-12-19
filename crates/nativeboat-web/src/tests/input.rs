@@ -334,6 +334,10 @@ fn elements_that_are_not_rendered_take_no_focus() {
         const root = document.querySelector('#host').attachShadow({ mode: 'open' }); root.innerHTML = '<input id=deep>';
         root.querySelector('#deep').focus(); assert(document.activeElement !== shown, 'in a shadow tree');
         shown.focus(); eq(document.activeElement, shown, 'already focused');
+        const wrapper = document.createElement('div'); wrapper.innerHTML = '<textarea></textarea>';
+        wrapper.firstChild.focus(); eq(document.activeElement, shown, 'outside the document');
+        document.body.append(wrapper); wrapper.firstChild.focus();
+        eq(document.activeElement, wrapper.firstChild, 'once attached');
         "#,
     );
 }
