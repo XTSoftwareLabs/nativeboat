@@ -796,6 +796,46 @@ fn removed_classes_take_their_generated_content_away() {
 }
 
 #[test]
+fn focused_tabindex_boxes_show_their_focus_outline() {
+    fn borders(surface: &Surface, found: &mut Vec<String>) {
+        for item in &surface.items {
+            if let DisplayItem::Border { rect, colors, .. } = item {
+                found.push(format!("{rect:?} {:?}", colors[0]));
+            }
+        }
+        for child in &surface.children {
+            borders(child, found);
+        }
+    }
+    let css = ".wb [tabindex=\"0\"]:focus { outline-width: 1px; outline-style: solid; outline-offset: -1px; outline-color: rgb(0, 0, 255) } #panel { overflow: hidden; height: 80px } .box { height: 50px; line-height: 22px; padding-left: 20px }";
+    let mut fixture = fixture(
+        "<div class=wb><div id=panel><div id=old class=box>No problems</div></div></div>",
+        css,
+        &[],
+    );
+    fixture.renderer.render();
+    let mut before = Vec::new();
+    borders(&fixture.renderer.tree().root, &mut before);
+    fixture.eval("old.style.display = 'block'; old.setAttribute('tabIndex', '0'); old.focus(); 0");
+    assert_eq!(
+        fixture.eval("String(document.activeElement === old)"),
+        "true"
+    );
+    fixture.renderer.render();
+    let mut after = Vec::new();
+    borders(&fixture.renderer.tree().root, &mut after);
+    assert!(
+        after.len() > before.len(),
+        "existing: {before:?} -> {after:?}"
+    );
+    fixture.eval("const made = document.createElement('div'); made.className = 'box'; panel.appendChild(made); made.setAttribute('tabIndex', '0'); made.focus(); 0");
+    fixture.renderer.render();
+    let mut made = Vec::new();
+    borders(&fixture.renderer.tree().root, &mut made);
+    assert!(made.len() == after.len(), "created: {after:?} -> {made:?}");
+}
+
+#[test]
 fn drawn_selects_ask_for_their_options() {
     let mut fixture = fixture(
         "<select id=s class=s><option>one</option><option selected> two  words </option></select>\
