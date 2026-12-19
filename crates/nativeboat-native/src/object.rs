@@ -166,21 +166,35 @@ fn key_fingerprint(key: &Key) -> u64 {
     }
 }
 
-/// Own properties in creation order, with removal tombstones compacted lazily.
+/// Own properties in creation order, with removal tombstones compacted
+/// lazily. Every object has one, so it keeps what few objects need, the
+/// table for many properties, behind a box.
 #[derive(Debug, Default)]
 struct Properties {
-    entries: Vec<Option<(Key, Property)>>,
-    /// Each slot's key fingerprint; zero for a removed slot.
-    fingerprints: Vec<u64>,
-    /// Once there are more slots than a scan suits: an open-addressing
-    /// table of slot positions plus one (zero is empty), by fingerprint.
-    index: Option<Vec<u32>>,
-    /// The table's occupied entries, including ones for removed slots.
-    indexed: usize,
-    removed: usize,
+    entries: Vec<Entry>,
+    /// Once there are more slots than a scan suits.
+    index: Option<alloc::boxed::Box<Index>>,
+    removed: u32,
     /// A bit for each slot's fingerprint, so most keys an object lacks,
     /// as in lookups along prototype chains, are refused without a search.
     bloom: u64,
+}
+
+/// A property slot: its key's fingerprint, zero once removed, and its key
+/// and property.
+#[derive(Debug)]
+struct Entry {
+    fingerprint: u64,
+    own: Option<(Key, Property)>,
+}
+
+/// An open-addressing table of slot positions plus one (zero is empty), by
+/// fingerprint.
+#[derive(Debug)]
+struct Index {
+    slots: Vec<u32>,
+    /// The occupied entries, including ones for removed slots.
+    indexed: usize,
 }
 
 /// A fingerprint's bit in [`Properties::bloom`].
@@ -193,7 +207,6 @@ impl Properties {
     fn with_capacity(count: usize) -> Properties {
         Properties {
             entries: Vec::with_capacity(count),
-            fingerprints: Vec::with_capacity(count),
             ..Properties::default()
         }
     }
@@ -204,18 +217,20 @@ impl Properties {
             return None;
         }
         let matches = |position: usize| {
-            self.fingerprints[position] == fingerprint
-                && self.entries[position]
+            let entry = &self.entries[position];
+            entry.fingerprint == fingerprint
+                && entry
+                    .own
                     .as_ref()
                     .is_some_and(|(candidate, _)| candidate == key)
         };
         match &self.index {
-            None => (0..self.fingerprints.len()).find(|position| matches(*position)),
+            None => (0..self.entries.len()).find(|position| matches(*position)),
             Some(index) => {
-                let mask = index.len() - 1;
+                let mask = index.slots.len() - 1;
                 let mut slot = (fingerprint >> 7) as usize & mask;
                 loop {
-                    match index[slot] {
+                    match index.slots[slot] {
                         0 => return None,
                         stored if matches(stored as usize - 1) => return Some(stored as usize - 1),
                         _ => slot = (slot + 1) & mask,
@@ -228,6 +243,7 @@ impl Properties {
     fn get(&self, key: &Key) -> Option<&Property> {
         let position = self.position(key)?;
         self.entries[position]
+            .own
             .as_ref()
             .map(|(_, property)| property)
     }
@@ -235,20 +251,23 @@ impl Properties {
     fn get_mut(&mut self, key: &Key) -> Option<&mut Property> {
         let position = self.position(key)?;
         self.entries[position]
+            .own
             .as_mut()
             .map(|(_, property)| property)
     }
 
     fn insert(&mut self, key: Key, property: Property) {
         match self.position(&key) {
-            Some(position) => self.entries[position] = Some((key, property)),
+            Some(position) => self.entries[position].own = Some((key, property)),
             None => {
                 let fingerprint = key_fingerprint(&key);
-                self.entries.push(Some((key, property)));
-                self.fingerprints.push(fingerprint);
+                self.entries.push(Entry {
+                    fingerprint,
+                    own: Some((key, property)),
+                });
                 self.bloom |= bloom_bit(fingerprint);
-                if self.index.is_some() {
-                    if (self.indexed + 1) * 2 > self.index.as_ref().map_or(0, Vec::len) {
+                if let Some(index) = &self.index {
+                    if (index.indexed + 1) * 2 > index.slots.len() {
                         self.reindex();
                     } else {
                         self.place(self.entries.len() - 1);
@@ -262,30 +281,32 @@ impl Properties {
 
     /// Adds a slot's position to the table.
     fn place(&mut self, position: usize) {
-        let fingerprint = self.fingerprints[position];
+        let fingerprint = self.entries[position].fingerprint;
         let Some(index) = &mut self.index else {
             return;
         };
-        let mask = index.len() - 1;
+        let mask = index.slots.len() - 1;
         let mut slot = (fingerprint >> 7) as usize & mask;
-        while index[slot] != 0 {
+        while index.slots[slot] != 0 {
             slot = (slot + 1) & mask;
         }
-        index[slot] = position as u32 + 1;
-        self.indexed += 1;
+        index.slots[slot] = position as u32 + 1;
+        index.indexed += 1;
     }
 
     /// Builds the table for the live slots, or drops it for few slots.
     fn reindex(&mut self) {
-        self.indexed = 0;
-        let live = self.entries.len() - self.removed;
+        let live = self.entries.len() - self.removed as usize;
         if self.entries.len() <= LINEAR_PROPERTIES {
             self.index = None;
             return;
         }
-        self.index = Some(alloc::vec![0; (live * 4).next_power_of_two()]);
+        self.index = Some(alloc::boxed::Box::new(Index {
+            slots: alloc::vec![0; (live * 4).next_power_of_two()],
+            indexed: 0,
+        }));
         for position in 0..self.entries.len() {
-            if self.fingerprints[position] != 0 {
+            if self.entries[position].fingerprint != 0 {
                 self.place(position);
             }
         }
@@ -296,23 +317,42 @@ impl Properties {
             return;
         };
         // The table keeps the slot's entry, which no longer matches.
-        self.entries[position] = None;
-        self.fingerprints[position] = 0;
+        self.entries[position] = Entry {
+            fingerprint: 0,
+            own: None,
+        };
         self.removed += 1;
-        if self.removed * 2 > self.entries.len() {
-            self.entries.retain(Option::is_some);
-            self.fingerprints.retain(|fingerprint| *fingerprint != 0);
+        if self.removed as usize * 2 > self.entries.len() {
+            self.entries.retain(|entry| entry.own.is_some());
             self.bloom = self
-                .fingerprints
+                .entries
                 .iter()
-                .fold(0, |bloom, fingerprint| bloom | bloom_bit(*fingerprint));
+                .fold(0, |bloom, entry| bloom | bloom_bit(entry.fingerprint));
             self.removed = 0;
             self.reindex();
         }
     }
 
     fn keys(&self) -> impl Iterator<Item = &Key> {
-        self.entries.iter().flatten().map(|(key, _)| key)
+        self.iter().map(|(key, _)| key)
+    }
+
+    /// The keys and properties, in creation order.
+    fn iter(&self) -> impl Iterator<Item = &(Key, Property)> {
+        self.entries.iter().filter_map(|entry| entry.own.as_ref())
+    }
+
+    /// The key and property at `slot` if its key's fingerprint is
+    /// `fingerprint`, as an inline cache checks a remembered slot.
+    fn at(&self, slot: usize, fingerprint: u64) -> Option<&(Key, Property)> {
+        self.entries
+            .get(slot)
+            .filter(|entry| entry.fingerprint == fingerprint)
+            .and_then(|entry| entry.own.as_ref())
+    }
+
+    fn into_owned(self) -> impl Iterator<Item = (Key, Property)> {
+        self.entries.into_iter().filter_map(|entry| entry.own)
     }
 }
 
@@ -462,13 +502,20 @@ pub struct ObjectData {
     /// Native behavior.
     pub kind: Kind,
     properties: Properties,
+    /// What few objects have, kept apart so that the others stay small.
+    rare: Option<alloc::boxed::Box<Rare>>,
+    /// What a compiled function's closure captured, for the cycle collector.
+    captured: Option<alloc::boxed::Box<[crate::gc::Edge]>>,
+}
+
+/// What few objects have.
+#[derive(Debug, Default)]
+struct Rare {
     /// Sloppy arguments indices linked to their formal parameter bindings.
     mapped_arguments: HashMap<u32, Binding>,
     /// Private class elements, keyed by their class's private names. They are
     /// invisible to property operations and reflection.
     private: Vec<(Symbol, Property)>,
-    /// What a compiled function's closure captured, for the cycle collector.
-    captured: Option<alloc::boxed::Box<[crate::gc::Edge]>>,
 }
 
 /// How many objects are alive, as `NATIVEBOAT_TRACE_MEMORY` reports.
@@ -486,6 +533,34 @@ impl Drop for ObjectData {
 }
 
 impl ObjectData {
+    fn rare_mut(&mut self) -> &mut Rare {
+        self.rare.get_or_insert_with(Default::default)
+    }
+
+    fn private(&self) -> &[(Symbol, Property)] {
+        self.rare
+            .as_ref()
+            .map(|rare| rare.private.as_slice())
+            .unwrap_or(&[])
+    }
+
+    fn has_mapped_arguments(&self) -> bool {
+        self.rare
+            .as_ref()
+            .is_some_and(|rare| !rare.mapped_arguments.is_empty())
+    }
+
+    /// The parameter binding a mapped arguments index is linked to.
+    fn mapped(&self, index: u32) -> Option<&Binding> {
+        self.rare.as_ref()?.mapped_arguments.get(&index)
+    }
+
+    fn unmap(&mut self, index: u32) {
+        if let Some(rare) = &mut self.rare {
+            rare.mapped_arguments.remove(&index);
+        }
+    }
+
     /// Calls `visit` with each reference the object holds that the cycle
     /// collector follows, each once: its prototype, property values and
     /// accessors, mapped arguments' bindings, array elements and its Map
@@ -508,13 +583,17 @@ impl ObjectData {
                 }
             }
         };
-        for (_, own) in self.properties.entries.iter().flatten() {
+        for (_, own) in self.properties.iter() {
             property(own, visit);
         }
-        for (_, own) in &self.private {
+        for (_, own) in self.private() {
             property(own, visit);
         }
-        for binding in self.mapped_arguments.values() {
+        for binding in self
+            .rare
+            .iter()
+            .flat_map(|rare| rare.mapped_arguments.values())
+        {
             visit(Target::Cell(binding));
         }
         for edge in self.captured.iter().flatten() {
@@ -584,12 +663,12 @@ impl ObjectData {
             Slot::Data { value, .. } => leads(value),
             Slot::Accessor { get, set } => [get, set].into_iter().flatten().any(to_object),
         };
-        for (key, own) in self.properties.entries.iter().flatten() {
+        for (key, own) in self.properties.iter() {
             if holds(own) {
                 return Some(named(key));
             }
         }
-        for (key, own) in &self.private {
+        for (key, own) in self.private() {
             if holds(own) {
                 let _ = key;
                 return Some("#private".into());
@@ -670,9 +749,7 @@ impl ObjectData {
         });
         let keys = self
             .properties
-            .entries
             .iter()
-            .flatten()
             .filter_map(|(key, _)| match key {
                 Key::String(text) => Some(text.to_string()),
                 _ => None,
@@ -695,11 +772,12 @@ impl ObjectData {
             dropped.push(Value::Object(prototype));
         }
         let properties = core::mem::take(&mut self.properties);
-        let private = core::mem::take(&mut self.private);
+        let Rare {
+            mapped_arguments,
+            private,
+        } = self.rare.take().map(|rare| *rare).unwrap_or_default();
         let held = properties
-            .entries
-            .into_iter()
-            .flatten()
+            .into_owned()
             .map(|(_, property)| property)
             .chain(private.into_iter().map(|(_, property)| property));
         for property in held {
@@ -710,7 +788,7 @@ impl ObjectData {
                 }
             }
         }
-        self.mapped_arguments.drain().for_each(drop);
+        drop(mapped_arguments);
         self.captured = None;
         let kind = core::mem::replace(&mut self.kind, Kind::Ordinary);
         match kind {
@@ -927,8 +1005,7 @@ impl Object {
             extensible: true,
             kind,
             properties: Properties::with_capacity(properties),
-            mapped_arguments: HashMap::new(),
-            private: Vec::new(),
+            rare: None,
             captured: None,
         }));
         crate::gc::register_object(&object);
@@ -1012,7 +1089,7 @@ impl Object {
     /// lookup.
     pub(crate) fn cached_property(&self, key: &Key, cache: &crate::string::LookupCache) -> Cached {
         let ordinary = |data: &ObjectData| {
-            data.mapped_arguments.is_empty()
+            !data.has_mapped_arguments()
                 && match &data.kind {
                     Kind::Proxy(_)
                     | Kind::Environment
@@ -1025,9 +1102,8 @@ impl Object {
         let fingerprint = key_fingerprint(key);
         let at = |data: &ObjectData, slot: usize| -> Option<Property> {
             let properties = &data.properties;
-            (properties.fingerprints.get(slot) == Some(&fingerprint))
-                .then(|| properties.entries[slot].as_ref())
-                .flatten()
+            properties
+                .at(slot, fingerprint)
                 .filter(|(candidate, _)| candidate == key)
                 .map(|(_, property)| property.clone())
         };
@@ -1077,6 +1153,7 @@ impl Object {
                     };
                     cache.set(holder, position);
                     return data.properties.entries[position]
+                        .own
                         .as_ref()
                         .map_or(Cached::Unknown, |(_, property)| {
                             Cached::Found(property.clone())
@@ -1110,7 +1187,7 @@ impl Object {
             }
             _ => {}
         }
-        if !data.mapped_arguments.is_empty() {
+        if data.has_mapped_arguments() {
             return OwnLookup::Exotic;
         }
         match data.properties.get(key) {
@@ -1158,7 +1235,7 @@ impl Object {
         }
         let mut property = data.properties.get(key).cloned()?;
         if let Key::Index(index) = key
-            && let Some(binding) = data.mapped_arguments.get(index)
+            && let Some(binding) = data.mapped(*index)
             && let Slot::Data { value, .. } = &mut property.slot
         {
             *value = binding.borrow().clone().unwrap_or_default();
@@ -1169,7 +1246,10 @@ impl Object {
     /// Links an existing indexed arguments property to its formal parameter.
     pub(crate) fn map_argument(&self, index: u32, binding: Binding) {
         if self.own_property(&Key::Index(index)).is_some() {
-            self.data_mut().mapped_arguments.insert(index, binding);
+            self.data_mut()
+                .rare_mut()
+                .mapped_arguments
+                .insert(index, binding);
         }
     }
 
@@ -1252,7 +1332,7 @@ impl Object {
         }
         data.properties.remove(key);
         if let Key::Index(index) = key {
-            data.mapped_arguments.remove(index);
+            data.unmap(*index);
         }
         true
     }
@@ -1267,7 +1347,7 @@ impl Object {
         cache: Option<&crate::string::LookupCache>,
     ) -> Result<(), Value> {
         let mut data = self.data_mut();
-        let plain = data.mapped_arguments.is_empty()
+        let plain = !data.has_mapped_arguments()
             && match &data.kind {
                 Kind::Proxy(_) | Kind::Environment | Kind::TypedArray(_) | Kind::Primitive(_) => {
                     false
@@ -1283,9 +1363,8 @@ impl Object {
             let fingerprint = key_fingerprint(key);
             cache.get().into_iter().find_map(|(holder, slot)| {
                 (holder == 0
-                    && properties.fingerprints.get(slot) == Some(&fingerprint)
-                    && properties.entries[slot]
-                        .as_ref()
+                    && properties
+                        .at(slot, fingerprint)
                         .is_some_and(|(candidate, _)| candidate == key))
                 .then_some(slot)
             })
@@ -1300,7 +1379,7 @@ impl Object {
                 position
             }
         };
-        let entry = position.and_then(|position| properties.entries[position].as_mut());
+        let entry = position.and_then(|position| properties.entries[position].own.as_mut());
         let old = match entry.map(|(_, property)| property) {
             Some(Property {
                 slot:
@@ -1323,7 +1402,7 @@ impl Object {
     pub(crate) fn write_own(&self, key: &Key, value: Value) -> bool {
         let mut guard = self.data_mut();
         let mapped = match key {
-            Key::Index(index) => guard.mapped_arguments.get(index).cloned(),
+            Key::Index(index) => guard.mapped(*index).cloned(),
             _ => None,
         };
         let ObjectData {
@@ -1471,7 +1550,7 @@ impl Object {
             return true;
         }
         let mapped = match key {
-            Key::Index(index) => self.data().mapped_arguments.get(index).cloned(),
+            Key::Index(index) => self.data().mapped(*index).cloned(),
             _ => None,
         };
         let disconnect = descriptor.is_accessor() || descriptor.writable == Some(false);
@@ -1481,7 +1560,7 @@ impl Object {
                 *binding.borrow_mut() = Some(value.clone());
             }
             if disconnect && let Key::Index(index) = key {
-                self.data_mut().mapped_arguments.remove(index);
+                self.data_mut().unmap(*index);
             }
         }
         defined
@@ -1510,7 +1589,7 @@ impl Object {
     /// A private element, if present.
     pub fn private_property(&self, name: &Symbol) -> Option<Property> {
         self.data()
-            .private
+            .private()
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, property)| property.clone())
@@ -1519,9 +1598,10 @@ impl Object {
     /// Adds or replaces a private element.
     pub fn set_private(&self, name: &Symbol, property: Property) {
         let mut data = self.data_mut();
-        match data.private.iter_mut().find(|(key, _)| key == name) {
+        let private = &mut data.rare_mut().private;
+        match private.iter_mut().find(|(key, _)| key == name) {
             Some(entry) => entry.1 = property,
-            None => data.private.push((name.clone(), property)),
+            None => private.push((name.clone(), property)),
         }
     }
 
