@@ -3993,3 +3993,34 @@ fn flex_items_with_z_index_paint_above_positioned_siblings() {
     // Without a z-index, an item lies beneath the positioned box.
     assert_eq!(page.hit(50.0, 10.0).as_deref(), Some("drag"));
 }
+
+#[test]
+fn generated_boxes_paint_their_outlines() {
+    // Notebook cells outline their editors with a `::before` box, drawn
+    // inside its edge.
+    let page = render(
+        "<div id=part></div>",
+        "body{margin:0}#part{position:relative;width:100px;height:20px}\
+         #part:before{content:\"\";position:absolute;left:0;right:0;top:0;bottom:0;\
+         outline:solid 1px red;outline-offset:-1px;border-radius:4px;z-index:20}",
+    );
+    let border = page
+        .scene
+        .tree
+        .root
+        .items
+        .iter()
+        .find_map(|item| match item {
+            DisplayItem::Border {
+                rect,
+                colors,
+                radii,
+                ..
+            } => Some((*rect, colors[0], radii[0])),
+            _ => None,
+        });
+    assert_eq!(
+        border,
+        Some((Rect::new(0.0, 0.0, 100.0, 20.0), RED, Corner::round(4.0)))
+    );
+}
