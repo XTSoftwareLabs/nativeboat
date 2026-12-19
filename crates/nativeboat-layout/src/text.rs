@@ -28,6 +28,11 @@ pub trait TextMeasurer {
     fn generation(&self) -> u64 {
         0
     }
+    /// The document whose `@font-face` faces it measures with, which the
+    /// faces its document loads belong to; 0 when it measures with all.
+    fn font_scope(&self) -> u64 {
+        0
+    }
     /// How far text reaches above and below its baseline at `line-height:
     /// normal`: the ascent and the descent, each with half the line gap, of
     /// the font and of every font the text falls back to, as Chromium unites

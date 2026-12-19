@@ -99,8 +99,8 @@ pub use event_loop::{
     Waker, dispatch, quit, register_hotkey, run, set_handler, take_handler, unregister_hotkey,
 };
 pub use fonts::{
-    GdiMeasurer, LocalFont, follow_chromium, follow_locale, local_fonts, register_font,
-    register_font_face,
+    FontScope, GdiMeasurer, LocalFont, follow_chromium, follow_locale, local_fonts, new_font_scope,
+    register_font, register_font_face,
 };
 pub use menu::{
     Accelerator, MenuItem, MenuKind, edit_command, menu_modifiers, popup_menu,
@@ -121,7 +121,7 @@ pub use window::{
     create_window, destroy, focus, focus_content, focus_control, focus_frame, follow_focus, hwnd,
     is_maximized, is_minimized, is_transparent, is_visible, keyboard_input, maximize, minimize,
     move_top, place_child, restore, scale, scrollbar_room, set_child_holes, set_child_region,
-    set_client_size, set_cursor, set_size_limits, set_title, set_zoom, show, title,
+    set_client_size, set_cursor, set_font_scope, set_size_limits, set_title, set_zoom, show, title,
     type_into_control, window_ids, zoom,
 };
 

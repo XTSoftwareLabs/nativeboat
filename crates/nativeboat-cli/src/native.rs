@@ -5880,7 +5880,7 @@ fn renderer_host_source(
     );
     if has_renderer_layout {
         source.push_str(
-        "fn _nativeboat_measurer(window: usize, electron: Option<&str>) -> ::alloc::rc::Rc<::nativeboat_win32::GdiMeasurer> {\n    let _ = ::nativeboat_win32::init();\n    if electron.is_some() { ::nativeboat_win32::follow_chromium(::nativeboat_native::web::chrome_major(electron)); }\n    ::nativeboat_win32::follow_locale(&::nativeboat_native::platform::user_locale());\n    let measurer = ::nativeboat_win32::GdiMeasurer::new();\n    measurer.set_scale(::nativeboat_native::app_host::scale(::nativeboat_native::app_host::Window::from_raw(window)) as f32);\n    ::alloc::rc::Rc::new(measurer)\n}\n",
+        "fn _nativeboat_measurer(window: usize, electron: Option<&str>) -> ::alloc::rc::Rc<::nativeboat_win32::GdiMeasurer> {\n    let _ = ::nativeboat_win32::init();\n    if electron.is_some() { ::nativeboat_win32::follow_chromium(::nativeboat_native::web::chrome_major(electron)); }\n    ::nativeboat_win32::follow_locale(&::nativeboat_native::platform::user_locale());\n    let measurer = ::nativeboat_win32::GdiMeasurer::new();\n    measurer.claim_font_scope();\n    measurer.set_scale(::nativeboat_native::app_host::scale(::nativeboat_native::app_host::Window::from_raw(window)) as f32);\n    ::alloc::rc::Rc::new(measurer)\n}\n",
         );
         source.push_str(
             r#"unsafe extern "system" fn _nativeboat_paint(window: usize, dc: *mut ::core::ffi::c_void, context: *mut ::core::ffi::c_void) {
