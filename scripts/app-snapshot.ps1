@@ -180,7 +180,9 @@ function Invoke-Page([string]$Name, [string]$Expression) {
     $file = Join-Path $OutputDirectory "eval-$Name.txt"
     try {
         $port = if ($env:CDP_PORT) { [int]$env:CDP_PORT } else { 9333 }
-        $pages = @(Invoke-RestMethod "http://127.0.0.1:$port/json" | Where-Object { $_.type -eq 'page' })
+        # The targets come as one array, which the pipeline then enumerates.
+        $targets = Invoke-RestMethod "http://127.0.0.1:$port/json"
+        $pages = @($targets | Where-Object { $_.type -eq 'page' })
         $page = @($pages | Where-Object { $_.url -like '*workbench*' }) + $pages | Select-Object -First 1
         $socket = [System.Net.WebSockets.ClientWebSocket]::new()
         $none = [Threading.CancellationToken]::None
