@@ -1064,6 +1064,30 @@ fn text_fills_in_its_fill_color() {
 }
 
 #[test]
+fn layers_above_zero_leave_boxes_that_only_clip() {
+    let page = render(
+        "<div class=clip><div id=pop></div></div><div id=after></div>\
+         <div class=clip><div id=menu></div></div><div id=later></div>\
+         <div class=clip><div id=low></div></div><div id=over></div>",
+        "body{margin:0} div{width:100px} .clip{overflow:hidden;height:50px;position:relative}\
+         #pop{position:absolute;top:0;height:200px;z-index:2;background:red}\
+         #after{position:relative;height:50px;margin-top:-20px;background:blue}\
+         #menu{position:fixed;top:110px;height:100px;z-index:5;background:red}\
+         #later{position:relative;height:100px;background:blue}\
+         #low{position:absolute;top:0;height:50px;z-index:0;background:red}\
+         #over{position:relative;height:20px;margin-top:-20px;background:blue}",
+    );
+    // Above the box after the clipping one, still in its clip.
+    assert_eq!(page.hit(10.0, 40.0).as_deref(), Some("pop"));
+    assert_eq!(page.hit(10.0, 60.0).as_deref(), Some("after"));
+    // A fixed-position box leaves the clip too.
+    assert_eq!(page.hit(10.0, 180.0).as_deref(), Some("menu"));
+    // Layers at zero stay with the box, in document order.
+    let over = page.rect("over");
+    assert_eq!(page.hit(10.0, over.y + 10.0).as_deref(), Some("over"));
+}
+
+#[test]
 fn inline_elements_and_generated_content_fade_their_text() {
     let page = render(
         "<p><span id=half>Half</span> <span id=gone>Gone</span> <span id=outer><b id=inner>Both</b></span></p><div id=mark class=mark>Label</div>",
@@ -2368,7 +2392,8 @@ fn positive_layers_leave_auto_positioned_parents_for_the_enclosing_context() {
         page.hit(preview.x + 1.0, preview.y + 1.0).as_deref(),
         Some("preview")
     );
-    // A clip keeps its descendants, which it cuts.
+    // A clip cuts its descendants but makes no stacking context: they
+    // still paint after the heading, in the clip.
     let page = render(
         "<div style='position:relative;overflow:hidden;height:10px'>\
            <div style='position:absolute;z-index:10;width:30px;height:30px;background:red'></div>\
@@ -2376,7 +2401,7 @@ fn positive_layers_leave_auto_positioned_parents_for_the_enclosing_context() {
          <h3 style='position:relative;margin:0;height:30px;background:blue'></h3>",
         "body{margin:0}",
     );
-    assert_eq!(paint_order(&page)[1..], [RED, BLUE]);
+    assert_eq!(paint_order(&page)[1..], [BLUE, RED]);
 }
 
 #[test]

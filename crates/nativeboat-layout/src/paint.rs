@@ -1432,7 +1432,7 @@ impl Painter<'_> {
         // Clips open around this box stay open around its layers.
         let outer = layer.frame.hit_clip;
         let painted = self.paint_box(&layer, surface, &mut layers);
-        let stacks = !layer.auto
+        let context = !layer.auto
             || translucent
             || transformed
             || filtered
@@ -1441,9 +1441,21 @@ impl Painter<'_> {
             || matches!(style.position, PositionKind::Fixed | PositionKind::Sticky)
             || style.clip_path != ClipPath::None
             || masked
-            || !clips.is_empty()
-            || painted.clip.is_some();
+            || !clips.is_empty();
+        let stacks = context || painted.clip.is_some();
         let mut escaped = Vec::new();
+        if !context && stacks {
+            // A box that clips its overflow makes no stacking context: its
+            // layers with a positive `z-index` paint in the enclosing one,
+            // after what it paints at zero, as a fixed-position menu over
+            // the boxes after its clipping ancestors; the clips they are in
+            // open again around them.
+            let (inside, outside) = layers
+                .into_iter()
+                .partition(|layer: &Layer| layer.auto || layer.z <= 0);
+            layers = inside;
+            escaped = outside;
+        }
         if !stacks {
             // Layers with a z-index other than zero belong to the enclosing
             // stacking context, which paints negative ones beneath all its
