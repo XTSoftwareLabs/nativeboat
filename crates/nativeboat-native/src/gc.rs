@@ -346,6 +346,7 @@ pub(crate) fn register_cell(cell: &Rc<CellData>) {
 
 /// Whether this is the thread whose objects are collected: the first one
 /// that made an object.
+#[cfg(not(test))]
 pub(crate) fn on_collecting_thread() -> bool {
     with_registry(|_| ()).is_some()
 }
