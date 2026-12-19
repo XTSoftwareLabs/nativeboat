@@ -532,6 +532,29 @@ impl CoverWalk {
     }
 }
 
+/// Paints a box's outline, outside its border box by `outline-offset`.
+fn outline(style: &ComputedStyle, rect: Rect, radii: Radii, visible: bool, surface: &mut Surface) {
+    let width = style.outline_width.0;
+    if visible
+        && width > 0.0
+        && !matches!(style.outline_style, BorderStyle::None | BorderStyle::Hidden)
+    {
+        let grow = width + style.outline_offset.0;
+        surface.items.push(DisplayItem::Border {
+            rect: Rect::new(
+                rect.x - grow,
+                rect.y - grow,
+                rect.width + 2.0 * grow,
+                rect.height + 2.0 * grow,
+            ),
+            widths: [width; 4],
+            colors: [style.outline_color.0.unwrap_or(style.color); 4],
+            styles: [style.outline_style; 4],
+            radii,
+        });
+    }
+}
+
 /// Whether a transform only moves what it maps.
 fn translates_only(transform: [f32; 6]) -> bool {
     let near = |value: f32, expected: f32| (value - expected).abs() < 1e-6;
@@ -1648,6 +1671,9 @@ impl Painter<'_> {
             for (index, run) in own {
                 self.text(index, run, node, *frame, surface);
             }
+            // Outlines too, as notebook cells outline their editors with a
+            // `::before` box.
+            outline(style, rect, radii, visible, surface);
             return painted;
         }
         if let Some(kind) = crate::native_control(self.dom, node, Some(style)) {
@@ -1870,25 +1896,7 @@ impl Painter<'_> {
         {
             self.resizer(layer, surface);
         }
-        let outline = style.outline_width.0;
-        if visible
-            && outline > 0.0
-            && !matches!(style.outline_style, BorderStyle::None | BorderStyle::Hidden)
-        {
-            let grow = outline + style.outline_offset.0;
-            surface.items.push(DisplayItem::Border {
-                rect: Rect::new(
-                    rect.x - grow,
-                    rect.y - grow,
-                    rect.width + 2.0 * grow,
-                    rect.height + 2.0 * grow,
-                ),
-                widths: [outline; 4],
-                colors: [style.outline_color.0.unwrap_or(style.color); 4],
-                styles: [style.outline_style; 4],
-                radii,
-            });
-        }
+        outline(style, rect, radii, visible, surface);
         painted
     }
 
