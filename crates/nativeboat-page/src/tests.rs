@@ -131,6 +131,18 @@ fn the_windows_scrollbars_leave_media_queries_and_viewport_units_the_whole_windo
 }
 
 #[test]
+fn transparent_frames_show_their_scrollbars() {
+    let (page, _) = page("<p>loose</p>");
+    page.set_transparent(true);
+    let painted = page.painted_areas().unwrap();
+    assert!(!painted.iter().any(|area| area.0 >= 780.0));
+    page.set_scrollbar_room((15.0, 17.0));
+    let painted = page.painted_areas().unwrap();
+    assert!(painted.contains(&(783.0, 0.0, 17.0, 600.0)));
+    assert!(painted.contains(&(0.0, 585.0, 783.0, 15.0)));
+}
+
+#[test]
 fn transparent_windows_leave_the_canvas_clear() {
     let (page, _) = page("<p>loose</p>");
     let canvas = |page: &DocumentPage| match page.scene().unwrap().tree.root.items.first() {
