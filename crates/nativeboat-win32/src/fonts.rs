@@ -681,7 +681,7 @@ pub fn follow_locale(tag: &str) {
 }
 
 /// Whether Windows smooths text with ClearType, read once.
-fn cleartype() -> bool {
+pub(crate) fn cleartype() -> bool {
     if let Some(known) = CLEARTYPE.with(Cell::get) {
         return known;
     }
