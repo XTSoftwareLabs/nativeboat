@@ -155,6 +155,11 @@ jobs:
               Get-ChildItem -Force "$env:ROOT\vscode", "$env:ROOT\vscode\.build" | Select-Object FullName, Attributes | Format-Table | Out-String | Write-Host
               throw 'No Electron executable'
             }
+            # Without the extensions VS Code's own build leaves out of the
+            # product (build/lib/extensions.ts), as the native build is.
+            foreach ($name in 'copilot', 'vscode-api-tests', 'vscode-colorize-tests', 'vscode-colorize-perf-tests', 'vscode-test-resolver') {
+              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:ROOT\vscode\extensions\$name"
+            }
             $app = @{ Executable = $electron.FullName; AppArguments = @("$env:ROOT\vscode") }
           }
           ./scripts/compat/vscode-run.ps1 -Out "$env:ROOT\out" -OutputDirectory "$env:ROOT\result" -Folder $env:GITHUB_WORKSPACE `
