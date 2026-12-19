@@ -1799,6 +1799,12 @@ fn window_options<'a>(
     window.content_size = flag("useContentSize", false)?;
     window.center = flag("center", false)?;
     window.frame = flag("frame", true)?;
+    window.auto_hide_menu_bar = flag("autoHideMenuBar", false)?;
+    window.resizable = flag("resizable", true)?;
+    window.show = flag("show", true)?;
+    window.transparent = flag("transparent", false)?;
+    window.always_on_top = flag("alwaysOnTop", false)?;
+    window.skip_taskbar = flag("skipTaskbar", false)?;
     // Windows hide the title bar of the other styles with the frame.
     let style = ops::get_named(realm, options, "titleBarStyle")?;
     let styled = matches!(&style, Value::String(style) if style.to_rust_lossy() != "default");
@@ -1807,12 +1813,6 @@ fn window_options<'a>(
         let overlay = ops::get_named(realm, options, "titleBarOverlay")?;
         window.title_bar_overlay = crate::electron_window::title_bar_overlay(realm, &overlay)?;
     }
-    window.auto_hide_menu_bar = flag("autoHideMenuBar", false)?;
-    window.resizable = flag("resizable", true)?;
-    window.show = flag("show", true)?;
-    window.transparent = flag("transparent", false)?;
-    window.always_on_top = flag("alwaysOnTop", false)?;
-    window.skip_taskbar = flag("skipTaskbar", false)?;
     if let Value::String(color) = ops::get_named(realm, options, "backgroundColor")?
         && let Some(color) = hex_color(&color.to_rust_lossy())
     {
