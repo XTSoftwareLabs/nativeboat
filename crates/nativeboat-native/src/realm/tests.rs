@@ -430,3 +430,42 @@ fn preload_ticks_page_code_queues_wait_until_the_page_renders() {
     preload.run_deferred_ticks();
     assert_eq!(preload.host_errors.len(), 1);
 }
+
+/// A task that runs long frees the garbage cycles it makes as it goes,
+/// before its later calls, and keeps what its frames still hold.
+#[test]
+fn long_tasks_free_garbage_cycles_between_calls() {
+    let mut realm = Realm::default();
+    let make = realm.function("make", 0, false, |_, _, _| {
+        let first = Object::new(None, Kind::Ordinary);
+        let second = Object::new(None, Kind::Ordinary);
+        first.define(
+            Key::name("next"),
+            Property::data(Value::Object(second.clone())),
+        );
+        second.define(
+            Key::name("next"),
+            Property::data(Value::Object(first.clone())),
+        );
+        Ok(Value::Object(first))
+    });
+    let make = Value::Object(make);
+    let early = {
+        let value = ops::call(&mut realm, &make, Value::Undefined, &[]).unwrap();
+        value.as_object().unwrap().downgrade()
+    };
+    let held = ops::call(&mut realm, &make, Value::Undefined, &[]).unwrap();
+    for _ in 0..crate::gc::THRESHOLD {
+        ops::call(&mut realm, &make, Value::Undefined, &[]).unwrap();
+    }
+    assert!(
+        !early.alive(),
+        "the early cycle is freed before the task ends"
+    );
+    let held = held.as_object().unwrap().clone();
+    assert!(
+        held.own_property(&Key::name("next")).is_some(),
+        "a held cycle stays"
+    );
+    held.data_mut().clear(&mut Vec::new());
+}

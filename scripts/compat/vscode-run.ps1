@@ -61,7 +61,9 @@ $arguments += Join-Path $Folder ($env:VSCODE_OPEN ? $env:VSCODE_OPEN : 'README.m
 if ($env:VSCODE_ARGUMENTS) { $arguments += $env:VSCODE_ARGUMENTS -split ' ' | Where-Object { $_ } }
 & (Join-Path $PSScriptRoot '..\app-snapshot.ps1') -Executable $executable.FullName -OutputDirectory $OutputDirectory `
     -WaitSeconds $WaitSeconds -Arguments $arguments -Steps $Steps
-Get-Process | Where-Object { $_.Path -eq $executable.FullName } | Stop-Process -Force -ErrorAction SilentlyContinue
+$childPath = $executable.FullName -replace '\.exe$', '-node.exe'
+Get-Process | Where-Object { $_.Path -eq $executable.FullName -or $_.Path -eq $childPath } |
+    Stop-Process -Force -ErrorAction SilentlyContinue
 $logs = Join-Path $OutputDirectory 'data\logs'
 if (Test-Path $logs) { Copy-Item $logs (Join-Path $OutputDirectory 'logs') -Recurse }
 Remove-Item (Join-Path $OutputDirectory 'data'), (Join-Path $OutputDirectory 'extensions'), (Join-Path $OutputDirectory 'profile') `
