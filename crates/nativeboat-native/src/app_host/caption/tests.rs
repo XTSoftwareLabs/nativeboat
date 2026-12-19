@@ -20,7 +20,7 @@ const BACKGROUND: u32 = 0x0019_1a1b;
 const SYMBOL: u32 = 0x008c_8c8c;
 
 /// The buttons of a 1024-pixel-wide window at 100%, 34 pixels high.
-fn shot(look: &Look) -> (Vec<u32>, impl Fn(&[u32], i32, i32) -> u32) {
+fn shot(look: &Look) -> (Vec<u32>, impl Fn(&[u32], i32, i32) -> u32 + use<>) {
     let mut buttons = edges(1024, 1.0);
     let left = buttons[0].0;
     for button in &mut buttons {
