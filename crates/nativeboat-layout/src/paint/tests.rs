@@ -3952,3 +3952,38 @@ fn flex_items_with_z_index_paint_above_positioned_siblings() {
     // Without a z-index, an item lies beneath the positioned box.
     assert_eq!(page.hit(50.0, 10.0).as_deref(), Some("drag"));
 }
+
+#[test]
+fn probe_cell_editor_outline() {
+    let html = "<div class=wb><div class=anchor><div class=overlay><div class=container><div class=list><div class=scroll><div class=rows><div class=row><div class=inner><div class=cell><div class=gutter></div><div class=part id=part><div class=editor></div></div></div></div></div></div></div></div></div></div></div></div>";
+    let css = ".wb{--z-index-notebook-cell-editor-outline:20;width:600px;height:400px}\
+        .anchor{clip-path:content-box;position:absolute;left:8px;top:35px;width:460px;height:300px}\
+        .overlay{overflow:hidden;position:fixed;left:9px;top:68px;width:458px;height:250px;background:rgb(18,19,20)}\
+        .container{position:relative;width:458px;height:250px}\
+        .list{position:absolute;inset:0}\
+        .scroll{position:relative;overflow:hidden;height:250px}\
+        .rows{overflow:hidden;position:relative;height:105px}\
+        .row{position:absolute;top:18px;left:0;right:0;height:63px}\
+        .cell{display:flex;position:relative}\
+        .gutter{width:44px;flex-shrink:0}\
+        .part{position:relative;width:398px}\
+        .editor{position:relative;height:35px;background:rgb(25,26,27)}\
+        .wb .overlay .row .part:before{z-index:var(--z-index-notebook-cell-editor-outline);content:\"\";right:0;left:0;top:0;bottom:0;border-radius:4px;outline-offset:-1px;display:block;position:absolute;pointer-events:none;box-shadow:inset var(--vscode-shadow-sm)}\
+        .overlay .row .part:before{outline:solid 1px rgb(255,0,0)}";
+    let page = render(html, css);
+    let mut found = Vec::new();
+    fn walk(surface: &nativeboat_ir::Surface, found: &mut Vec<String>) {
+        for item in &surface.items {
+            if let DisplayItem::Border { rect, colors, .. } = item {
+                found.push(format!("{rect:?} {:?}", colors[0]));
+            }
+        }
+        for child in &surface.children {
+            walk(child, found);
+        }
+    }
+    walk(&page.scene.tree.root, &mut found);
+    let part = page.rect("part");
+    let generated = page.layout.generated.keys().count();
+    panic!("PROBE part={part:?} generated={generated} borders={found:#?}");
+}
