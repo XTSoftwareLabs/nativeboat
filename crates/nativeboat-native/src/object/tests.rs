@@ -678,3 +678,13 @@ fn sized_objects_hold_more_properties_than_their_room() {
     assert_eq!(keys(&object), ["a", "b", "c"]);
     assert_eq!(number(object.own_property(&Key::name("c"))), Some(2.0));
 }
+
+/// Every value a program makes is an object, so each byte of one counts:
+/// what few objects need, such as mapped arguments, private elements and
+/// the table for many properties, is kept apart.
+#[test]
+fn objects_stay_small() {
+    let size = core::mem::size_of::<ObjectData>();
+    assert!(size <= 160, "an object takes {size} bytes");
+    assert!(core::mem::size_of::<Properties>() <= 48);
+}
