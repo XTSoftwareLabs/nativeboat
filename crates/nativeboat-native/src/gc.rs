@@ -368,17 +368,21 @@ pub fn collect_when_due() {
         return;
     }
     let start = crate::platform::now();
+    // Objects alive, and those the registry still has entries for: the
+    // memory of those gone stays until their entries go.
+    let alive = crate::object::live_objects();
+    let mut registered = 0;
     let collected = with_registry(|registry| {
+        registered = registry.objects.borrow().len();
         // Reporting what keeps detached trees, every collection is full.
-        let full = registry.objects.borrow().len() + registry.cells.borrow().len()
-            >= registry.full_at.get()
-            || trace_paths();
+        let full =
+            registered + registry.cells.borrow().len() >= registry.full_at.get() || trace_paths();
         collect_in(registry, full)
     })
     .unwrap_or_default();
     if crate::platform::environment_value(&crate::JsStr::from("NATIVEBOAT_TRACE_GC")).is_some() {
         crate::platform::write_stderr(&alloc::format!(
-            "nativeboat: gc{} scanned {}, freed {} in {:.1} ms\n",
+            "nativeboat: gc{} scanned {}, freed {} in {:.1} ms ({alive} objects alive, {registered} registered)\n",
             if collected.full { " (full)" } else { "" },
             collected.scanned,
             collected.freed,
