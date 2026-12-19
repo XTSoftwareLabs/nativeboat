@@ -14,8 +14,11 @@
 //!    counting frees them.
 //!
 //! An edge the collector does not see only makes its target look held from
-//! outside, so it may leak but never frees what is reachable. Collection
-//! runs when no script is running, between tasks.
+//! outside, so it may leak but never frees what is reachable. That makes
+//! collecting safe while a script runs, as long as no traced object is
+//! borrowed for writing: what the running code holds, in Rust locals, is
+//! held from outside. Collection runs between tasks, and before calls once
+//! enough was made, so a long task frees its garbage cycles as it goes.
 //!
 //! Most collections look only at what was made since the last one: the
 //! older objects' references then count as from outside, which keeps what
@@ -246,6 +249,9 @@ struct Registry {
     old: Cell<(usize, usize)>,
     /// The survivors that make the next collection a full one.
     full_at: Cell<usize>,
+    /// Whether a collection runs: what it frees may lead to calls, which
+    /// must not start another.
+    collecting: Cell<bool>,
 }
 
 impl Registry {
@@ -258,6 +264,7 @@ impl Registry {
             made: Cell::new(0),
             old: Cell::new((0, 0)),
             full_at: Cell::new(FIRST_FULL),
+            collecting: Cell::new(false),
         }
     }
 }
@@ -346,7 +353,8 @@ pub(crate) fn register_cell(cell: &Rc<CellData>) {
 
 /// Whether enough objects were made since the last collection for another.
 pub fn due() -> bool {
-    with_registry(|registry| registry.made.get() >= THRESHOLD).unwrap_or(false)
+    with_registry(|registry| registry.made.get() >= THRESHOLD && !registry.collecting.get())
+        .unwrap_or(false)
 }
 
 /// What a collection did.
@@ -392,7 +400,7 @@ pub fn collect_when_due() {
 }
 
 /// Finds and frees the garbage cycles of this thread's objects. Call it
-/// only while no script runs and nothing borrows an object.
+/// only while nothing borrows an object for writing.
 pub fn collect() -> Collected {
     with_registry(|registry| collect_in(registry, true)).unwrap_or_default()
 }
@@ -418,6 +426,13 @@ fn retain_from<T>(list: &mut Vec<Weak<T>>, first: usize, mut keep: impl FnMut(Rc
 }
 
 fn collect_in(registry: &Registry, full: bool) -> Collected {
+    registry.collecting.set(true);
+    let collected = collect_unguarded(registry, full);
+    registry.collecting.set(false);
+    collected
+}
+
+fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     // The vertices, each held once more for the collection: every live
     // object and cell, or only the new ones.
     let (old_objects, old_cells) = if full { (0, 0) } else { registry.old.get() };
