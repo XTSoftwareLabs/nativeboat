@@ -9243,6 +9243,55 @@ server.listen(path, () => {
     );
 }
 
+/// Ending a pipe socket ends the other end's stream, though named pipes have
+/// no half-close: a client that ends while it reads closes its end once the
+/// server's reply is in or the wait passes, and a server that ends after
+/// the end of its stream closes at once, as libuv's shutdown does. The
+/// output is Node 22's.
+#[test]
+fn generated_app_ends_named_pipe_sockets() {
+    let fixture = app("import net from 'net';
+const path = `\\\\\\\\.\\\\pipe\\\\nativeboat-end-${process.pid}`;
+const stuck = setTimeout(() => { console.log('stuck'); process.exit(1); }, 10000);
+const server = net.createServer((socket) => {
+  socket.setEncoding('utf8');
+  socket.on('data', (chunk) => console.log(`server got ${chunk}`));
+  socket.on('end', () => console.log('server saw end'));
+  socket.on('close', () => {
+    console.log('server socket closed');
+    server.close();
+  });
+});
+server.listen(path, () => {
+  const client = net.connect(path, () => client.end('bye'));
+  client.on('data', () => {});
+  client.on('end', () => console.log('client saw end'));
+  client.on('close', () => {
+    console.log('client closed');
+    clearTimeout(stuck);
+  });
+});");
+    let (code, out, err) = run(&fixture, &["--out", "native-output"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let executable = fixture.path("native-output/native-test.exe");
+    let executed = Command::new(&executable).env("PATH", "").output().unwrap();
+    assert!(executed.status.success(), "{executed:?}");
+    let stdout = String::from_utf8_lossy(&executed.stdout);
+    let mut lines: Vec<&str> = stdout.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            "client closed",
+            "client saw end",
+            "server got bye",
+            "server saw end",
+            "server socket closed"
+        ],
+        "{stdout}"
+    );
+}
+
 /// A preload script without ES module syntax is CommonJS in a package of
 /// type `module`, as Electron runs sandboxed preloads: it requires
 /// `electron`, and reads the window's additional arguments from its
