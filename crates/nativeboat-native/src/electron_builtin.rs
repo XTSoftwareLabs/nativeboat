@@ -1799,6 +1799,14 @@ fn window_options<'a>(
     window.content_size = flag("useContentSize", false)?;
     window.center = flag("center", false)?;
     window.frame = flag("frame", true)?;
+    // Windows hide the title bar of the other styles with the frame.
+    let style = ops::get_named(realm, options, "titleBarStyle")?;
+    let styled = matches!(&style, Value::String(style) if style.to_rust_lossy() != "default");
+    if styled {
+        window.frame = false;
+        let overlay = ops::get_named(realm, options, "titleBarOverlay")?;
+        window.title_bar_overlay = crate::electron_window::title_bar_overlay(realm, &overlay)?;
+    }
     window.auto_hide_menu_bar = flag("autoHideMenuBar", false)?;
     window.resizable = flag("resizable", true)?;
     window.show = flag("show", true)?;
