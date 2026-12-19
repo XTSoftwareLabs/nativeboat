@@ -218,6 +218,27 @@ struct ShapeKey {
     key: Option<Key>,
     enumerable: bool,
     configurable: bool,
+    /// For a data property: whether assignment may change it.
+    writable: bool,
+}
+
+/// What an object keeps for each of its shape's keys: a data property's
+/// value, whose writability is the shape's, or accessors. As small as a
+/// value.
+#[derive(Debug)]
+enum Stored {
+    Data(Value),
+    Accessor(Option<Object>, Option<Object>),
+}
+
+impl Stored {
+    /// The stored part of `slot`, and whether it is writable.
+    fn of(slot: Slot) -> (Stored, bool) {
+        match slot {
+            Slot::Data { value, writable } => (Stored::Data(value), writable),
+            Slot::Accessor { get, set } => (Stored::Accessor(get, set), false),
+        }
+    }
 }
 
 /// An open-addressing table of key positions plus one (zero is empty), by
@@ -357,6 +378,7 @@ impl Shape {
                 last.key == entry.key
                     && last.enumerable == entry.enumerable
                     && last.configurable == entry.configurable
+                    && last.writable == entry.writable
             })
         };
         let mut transitions = shared.transitions.borrow_mut();
@@ -442,8 +464,18 @@ impl Properties {
     /// The property at a position [`Properties::position`] gave.
     fn property_at(&self, position: usize) -> Property {
         let entry = &self.shape.as_ref().expect("a position has a shape").keys[position];
+        let slot = match &self.slots[position] {
+            Stored::Data(value) => Slot::Data {
+                value: value.clone(),
+                writable: entry.writable,
+            },
+            Stored::Accessor(get, set) => Slot::Accessor {
+                get: get.clone(),
+                set: set.clone(),
+            },
+        };
         Property {
-            slot: self.slots[position].clone(),
+            slot,
             enumerable: entry.enumerable,
             configurable: entry.configurable,
         }
@@ -454,9 +486,13 @@ impl Properties {
         Some(self.property_at(position))
     }
 
-    fn slot_mut(&mut self, key: &Key) -> Option<&mut Slot> {
-        let position = self.position(key)?;
-        self.slots.get_mut(position)
+    /// The value of the writable data property at `position`, if it is one.
+    fn writable_at(&mut self, position: usize) -> Option<&mut Value> {
+        let writable = self.shape.as_ref()?.keys.get(position)?.writable;
+        match self.slots.get_mut(position)? {
+            Stored::Data(value) if writable => Some(value),
+            _ => None,
+        }
     }
 
     /// The shape for this object alone to change.
@@ -476,13 +512,18 @@ impl Properties {
             enumerable,
             configurable,
         } = property;
+        let (stored, writable) = Stored::of(slot);
         if let Some(position) = self.position(&key) {
-            self.slots[position] = slot;
+            self.slots[position] = stored;
             let entry = &self.shape.as_ref().expect("a position has a shape").keys[position];
-            if entry.enumerable != enumerable || entry.configurable != configurable {
+            if entry.enumerable != enumerable
+                || entry.configurable != configurable
+                || entry.writable != writable
+            {
                 let entry = &mut self.own_shape().keys[position];
                 entry.enumerable = enumerable;
                 entry.configurable = configurable;
+                entry.writable = writable;
             }
             return;
         }
@@ -491,8 +532,9 @@ impl Properties {
             key: Some(key),
             enumerable,
             configurable,
+            writable,
         };
-        self.slots.push(slot);
+        self.slots.push(stored);
         let sharable = !matches!(entry.key, Some(Key::Index(_)));
         let shared = match &self.shape {
             None if sharable => root_shape(),
@@ -518,16 +560,11 @@ impl Properties {
             key: None,
             enumerable: false,
             configurable: false,
+            writable: false,
         };
         shape.removed += 1;
         let compact = shape.removed as usize * 2 > shape.keys.len();
-        let removed = core::mem::replace(
-            &mut self.slots[position],
-            Slot::Data {
-                value: Value::Undefined,
-                writable: false,
-            },
-        );
+        let removed = core::mem::replace(&mut self.slots[position], Stored::Data(Value::Undefined));
         if compact {
             let shape = Rc::get_mut(self.shape.as_mut().expect("removal leaves a shape"))
                 .expect("an object's own shape is not shared");
@@ -555,8 +592,8 @@ impl Properties {
         self.iter().map(|(key, _)| key)
     }
 
-    /// The keys and their slots, in creation order.
-    fn iter(&self) -> impl Iterator<Item = (&Key, &Slot)> {
+    /// The keys and what is stored for them, in creation order.
+    fn iter(&self) -> impl Iterator<Item = (&Key, &Stored)> {
         self.shape
             .iter()
             .flat_map(|shape| shape.keys.iter())
@@ -572,7 +609,7 @@ impl Properties {
             .is_some_and(|shape| shape.matches(position, fingerprint, key))
     }
 
-    fn into_slots(self) -> Vec<Slot> {
+    fn into_slots(self) -> Vec<Stored> {
         self.slots
     }
 }
@@ -805,7 +842,18 @@ impl ObjectData {
         };
         // A removed key's slot holds `undefined`.
         for own in &self.properties.slots {
-            slot(own, visit);
+            match own {
+                Stored::Data(value) => {
+                    if let Some(target) = Target::of(value) {
+                        visit(target);
+                    }
+                }
+                Stored::Accessor(get, set) => {
+                    for function in [get, set].into_iter().flatten() {
+                        visit(Target::Object(&function.0));
+                    }
+                }
+            }
         }
         for (_, own) in self.private() {
             slot(&own.slot, visit);
@@ -885,7 +933,11 @@ impl ObjectData {
             Slot::Accessor { get, set } => [get, set].into_iter().flatten().any(to_object),
         };
         for (key, own) in self.properties.iter() {
-            if holds(own) {
+            let held = match own {
+                Stored::Data(value) => leads(value),
+                Stored::Accessor(get, set) => [get, set].into_iter().flatten().any(to_object),
+            };
+            if held {
                 return Some(named(key));
             }
         }
@@ -997,11 +1049,15 @@ impl ObjectData {
             mapped_arguments,
             private,
         } = self.rare.take().map(|rare| *rare).unwrap_or_default();
-        let held = properties
-            .into_slots()
-            .into_iter()
-            .chain(private.into_iter().map(|(_, property)| property.slot));
-        for slot in held {
+        for stored in properties.into_slots() {
+            match stored {
+                Stored::Data(value) => dropped.push(value),
+                Stored::Accessor(get, set) => {
+                    dropped.extend([get, set].into_iter().flatten().map(Value::Object));
+                }
+            }
+        }
+        for slot in private.into_iter().map(|(_, property)| property.slot) {
             match slot {
                 Slot::Data { value, .. } => dropped.push(value),
                 Slot::Accessor { get, set } => {
@@ -1590,13 +1646,9 @@ impl Object {
                 position
             }
         };
-        let entry = position.and_then(|position| properties.slots.get_mut(position));
-        let old = match entry {
-            Some(Slot::Data {
-                value: slot,
-                writable: true,
-            }) => core::mem::replace(slot, value),
-            _ => return Err(value),
+        let old = match position.and_then(|position| properties.writable_at(position)) {
+            Some(slot) => core::mem::replace(slot, value),
+            None => return Err(value),
         };
         // The old value is dropped once the object is no longer borrowed.
         drop(data);
@@ -1642,11 +1694,9 @@ impl Object {
                 }
             }
         }
-        match properties.slot_mut(key) {
-            Some(Slot::Data {
-                value: slot,
-                writable,
-            }) if *writable => {
+        let position = properties.position(key);
+        match position.map(|position| properties.writable_at(position)) {
+            Some(Some(slot)) => {
                 *slot = value.clone();
                 if let Some(binding) = mapped {
                     *binding.borrow_mut() = Some(value);
