@@ -166,6 +166,14 @@ jobs:
             -WaitSeconds $env:WAIT -Environment ($env:SETTINGS -split ';') -Settings $env:VSCODE_SETTINGS `
             -Steps ($env:STEPS -split ';') @app
           if ($sampler) { Receive-Job $sampler -Wait | Select-Object -Last 30 }
+          # LIST_FILES=<folder under the application> in the environment
+          # lists its files into files.txt.
+          foreach ($pair in $env:SETTINGS -split ';') {
+            if ($pair -like 'LIST_FILES=*') {
+              $listed = Join-Path ($env:APP -eq 'electron' ? "$env:ROOT\vscode" : "$env:ROOT\out") $pair.Substring(11)
+              Get-ChildItem -Recurse -Force -Name $listed | Out-File -Append "$env:ROOT\result\files.txt"
+            }
+          }
           # The module map names the source files of the module functions
           # (`m<index>`) that stacks and traces show.
           Copy-Item "$env:ROOT\out\modules.txt" "$env:ROOT\result\modules.txt" -ErrorAction SilentlyContinue
