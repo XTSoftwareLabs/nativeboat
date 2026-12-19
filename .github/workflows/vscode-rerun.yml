@@ -60,13 +60,16 @@ jobs:
       # Electron: VS Code built as its own scripts build it for development,
       # kept as `vscode-electron` for later runs.
       - name: Clone VS Code
+        id: clone
         if: inputs.app == 'electron' && inputs.run_id == 'build'
         shell: pwsh
-        run: git clone --quiet --depth 1 --branch '${{ inputs.vscode_ref }}' https://github.com/microsoft/vscode "$env:ROOT\vscode"
+        run: |
+          git clone --quiet --depth 1 --branch '${{ inputs.vscode_ref }}' https://github.com/microsoft/vscode "$env:ROOT\vscode"
+          "node=$((Get-Content "$env:ROOT\vscode\.nvmrc").Trim())" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-node@v5
         if: inputs.app == 'electron' && inputs.run_id == 'build'
         with:
-          node-version-file: ${{ env.ROOT }}\vscode\.nvmrc
+          node-version: ${{ steps.clone.outputs.node }}
       - name: Build VS Code for Electron
         if: inputs.app == 'electron' && inputs.run_id == 'build'
         shell: pwsh
