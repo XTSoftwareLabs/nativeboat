@@ -663,6 +663,11 @@ pub(crate) const DOM: &[(&str, DomOp)] = &[
             None => dom.borrow().focused(),
         }))
     }),
+    ("hover", |dom, args, _| {
+        let target = optional_node(dom, args, 0)?;
+        dom.borrow_mut().set_hovered(target);
+        Ok(JsValue::undefined())
+    }),
     ("currentDocument", |dom, _, _| {
         Ok(JsValue::from(dom.borrow().document().0))
     }),
