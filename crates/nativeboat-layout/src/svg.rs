@@ -3,16 +3,16 @@
 //! geometry answers `getBBox()`.
 //!
 //! Fill and stroke come from computed styles, where SVG presentation
-//! attributes take part in the cascade. Markers are drawn at the vertices
-//! of paths, lines and polylines. Gradients, patterns, clipping paths,
-//! masks and filters are not drawn.
+//! attributes take part in the cascade; fills may name gradients. Markers
+//! are drawn at the vertices of paths, lines and polylines, and clip paths
+//! clip. Patterns, masks and filters are not drawn.
 
 use crate::prelude::*;
 
 use crate::styles::Styles;
 use crate::text::{FontMetrics, TextMeasurer, font_of};
 use core::f32::consts::{FRAC_PI_2, TAU};
-use nativeboat_css::types::{Display, FillRule, SvgBaseline, TextAnchor, Visibility};
+use nativeboat_css::types::{ClipPath, Display, FillRule, SvgBaseline, TextAnchor, Visibility};
 use nativeboat_css::{
     ComputedStyle, Origin, SheetRef, StyleEnvironment, Stylesheet, parse_stylesheet,
     user_agent_stylesheet,
@@ -27,6 +27,8 @@ const IDENTITY: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 /// How deeply `<use>` may nest, which also stops reference cycles.
 const MAX_DEPTH: usize = 16;
+
+mod gradient;
 
 /// Applies `inner` first, then `outer`.
 pub fn multiply(outer: Matrix, inner: Matrix) -> Matrix {
@@ -779,7 +781,116 @@ impl Painter<'_> {
             .dom
             .get_attribute(node, "transform")
             .map_or(transform, |text| multiply(transform, transform_list(text)));
-        self.contents(node, style, transform, opacity * style.opacity, depth);
+        let clip = match &style.clip_path {
+            ClipPath::Url(url) if !self.geometry => self.clip(node, url, transform),
+            _ => None,
+        };
+        match clip {
+            // A clip path without shapes shows nothing.
+            Some((segments, _)) if segments.is_empty() => {}
+            Some((segments, fill_rule)) => {
+                self.items.push(DisplayItem::PushClipPath {
+                    segments,
+                    fill_rule,
+                });
+                self.contents(node, style, transform, opacity * style.opacity, depth);
+                self.items.push(DisplayItem::PopClip);
+            }
+            None => self.contents(node, style, transform, opacity * style.opacity, depth),
+        }
+    }
+
+    /// The outline of the `<clipPath>` an element's `clip-path` names, in
+    /// the space `transform` maps the element's user space to: its units
+    /// are that user space or the element's bounding box. `None` for no
+    /// such element, which leaves the element unclipped.
+    fn clip(
+        &self,
+        node: NodeId,
+        url: &str,
+        transform: Matrix,
+    ) -> Option<(Vec<PathSegment>, FillRule)> {
+        let dom = self.dom;
+        let id = url.strip_prefix('#')?;
+        let clip = dom.get_element_by_id(dom.document(), id)?;
+        let reference = if dom.get_attribute(clip, "clipPathUnits") == Some("objectBoundingBox") {
+            bbox(dom, self.styles, node, self.measurer)
+        } else {
+            Rect::new(0.0, 0.0, self.viewport.0, self.viewport.1)
+        };
+        let (segments, rule) = clip_path_shape(dom, id, reference)?;
+        Some((transform_segments(transform, &segments), rule))
+    }
+
+    /// The `url()` paint server an element's `fill` names, unless a style
+    /// rule gave the element a fill of its own instead.
+    fn fill_server(&self, node: NodeId, style: &ComputedStyle) -> Option<gradient::Server> {
+        let (owner, server) = gradient::fill_server(self.dom, node, style.color)?;
+        let inherited = owner == node
+            || self
+                .styles
+                .get(owner)
+                .is_some_and(|owner| owner.fill == style.fill);
+        inherited.then_some(server)
+    }
+
+    /// The items that fill a shape with a gradient: the gradient over its
+    /// bounds, clipped to it.
+    fn gradient_fill(
+        &self,
+        gradient: NodeId,
+        segments: &[PathSegment],
+        transform: Matrix,
+        style: &ComputedStyle,
+        opacity: f32,
+    ) -> Option<[DisplayItem; 3]> {
+        let dom = self.dom;
+        let mut stops = gradient::stops(dom, gradient, style.color);
+        for (color, _) in &mut stops {
+            color.a *= style.fill_opacity * opacity;
+        }
+        if stops.is_empty() {
+            return None;
+        }
+        let outline = |transform| {
+            outline_bounds(&[DisplayItem::Path {
+                segments: segments.to_vec(),
+                transform,
+                fill: None,
+                fill_rule: style.fill_rule,
+                stroke: None,
+            }])
+        };
+        let (bbox, bounds) = (outline(IDENTITY)?, outline(transform)?);
+        let paint = if dom.local_name(gradient) == Some("linearGradient") {
+            gradient::linear(
+                dom,
+                gradient,
+                &stops,
+                (bbox, bounds),
+                transform,
+                (self.viewport.0, self.viewport.1),
+            )?
+        } else {
+            let last = stops[stops.len() - 1].0;
+            gradient::BoxGradient {
+                angle: 180.0,
+                stops: vec![(last, 0.0), (last, 1.0)],
+            }
+        };
+        Some([
+            DisplayItem::PushClipPath {
+                segments: transform_segments(transform, segments),
+                fill_rule: style.fill_rule,
+            },
+            DisplayItem::Gradient {
+                rect: bounds,
+                angle: paint.angle,
+                stops: paint.stops,
+                radii: [Corner::SQUARE; 4],
+            },
+            DisplayItem::PopClip,
+        ])
     }
 
     /// Draws an element in user space mapped by `transform`, which already
@@ -855,7 +966,7 @@ impl Painter<'_> {
                 let markers = (!self.geometry
                     && matches!(name, "path" | "line" | "polyline" | "polygon"))
                 .then(|| vertices(&segments));
-                self.draw(style, segments, transform, opacity);
+                self.draw(node, style, segments, transform, opacity);
                 if let Some(vertices) = markers {
                     self.markers(style, &vertices, transform, opacity, depth);
                 }
@@ -1031,6 +1142,7 @@ impl Painter<'_> {
 
     fn draw(
         &mut self,
+        node: NodeId,
         style: &ComputedStyle,
         segments: Vec<PathSegment>,
         transform: Matrix,
@@ -1053,10 +1165,22 @@ impl Painter<'_> {
             color.a *= alpha * opacity;
             color
         };
-        let fill = style
+        let mut fill = style
             .fill
             .resolve(style.color)
             .map(|color| faded(color, style.fill_opacity));
+        // A fill naming a gradient paints it, or the fallback color when it
+        // names none.
+        let mut gradient = None;
+        if let Some(server) = self.fill_server(node, style) {
+            fill = server
+                .fallback
+                .map(|color| faded(color, style.fill_opacity));
+            if let Some(found) = server.gradient {
+                fill = None;
+                gradient = self.gradient_fill(found, &segments, transform, style, opacity);
+            }
+        }
         let stroke = style
             .stroke
             .resolve(style.color)
@@ -1069,6 +1193,9 @@ impl Painter<'_> {
                 dashes: dashes(&style.stroke_dasharray.0),
                 dash_offset: style.stroke_dashoffset.0,
             });
+        if let Some(items) = gradient {
+            self.items.extend(items);
+        }
         if fill.is_none() && stroke.is_none() {
             return;
         }
@@ -1195,7 +1322,21 @@ impl Painter<'_> {
                 });
                 continue;
             }
-            let Some(mut color) = style.fill.resolve(style.color) else {
+            // Text filled with a gradient takes its middle color.
+            let server = self.fill_server(run.node, style);
+            let paint = match &server {
+                Some(gradient::Server {
+                    gradient: Some(found),
+                    ..
+                }) => Some(gradient::color_at(
+                    &gradient::stops(self.dom, *found, style.color),
+                    0.5,
+                ))
+                .filter(|color| *color != nativeboat_css::Color::TRANSPARENT),
+                Some(server) => server.fallback,
+                None => style.fill.resolve(style.color),
+            };
+            let Some(mut color) = paint else {
                 continue;
             };
             if style.visibility != Visibility::Visible {
