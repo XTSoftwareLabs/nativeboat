@@ -1117,6 +1117,8 @@ impl Painter {
         // tells the coverage apart from the background.
         let paint = color;
         let mut by_gdi = false;
+        // Without ClearType, Chromium smooths all text in grayscale.
+        let grayscale = grayscale || !fonts::cleartype();
         let gray = if grayscale {
             self.text_region(rect, font.size)
         } else {
@@ -1124,7 +1126,7 @@ impl Painter {
         };
         let beneath = gray.map(|region| self.pixels(region));
         // ClearType text is blended into the target where it can be read.
-        let lcd = !grayscale && fonts::cleartype() && self.text_region(rect, font.size).is_some();
+        let lcd = !grayscale && self.text_region(rect, font.size).is_some();
         let mut colored = false;
         let area = self.rect(rect);
         // An underline at an offset the style sets is drawn here, beneath
