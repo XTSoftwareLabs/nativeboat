@@ -86,7 +86,8 @@ jobs:
           node build/lib/preLaunch.ts
           if ($LASTEXITCODE) { throw "preLaunch failed" }
           Get-ChildItem .build\electron -Filter *.exe | Select-Object Name, Length
-          7z a -tzip -mx1 "$env:ROOT\vscode-electron.zip" * -xr!.git | Select-Object -Last 3
+          7z a -tzip -mx1 "$env:ROOT\vscode-electron.zip" * '-xr!.git' | Select-Object -Last 3
+          if ($LASTEXITCODE) { throw "7z failed" }
       - uses: actions/upload-artifact@v4
         if: inputs.app == 'electron' && inputs.run_id == 'build'
         with:
