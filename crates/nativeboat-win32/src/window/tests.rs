@@ -229,6 +229,15 @@ fn windows_start_hidden_with_their_options() {
     set_client_size(0, 1.0, 1.0);
     set_title(0, "none");
     set_cursor(0, Cursor::Pointer);
+    // The window's text uses the fonts of the document it shows.
+    set_font_scope(id, 7);
+    set_font_scope(0, 7);
+    let scoped = |window| {
+        let _scope = font_scope(window);
+        crate::fonts::FontScope::enter(0).0
+    };
+    assert_eq!(scoped(id), 7);
+    assert_eq!(scoped(0), 0);
     focus_control(id, 77);
     destroy(id);
     assert!(!window_ids().contains(&id));

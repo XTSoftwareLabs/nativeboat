@@ -1485,13 +1485,18 @@ unsafe extern "system" fn subclass_proc(
     // A control kept out of sight takes the input where its image shows,
     // and its image repaints after what changes it.
     let lparam = proxy::input(hwnd, id as u64, message, lparam);
-    if edits(message)
-        && let Some(window) = STATE.with_borrow(|state| {
+    let window = STATE.with(|state| {
+        state.try_borrow().ok().and_then(|state| {
             state
                 .handles
                 .get(&(hwnd as usize))
                 .map(|(window, _)| *window)
         })
+    });
+    // What the control paints and measures uses its page's fonts.
+    let _scope = window.map(crate::window::font_scope);
+    if edits(message)
+        && let Some(window) = window
     {
         crate::event_loop::before_edit(window, id as u64);
     }

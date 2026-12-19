@@ -387,6 +387,57 @@ fn faces_are_used_as_declared_whatever_styles_their_files_claim() {
 }
 
 #[test]
+fn documents_see_only_the_faces_they_declared() {
+    // A page and a frame in it both declare an icon font, as VS Code's
+    // workbench and its webviews declare codicon: each keeps its own.
+    let arial = std::fs::read("C:/Windows/Fonts/arial.ttf").unwrap();
+    let courier = std::fs::read("C:/Windows/Fonts/cour.ttf").unwrap();
+    assert!(register_font("Shared Face", 400, false, &arial));
+    let (page, frame) = (new_font_scope(), new_font_scope());
+    assert_ne!(page, frame);
+    let icons = || face(&names(&["Icons"]), 400, false).map(|(name, ..)| name);
+    {
+        let _page = FontScope::enter(page);
+        assert!(register_font("Icons", 400, false, &arial));
+    }
+    {
+        let _frame = FontScope::enter(frame);
+        assert!(register_font("Icons", 400, false, &courier));
+        assert!(icons().unwrap().starts_with("Courier New#"));
+        let inner = FontScope::enter(page);
+        assert!(icons().unwrap().starts_with("Arial#"));
+        // No scope keeps the current one.
+        let kept = FontScope::enter(0);
+        assert!(icons().unwrap().starts_with("Arial#"));
+        drop(kept);
+        drop(inner);
+        assert!(icons().unwrap().starts_with("Courier New#"));
+        // Faces declared outside any document are seen by all.
+        assert!(face(&names(&["Shared Face"]), 400, false).is_some());
+    }
+    // Outside any document, the last declared serves.
+    assert!(icons().unwrap().starts_with("Courier New#"));
+    // A document that declared none falls back past the others' faces.
+    let other = FontScope::enter(new_font_scope());
+    assert!(icons().is_none());
+    drop(other);
+    // A page's measurer measures with the faces of a scope of its own.
+    let measurer = GdiMeasurer::new();
+    assert_eq!(measurer.font_scope(), 0);
+    measurer.claim_font_scope();
+    assert!(measurer.font_scope() > frame);
+    {
+        let _own = FontScope::enter(measurer.font_scope());
+        assert!(register_font("Icons", 400, false, &arial));
+    }
+    let font = request(&["Icons", "serif"], 20.0);
+    let unscoped = GdiMeasurer::new().width("Wide words", &font);
+    assert_ne!(measurer.width("Wide words", &font), unscoped);
+    let _ = measurer.normal_extent("Wide", &font);
+    assert!(measurer.metrics(&font).ascent > 0.0);
+}
+
+#[test]
 fn unicode_ranges_split_text_between_a_familys_faces() {
     // A web font split into subsets, as @fontsource packages are: each
     // face shows only its own characters, the last declared tried first.
