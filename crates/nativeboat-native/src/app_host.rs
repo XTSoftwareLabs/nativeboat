@@ -13,12 +13,14 @@ type Hdc = *mut c_void;
 type GdiObject = *mut c_void;
 type WndProc = unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize;
 
+mod caption;
 mod frame;
 mod menu_draw;
 mod menu_frame;
 mod notify;
 mod taskbar;
 
+pub use caption::TitleBarOverlay;
 pub use frame::{
     DragHandler, WindowOptions, center, client_size, content_bounds, has_frame, is_full_screen,
     is_menu_bar_auto_hide, is_resizable, scale, set_content_size, set_drag_handler,
@@ -877,6 +879,9 @@ pub fn create(options: &WindowOptions<'_>) -> Result<Window, u32> {
     }
     HOST_WINDOWS[slot].store(window as usize, Ordering::Release);
     frame::made(window, options);
+    if let Some(overlay) = &options.title_bar_overlay {
+        caption::enable(window, overlay);
+    }
     if options.show {
         crate::platform::trace_layout(|| alloc::format!("window {:#x} shown", window as usize));
         // SAFETY: `window` is a live HWND returned by CreateWindowExW.
@@ -888,6 +893,17 @@ pub fn create(options: &WindowOptions<'_>) -> Result<Window, u32> {
     WINDOWS.fetch_add(1, Ordering::AcqRel);
     LAST_WINDOW.store(window as usize, Ordering::Release);
     Ok(Window(window as usize))
+}
+
+/// Changes the colors or height of a window's caption buttons; false when
+/// the window shows none, as Electron's `setTitleBarOverlay` then throws.
+pub fn set_title_bar_overlay(window: Window, overlay: &TitleBarOverlay) -> bool {
+    let hwnd = window.0 as Hwnd;
+    if !is_window(window) || !caption::enabled(hwnd) {
+        return false;
+    }
+    caption::enable(hwnd, overlay);
+    true
 }
 
 /// Asks a window to close, as its close button does: the application's
@@ -1946,6 +1962,9 @@ unsafe extern "system" fn window_procedure(
     wparam: usize,
     lparam: isize,
 ) -> isize {
+    if let Some(result) = caption::message(window, message, wparam) {
+        return result;
+    }
     if let Some(result) = frame::message(window, message, wparam, lparam) {
         return result;
     }
@@ -2044,6 +2063,7 @@ unsafe extern "system" fn window_procedure(
             .iter()
             .position(|slot| slot.load(Ordering::Acquire) == window as usize)
         {
+            caption::forget(index);
             HOST_WINDOWS[index].store(0, Ordering::Release);
             IGNORED_SHORTCUTS[index].store(false, Ordering::Release);
             SIZE_STATES[index].store(0, Ordering::Release);
