@@ -687,6 +687,11 @@ fn objects_stay_small() {
     let size = core::mem::size_of::<ObjectData>();
     assert!(size <= 160, "an object takes {size} bytes");
     assert!(core::mem::size_of::<Properties>() <= 48);
+    // A property's value takes no more room than the value.
+    assert_eq!(
+        core::mem::size_of::<Stored>(),
+        core::mem::size_of::<Value>()
+    );
 }
 
 /// Objects whose properties were made in the same order with the same
@@ -718,6 +723,26 @@ fn objects_made_alike_share_their_shape() {
     assert!(!third.own_property(&Key::name("pos")).unwrap().enumerable);
     assert_eq!(number(third.own_property(&Key::name("pos"))), Some(3.0));
     assert_eq!(keys(&first), ["kind", "pos"]);
+    // Read-only and writable keys lead to shapes of their own.
+    let frozen = Object::new(None, Kind::Ordinary);
+    frozen.define(
+        Key::name("kind"),
+        Property {
+            slot: Slot::Data {
+                value: Value::Number(1.0),
+                writable: false,
+            },
+            enumerable: true,
+            configurable: true,
+        },
+    );
+    let writable = Object::new(None, Kind::Ordinary);
+    writable.define(Key::name("kind"), data(1.0));
+    assert!(!Rc::ptr_eq(&shape(&frozen), &shape(&writable)));
+    assert!(!frozen.write_own(&Key::name("kind"), Value::Number(2.0)));
+    assert!(writable.write_own(&Key::name("kind"), Value::Number(2.0)));
+    assert_eq!(number(writable.own_property(&Key::name("kind"))), Some(2.0));
+    assert_eq!(number(frozen.own_property(&Key::name("kind"))), Some(1.0));
     // A shape gone with its objects keeps nothing of its keys.
     let symbol = crate::Symbol::new(None);
     let weak = symbol.downgrade();
