@@ -174,7 +174,7 @@ struct Properties {
     shape: Option<Rc<Shape>>,
     /// The value or accessors of each of the shape's keys; a removed key's
     /// slot holds `undefined` until the shape is compacted.
-    slots: Vec<Slot>,
+    slots: Vec<Stored>,
 }
 
 /// The keys of objects whose own properties were made in the same order
