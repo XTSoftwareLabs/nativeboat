@@ -19,7 +19,14 @@ let windowFocused = null;
 const documentHasFocus = () => windowFocused ?? global.parent === global;
 
 const edited = new WeakSet();
-const focusNode = (element, options = {}, visible = false) => {
+// Whether focus shows, as Chromium matches `:focus-visible`: focus from
+// script shows unless the user last moved it with the mouse and has
+// pressed no key without a modifier since; `focusVisible` decides itself.
+let lastFocusFromMouse = false;
+let hadKeyboardEvent = false;
+const scriptFocusVisible = (options) =>
+  options?.focusVisible !== undefined ? !!options.focusVisible : !lastFocusFromMouse || hadKeyboardEvent;
+const focusNode = (element, options = {}, visible = scriptFocusVisible(options)) => {
   const target = element ? element[ID] : null;
   if (compositionSession && compositionSession.host !== element) interruptComposition();
   const changed = native.setFocus(target, visible);
@@ -2548,6 +2555,7 @@ const sequentialOrder = () => {
 const moveFocus = (backwards) => {
   const order = sequentialOrder();
   if (!order.length) return false;
+  lastFocusFromMouse = false;
   const current = order.indexOf(wrap(native.focused()));
   const step = backwards ? order.length - 1 : 1;
   const next = current < 0 ? (backwards ? order.length - 1 : 0) : (current + step) % order.length;
@@ -2971,7 +2979,11 @@ const web = {
             }
           }
           const focusTarget = focusTargetOf(target);
-          if (focusTarget) focusNode(focusTarget, {}, false);
+          if (focusTarget) {
+            lastFocusFromMouse = true;
+            hadKeyboardEvent = false;
+            focusNode(focusTarget, {}, false);
+          }
           else if (native.focused() !== null) focusNode(null);
           pointerSelect(target, init);
         } else if (allowed && init.button === 2) {
@@ -3060,9 +3072,16 @@ const web = {
       if (allowed && painted && init.key === ' ' && isButton(target)) activate(target, {});
       return !allowed;
     }
+    const plain = !init.ctrlKey && !init.altKey && !init.metaKey;
+    // A key pressed without a modifier shows the focus, as Chromium marks
+    // the document before the keydown.
+    if (plain && !hadKeyboardEvent) {
+      hadKeyboardEvent = true;
+      const focused = wrap(native.focused());
+      if (focused) native.setFocus(focused[ID], true);
+    }
     let allowed = fire(target, KeyboardEvent, 'keydown', options).allowed;
     if (composing) return !allowed;
-    const plain = !init.ctrlKey && !init.altKey && !init.metaKey;
     if (allowed && init.key === 'Tab' && plain && moveFocus(!!init.shiftKey)) return true;
     const command = allowed && commandKey(init);
     if (command) {

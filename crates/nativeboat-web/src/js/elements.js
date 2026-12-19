@@ -586,7 +586,7 @@ const setRenderedText = (element, value) => {
 
 const elementMethods = {
   focus(options = {}) {
-    focusNode(this, options, false);
+    focusNode(this, options, scriptFocusVisible(options));
     placeEditingCaret(this);
   },
   blur() {
