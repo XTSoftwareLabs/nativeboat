@@ -1064,6 +1064,47 @@ fn text_fills_in_its_fill_color() {
 }
 
 #[test]
+fn inline_elements_and_generated_content_fade_their_text() {
+    let page = render(
+        "<p><span id=half>Half</span> <span id=gone>Gone</span> <span id=outer><b id=inner>Both</b></span></p><div id=mark class=mark>Label</div>",
+        "body{margin:0} #half{opacity:.5;background:red} #gone{opacity:0} #outer{opacity:.5} #inner{opacity:.5} .mark::before{content:'V';opacity:0}",
+    );
+    let mut painted = Vec::new();
+    let mut stack = vec![1.0_f32];
+    for item in &page.root().items {
+        let opacity = *stack.last().unwrap();
+        match item {
+            DisplayItem::PushOpacity(value) => stack.push(opacity * value),
+            DisplayItem::PopOpacity => {
+                stack.pop();
+            }
+            DisplayItem::Text { text, .. } => painted.push((text.trim().to_owned(), opacity)),
+            DisplayItem::Fill { color, .. } if *color == Color::rgb(255, 0, 0) => {
+                painted.push(("background".to_owned(), opacity));
+            }
+            _ => {}
+        }
+    }
+    painted.retain(|(text, _)| !text.is_empty());
+    assert_eq!(
+        painted,
+        [
+            ("background".to_owned(), 0.5),
+            ("Half".to_owned(), 0.5),
+            ("Both".to_owned(), 0.25),
+            ("Label".to_owned(), 1.0),
+        ]
+    );
+    // Transparent text still takes the pointer.
+    let gone = page.scene.rects[&page.id("gone")];
+    assert_eq!(
+        page.hit(gone.x + gone.width / 2.0, gone.y + gone.height / 2.0)
+            .as_deref(),
+        Some("gone")
+    );
+}
+
+#[test]
 fn transparent_toggles_show_the_page_beneath_them() {
     let page = render(
         "<label style='position:relative; display:inline-block; width:52px; height:28px'>         <input id=switch type=checkbox style='position:absolute; inset:0; margin:0; opacity:0'>         <span style='display:block; height:28px; background:blue'></span></label>         <div style='opacity:0'><input id=faded type=radio></div><input id=plain type=checkbox>",

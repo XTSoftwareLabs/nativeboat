@@ -808,6 +808,17 @@ fn lcd_backdrop(
         .rfind(fringes)
 }
 
+/// Paints items in an opacity group unless they are opaque.
+fn fade(opacity: f32, items: &mut Vec<DisplayItem>, paint: impl FnOnce(&mut Vec<DisplayItem>)) {
+    if opacity < 1.0 {
+        items.push(DisplayItem::PushOpacity(opacity));
+    }
+    paint(items);
+    if opacity < 1.0 {
+        items.push(DisplayItem::PopOpacity);
+    }
+}
+
 /// Whether a style makes a stacking context.
 fn stacks(style: &ComputedStyle) -> bool {
     (style.position != PositionKind::Static && style.z_index.0.is_some())
@@ -2384,6 +2395,10 @@ impl Painter<'_> {
             crate::tree::fixed(&padding.bottom),
             crate::tree::fixed(&padding.left),
         ];
+        let opacity = self.inline_opacity(part.node);
+        if opacity <= 0.0 {
+            return;
+        }
         let rect = frame.local(part.rect);
         let mut radii = radii(style, rect);
         if !part.start {
@@ -2412,7 +2427,22 @@ impl Painter<'_> {
             },
             frame,
         };
-        self.decorations(&layer, rect, radii, &mut surface.items);
+        fade(opacity, &mut surface.items, |items| {
+            self.decorations(&layer, rect, radii, items);
+        });
+    }
+
+    /// The opacity of the inline elements around an element that have no
+    /// box of their own, up to the first that does: no layer applies it.
+    fn inline_opacity(&self, element: NodeId) -> f32 {
+        core::iter::successors(Some(element), |element| {
+            self.dom.flat_parent_element(*element)
+        })
+        .take_while(|element| !self.layout.boxes.contains_key(element))
+        .filter_map(|element| self.styles.get(element))
+        .filter(|style| style.display != Display::Contents)
+        .map(|style| style.opacity.clamp(0.0, 1.0))
+        .product()
     }
 
     fn text(
@@ -2462,7 +2492,19 @@ impl Painter<'_> {
             return;
         }
         self.scene.texts.push(placed);
-        self.run_items(index, run, (rect, frame.grayscale || frame.no_lcd), surface);
+        // Inline elements and generated content fade their text, which
+        // still takes the pointer when transparent, as in Chromium.
+        let opacity = run.opacity * self.inline_opacity(run.element);
+        if opacity > 0.0 {
+            let grayscale = frame.grayscale || frame.no_lcd;
+            if opacity < 1.0 {
+                surface.items.push(DisplayItem::PushOpacity(opacity));
+            }
+            self.run_items(index, run, (rect, grayscale), surface);
+            if opacity < 1.0 {
+                surface.items.push(DisplayItem::PopOpacity);
+            }
+        }
         if pointer {
             self.scene.hits.push(frame.hit(rect, run.element));
         }

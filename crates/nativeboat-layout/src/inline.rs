@@ -94,6 +94,8 @@ pub struct Segment {
     /// Whether `bidi-override` gives every character of the text the
     /// direction of its level.
     pub overridden: bool,
+    /// The `opacity` of generated content: no element's box applies it.
+    pub opacity: f32,
 }
 
 /// The shapes of `disc`, `circle` and `square` list markers, which browsers
