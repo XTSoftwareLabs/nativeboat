@@ -44,6 +44,9 @@ struct Face {
     variable: Option<(Rc<[u8]>, u16)>,
     /// The instances loaded: weight and the name GDI knows each by.
     instances: Vec<(u16, String)>,
+    /// The document that declared it, as [`FontScope`] names documents: 0
+    /// for a face every document sees.
+    scope: u64,
 }
 
 local! {
@@ -52,6 +55,10 @@ local! {
     static FACES: RefCell<Vec<Face>> = RefCell::new(Vec::new());
     /// Counts the faces loaded, so measurements made before start over.
     static GENERATION: Cell<u32> = Cell::new(0);
+    /// The document whose declared faces text uses now; 0 for all.
+    static SCOPE: Cell<u64> = Cell::new(0);
+    /// The last document scope handed out.
+    static SCOPES: Cell<u64> = Cell::new(0);
     /// The Chromium release whose font choices text follows; the latest
     /// unless [`follow_chromium`] names another.
     static CHROMIUM: Cell<u32> = Cell::new(u32::MAX);
@@ -59,6 +66,42 @@ local! {
     /// Windows display language unless [`follow_locale`] names another.
     static LOCALE: Cell<Option<Locale>> = Cell::new(None);
     static CLEARTYPE: Cell<Option<bool>> = Cell::new(None);
+}
+
+/// Makes one document's `@font-face` faces those text uses, until it is
+/// dropped: as in Chromium, a document sees only the faces it declared, so
+/// a frame's face for a family does not replace its page's. Faces declared
+/// outside any document are seen by all.
+#[derive(Debug)]
+pub struct FontScope(
+    /// The scope current before, which it restores.
+    pub(crate) u64,
+);
+
+impl FontScope {
+    /// Uses the faces of the document `scope` names, or keeps the current
+    /// document's for 0.
+    pub fn enter(scope: u64) -> FontScope {
+        let previous = SCOPE.with(Cell::get);
+        if scope != 0 {
+            SCOPE.with(|current| current.set(scope));
+        }
+        FontScope(previous)
+    }
+}
+
+impl Drop for FontScope {
+    fn drop(&mut self) {
+        SCOPE.with(|current| current.set(self.0));
+    }
+}
+
+/// A scope for a new document's faces.
+pub fn new_font_scope() -> u64 {
+    SCOPES.with(|scopes| {
+        scopes.set(scopes.get() + 1);
+        scopes.get()
+    })
 }
 
 /// The family name in a TrueType or OpenType font's naming table (name 1),
@@ -163,6 +206,7 @@ pub fn register_font_face(
             own_italic,
             variable,
             instances: Vec::new(),
+            scope: SCOPE.with(Cell::get),
         });
     });
     GENERATION.with(|generation| generation.set(generation.get() + 1));
@@ -395,6 +439,8 @@ fn face(families: &[String], weight: u16, italic: bool) -> Option<(String, u16, 
 fn faces(families: &[String], weight: u16, italic: bool) -> Vec<ChosenFace> {
     // The faces chosen, with the weight and slant each is asked for, and
     // the variable ones' instance weights.
+    let scope = SCOPE.with(Cell::get);
+    let seen = |face: &Face| scope == 0 || face.scope == 0 || face.scope == scope;
     let chosen = FACES.with_borrow(|faces| {
         families
             .iter()
@@ -408,14 +454,14 @@ fn faces(families: &[String], weight: u16, italic: bool) -> Vec<ChosenFace> {
                 };
                 let best = faces
                     .iter()
-                    .filter(|face| face.family == family)
+                    .filter(|face| face.family == family && seen(face))
                     .map(rank)
                     .min()?;
                 let chosen = faces
                     .iter()
                     .enumerate()
                     .rev()
-                    .filter(|(_, face)| face.family == family && rank(face) == best)
+                    .filter(|(_, face)| face.family == family && seen(face) && rank(face) == best)
                     .map(|(index, face)| {
                         let within = weight.clamp(face.weight, face.max_weight);
                         // A variable font is instanced at the weight within
@@ -1631,6 +1677,9 @@ pub struct GdiMeasurer {
     measured: RefCell<Vec<Measured>>,
     /// The loaded faces the measurements were made with.
     generation: Cell<u32>,
+    /// The document whose declared faces it measures with; 0 for the
+    /// current one's.
+    scope: Cell<u64>,
 }
 
 impl GdiMeasurer {
@@ -1642,7 +1691,14 @@ impl GdiMeasurer {
             scale: Cell::new(1.0),
             measured: RefCell::default(),
             generation: Cell::new(GENERATION.with(Cell::get)),
+            scope: Cell::new(0),
         }
+    }
+
+    /// Measures with the faces of a document of its own, which
+    /// [`TextMeasurer::font_scope`] names for the faces it loads.
+    pub fn claim_font_scope(&self) {
+        self.scope.set(new_font_scope());
     }
 
     /// Works with the measurements of a font at the current scale.
@@ -1725,7 +1781,12 @@ impl TextMeasurer for GdiMeasurer {
         (u64::from(GENERATION.with(Cell::get)) << 32) | u64::from(self.scale.get().to_bits())
     }
 
+    fn font_scope(&self) -> u64 {
+        self.scope.get()
+    }
+
     fn width(&self, text: &str, font: &Font) -> f32 {
+        let _scope = FontScope::enter(self.scope.get());
         if let Some(width) = self.cached(font, |entry| entry.widths.get(text).copied()) {
             return width;
         }
@@ -1768,6 +1829,7 @@ impl TextMeasurer for GdiMeasurer {
     }
 
     fn normal_extent(&self, text: &str, font: &Font) -> Option<(f32, f32)> {
+        let _scope = FontScope::enter(self.scope.get());
         if font.size <= 0.0 {
             return Some((0.0, 0.0));
         }
@@ -1818,6 +1880,7 @@ impl TextMeasurer for GdiMeasurer {
     }
 
     fn metrics(&self, font: &Font) -> FontMetrics {
+        let _scope = FontScope::enter(self.scope.get());
         if let Some(metrics) = self.cached(font, |entry| entry.metrics) {
             return metrics;
         }
