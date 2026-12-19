@@ -552,6 +552,27 @@ impl Dom {
         self.nodes.len()
     }
 
+    /// How many nodes lie in trees outside the shown documents in which no
+    /// node is `wrapped`: a script can no longer reach them, but the arena
+    /// keeps them.
+    pub fn unreachable_nodes(&self, wrapped: impl Fn(NodeId) -> bool) -> usize {
+        let roots: Vec<NodeId> = (0..self.nodes.len() as u32)
+            .map(|node| self.root_node(NodeId(node), true))
+            .collect();
+        let mut held = vec![false; self.nodes.len()];
+        for (node, root) in roots.iter().enumerate() {
+            if wrapped(NodeId(node as u32)) {
+                held[root.0 as usize] = true;
+            }
+        }
+        roots
+            .iter()
+            .filter(|root| {
+                **root != Dom::DOCUMENT && !self.shown.contains(root) && !held[root.0 as usize]
+            })
+            .count()
+    }
+
     /// The current document: [`Dom::DOCUMENT`], unless a page showing
     /// another document of the tree switched to that one.
     pub fn document(&self) -> NodeId {

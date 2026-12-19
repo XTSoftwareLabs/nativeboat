@@ -587,6 +587,7 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     }
     if full && trace_mode().as_deref() == Some("kinds") {
         crate::platform::write_stderr(&report_kinds(&vertices, &live));
+        crate::platform::write_stderr(&report_dom(&tables, &live));
     }
     let mut dropped = Vec::new();
     // Garbage wrappers leave their tables.
@@ -647,6 +648,41 @@ fn trace_mode() -> Option<alloc::string::String> {
 /// The most common kinds of what a collection kept and freed, as
 /// NATIVEBOAT_TRACE_GC=kinds reports on each full collection: what makes
 /// a program's memory.
+/// For each document tree with a wrapper table: its nodes, and those no
+/// script can reach any more, given the wrappers that stay.
+#[cfg(feature = "dom")]
+fn report_dom(tables: &[TableView], live: &[bool]) -> alloc::string::String {
+    let mut out = alloc::string::String::new();
+    for table in tables {
+        let Some(dom) = table.dom.upgrade() else {
+            continue;
+        };
+        let Ok(dom) = dom.try_borrow() else {
+            continue;
+        };
+        let mut wrapped = alloc::vec![false; dom.node_count()];
+        for (key, member) in &table.members {
+            if let Value::Number(id) = key
+                && live[*member]
+                && let Some(slot) = wrapped.get_mut(*id as usize)
+            {
+                *slot = true;
+            }
+        }
+        let unreachable = dom.unreachable_nodes(|node| wrapped[node.0 as usize]);
+        out.push_str(&alloc::format!(
+            "nativeboat: dom {} nodes, {unreachable} unreachable\n",
+            dom.node_count()
+        ));
+    }
+    out
+}
+
+#[cfg(not(feature = "dom"))]
+fn report_dom(_: &[TableView], _: &[bool]) -> alloc::string::String {
+    alloc::string::String::new()
+}
+
 fn report_kinds(vertices: &[Vertex], live: &[bool]) -> alloc::string::String {
     use alloc::string::String;
     let mut tally: crate::table::HashMap<(bool, String), usize> = crate::table::HashMap::new();
@@ -762,6 +798,8 @@ struct TableView {
     roots: Vec<usize>,
     groups: Vec<Vec<usize>>,
     members: Vec<(Value, usize)>,
+    #[cfg(feature = "dom")]
+    dom: Weak<RefCell<nativeboat_dom::Dom>>,
 }
 
 #[cfg(feature = "dom")]
@@ -795,6 +833,7 @@ fn wrapper_tables(
             roots: Vec::new(),
             groups: Vec::new(),
             members: Vec::new(),
+            dom: table.dom.clone(),
         };
         let mut group_by_root: crate::table::HashMap<u32, usize> = crate::table::HashMap::new();
         for (key, wrapper) in data.pairs() {
