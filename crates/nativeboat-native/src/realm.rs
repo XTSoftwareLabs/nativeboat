@@ -1149,30 +1149,47 @@ impl Realm {
     /// An unmapped strict arguments object. Indexed values do not alias
     /// parameters; its iterator retains the original array-values intrinsic.
     pub fn arguments(&self, values: &[Value]) -> Object {
-        let object = Object::new(Some(self.object_prototype.clone()), Kind::Arguments);
-        for (index, value) in values.iter().enumerate() {
-            object.define(Key::Index(index as u32), Property::data(value.clone()));
-        }
-        object.define(
-            crate::string::static_key!("length"),
-            Property::hidden(Value::Number(values.len() as f64)),
-        );
-        object.define(
-            crate::string::static_key!("callee"),
-            Property {
-                slot: Slot::Accessor {
-                    get: Some(self.throw_type_error.clone()),
-                    set: Some(self.throw_type_error.clone()),
+        let tail = [
+            (
+                crate::string::static_key!("length"),
+                Property::hidden(Value::Number(values.len() as f64)),
+            ),
+            (
+                crate::string::static_key!("callee"),
+                Property {
+                    slot: Slot::Accessor {
+                        get: Some(self.throw_type_error.clone()),
+                        set: Some(self.throw_type_error.clone()),
+                    },
+                    enumerable: false,
+                    configurable: false,
                 },
-                enumerable: false,
-                configurable: false,
-            },
+            ),
+            (
+                Key::Symbol(self.symbols.iterator.clone()),
+                Property::hidden(Value::Object(self.array_values.clone())),
+            ),
+        ];
+        let prototype = Some(self.object_prototype.clone());
+        // Without arguments the object shares its shape with the others
+        // alike; with them, an index key gives it one of its own, built at
+        // once.
+        if values.is_empty() {
+            let object = Object::new(prototype, Kind::Arguments);
+            for (key, property) in tail {
+                object.define(key, property);
+            }
+            return object;
+        }
+        let mut properties = Vec::with_capacity(values.len() + tail.len());
+        properties.extend(
+            values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| (Key::Index(index as u32), Property::data(value.clone()))),
         );
-        object.define(
-            Key::Symbol(self.symbols.iterator.clone()),
-            Property::hidden(Value::Object(self.array_values.clone())),
-        );
-        object
+        properties.extend(tail);
+        Object::with_own_properties(prototype, Kind::Arguments, properties)
     }
 
     /// A sloppy arguments object whose listed indexed properties alias their
