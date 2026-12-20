@@ -608,9 +608,11 @@ fn an_inserted_sibling_rematches_only_the_siblings_whose_place_selectors_test() 
 #[test]
 fn places_matter_only_to_the_elements_whose_compounds_test_them() {
     let mut dom = Dom::from_document(&nativeboat_html::parse_document(
-        "<div id=list><span id=s><b id=sb>x</b></span><div class=row id=r1></div><div class=row id=r2></div></div>",
+        "<div id=list><span id=s><b id=sb>x</b></span><div class=row id=r1></div><div class=row id=r2></div><i id=tail><u id=tu></u></i></div>",
     ));
-    let (sheet, _) = parse_stylesheet(".row:nth-child(odd) {color:red} span b {opacity:.5}");
+    let (sheet, _) = parse_stylesheet(
+        ".row:nth-child(odd) {color:red} span b {opacity:.5} p + .row {opacity:.25}",
+    );
     let sheets = [SheetRef {
         sheet: &sheet,
         origin: Origin::Author,
@@ -624,6 +626,7 @@ fn places_matter_only_to_the_elements_whose_compounds_test_them() {
         id(&dom, "r1"),
         id(&dom, "r2"),
     );
+    let (tail, under) = (id(&dom, "tail"), id(&dom, "tu"));
     let matched = |styles: &Styles, node| styles.retained[&node].matched.clone();
     let first = Styles::compute(&dom, &sheets, &environment);
     assert_eq!(first.get(r1).unwrap().color, Color::BLACK);
@@ -634,10 +637,19 @@ fn places_matter_only_to_the_elements_whose_compounds_test_them() {
     assert_eq!(second.get(r1).unwrap().color, Color::rgb(255, 0, 0));
     assert_eq!(second.get(r2).unwrap().color, Color::BLACK);
     assert_eq!(second.get(b).unwrap().opacity, 0.5);
-    for node in [span, b] {
+    for node in [span, b, tail, under] {
         assert!(Rc::ptr_eq(&matched(&first, node), &matched(&second, node)));
     }
     assert!(!Rc::ptr_eq(&matched(&first, r1), &matched(&second, r1)));
+    // Rows test the siblings before them; the others do not.
+    let row = dom.create_element("p").unwrap();
+    dom.insert_before(list, row, Some(r2)).unwrap();
+    let third = Styles::compute_reusing(&dom, &sheets, &environment, Some(&second));
+    assert_eq!(third.get(r2).unwrap().opacity, 0.25);
+    assert_eq!(third.get(r1).unwrap().opacity, 1.0);
+    for node in [span, b, tail, under] {
+        assert!(Rc::ptr_eq(&matched(&second, node), &matched(&third, node)));
+    }
 }
 
 #[test]

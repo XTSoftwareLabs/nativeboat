@@ -522,6 +522,19 @@ fn related_state(dom: &Dom, node: NodeId, features: &RelatedFeatures) -> u64 {
 
 /// What selectors with the [`structure`] flags test of each child's place
 /// among its siblings, as one word per child.
+/// The [`structure`] flags the compounds an element can match test of its
+/// place among its siblings.
+fn element_structure(dom: &Dom, node: NodeId, relations: &Relations) -> u16 {
+    let class = dom.get_attribute(node, "class").unwrap_or("");
+    let classes: Vec<&str> = class.split_ascii_whitespace().collect();
+    relations.structure_of(
+        dom.local_name(node).unwrap_or_default(),
+        dom.get_attribute(node, "id"),
+        &classes,
+        &|name| dom.has_attribute(node, name),
+    )
+}
+
 fn places(dom: &Dom, children: &[NodeId], relations: &Relations) -> Vec<u64> {
     let count = children.len();
     let types: Vec<(&str, u64)> = if relations.structure & structure::OF_TYPE != 0 {
@@ -545,14 +558,7 @@ fn places(dom: &Dom, children: &[NodeId], relations: &Relations) -> Vec<u64> {
             let flags = if relations.structure & !structure::PRECEDING == 0 {
                 0
             } else {
-                let class = dom.get_attribute(*child, "class").unwrap_or("");
-                let classes: Vec<&str> = class.split_ascii_whitespace().collect();
-                relations.structure_of(
-                    dom.local_name(*child).unwrap_or_default(),
-                    dom.get_attribute(*child, "id"),
-                    &classes,
-                    &|name| dom.has_attribute(*child, name),
-                )
+                element_structure(dom, *child, relations)
             };
             let mut hash = Fnv::new();
             let mut add = |flag: u16, value: usize| {
@@ -1367,8 +1373,16 @@ impl Styles {
                 }
             }
             let mut contexts = Vec::with_capacity(children.len());
+            // A child that can match no compound right of `+` or `~` has no
+            // siblings before it in its context.
+            let alone = Fnv::new().word(lineage);
             for (child, place) in children.into_iter().zip(places) {
-                let within = preceding.word(u64::from(child.0)).word(place);
+                let after = slot
+                    || (relations.structure & structure::PRECEDING != 0
+                        && element_structure(dom, child, relations) & structure::PRECEDING != 0);
+                let within = if after { preceding } else { alone }
+                    .word(u64::from(child.0))
+                    .word(place);
                 if rendered || paths.contains(&child) {
                     let context = within.word(element_state(dom, child)).0;
                     let lineage = within

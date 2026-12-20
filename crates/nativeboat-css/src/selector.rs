@@ -575,17 +575,39 @@ impl Relations {
     /// else the compound requires of it, in the selector and the lists the
     /// compounds hold, as [`Relations::add_selector`] walks them.
     fn add_positions(&mut self, selector: &Selector) {
-        for compound in &selector.compounds {
+        for (index, compound) in selector.compounds.iter().enumerate() {
+            // A compound right of `+` or `~` tests the siblings before its
+            // element, as `:nth-child(of S)` counts them.
+            let after_sibling = index
+                .checked_sub(1)
+                .and_then(|before| selector.combinators.get(before))
+                .is_some_and(|combinator| {
+                    matches!(
+                        combinator,
+                        Combinator::NextSibling | Combinator::SubsequentSibling
+                    )
+                });
             let flags = compound
                 .simple
                 .iter()
                 .map(|simple| match simple {
+                    SimpleSelector::PseudoClass(
+                        pseudo @ (PseudoClass::NthChildOf(..) | PseudoClass::NthLastChildOf(..)),
+                    )
+                    | SimpleSelector::PartState(
+                        pseudo @ (PseudoClass::NthChildOf(..) | PseudoClass::NthLastChildOf(..)),
+                    ) => structure_of(pseudo) | structure::PRECEDING,
                     SimpleSelector::PseudoClass(pseudo) | SimpleSelector::PartState(pseudo) => {
                         structure_of(pseudo)
                     }
                     _ => 0,
                 })
-                .fold(0, |all, flags| all | flags);
+                .fold(0, |all, flags| all | flags)
+                | if after_sibling {
+                    structure::PRECEDING
+                } else {
+                    0
+                };
             self.positions.guard(compound, u32::from(flags));
             self.positions.states |= u32::from(flags);
             for simple in &compound.simple {
