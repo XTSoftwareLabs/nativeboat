@@ -2438,6 +2438,15 @@ impl Painter<'_> {
     /// shadows and borders, with its left and right edges only where the
     /// element starts and ends.
     fn inline_box(&mut self, part: &InlineBoxRect, frame: Frame, surface: &mut Surface) {
+        // The element's client rects are its parts' border boxes, with
+        // their padding and borders, shown or not, as in Chromium.
+        let bounds = frame.region(frame.local(part.rect)).bounds();
+        let rect = self
+            .scene
+            .rects
+            .get(&part.node)
+            .map_or(bounds, |rect| union(*rect, bounds));
+        self.scene.rects.insert(part.node, rect);
         let Some(style) = self.styles.get(part.node) else {
             return;
         };
