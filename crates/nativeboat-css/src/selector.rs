@@ -388,6 +388,12 @@ impl RelatedFeatures {
                 _ => 0,
             })
             .fold(0, |all, flags| all | flags);
+        self.guard(compound, states);
+    }
+
+    /// Records flags a compound tests with what else it requires of an
+    /// element.
+    fn guard(&mut self, compound: &Compound, states: u32) {
         if states == 0 {
             return;
         }
@@ -480,6 +486,146 @@ pub struct Relations {
     /// The [`structure`] flags: what any compound tests of an element's
     /// place among its siblings.
     pub structure: u16,
+    /// The compounds that test an element's place, as guards whose
+    /// `states` are [`structure`] flags: an element that cannot match the
+    /// rest of any of them has a place no selector tests.
+    pub positions: RelatedFeatures,
+    /// Whose selectors test each feature of ancestors.
+    pub cares: Cares,
+}
+
+/// For each feature compounds test of ancestors, the subject keys of the
+/// selectors that test it: what their subject compounds require of an
+/// element (`.class`, `#id`, a tag or `[attribute]`, by index into
+/// [`Cares::keys`]). Key 0 stands for subjects that require none. When an
+/// ancestor's feature changes, only elements with a key that cares can
+/// match differently.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cares {
+    /// The subject keys; the first is the empty key of subjects that
+    /// require nothing.
+    pub keys: Vec<String>,
+    key_index: alloc::collections::BTreeMap<String, u32>,
+    /// By class.
+    pub classes: alloc::collections::BTreeMap<String, alloc::collections::BTreeSet<u32>>,
+    /// By lowercased attribute name.
+    pub attributes: alloc::collections::BTreeMap<String, alloc::collections::BTreeSet<u32>>,
+    /// Of any id.
+    pub ids: alloc::collections::BTreeSet<u32>,
+    /// By [`state`] flag, one bit each.
+    pub states: alloc::collections::BTreeMap<u32, alloc::collections::BTreeSet<u32>>,
+    /// Of `:empty`.
+    pub empty: alloc::collections::BTreeSet<u32>,
+}
+
+impl Cares {
+    /// The index of a selector's subject key.
+    fn key_of(&mut self, selector: &Selector) -> u32 {
+        if self.keys.is_empty() {
+            self.keys.push(String::new());
+            self.key_index.insert(String::new(), 0);
+        }
+        let subject = selector
+            .compounds
+            .last()
+            .filter(|_| selector.pseudo_element != Some(PseudoElement::Slotted));
+        let key = subject.and_then(|compound| {
+            let class = compound.simple.iter().find_map(|simple| match simple {
+                SimpleSelector::Class(class) => Some(format!(".{class}")),
+                _ => None,
+            });
+            let id = || {
+                compound.simple.iter().find_map(|simple| match simple {
+                    SimpleSelector::Id(id) => Some(format!("#{id}")),
+                    _ => None,
+                })
+            };
+            let attribute = || {
+                compound.simple.iter().find_map(|simple| match simple {
+                    SimpleSelector::Attribute(attribute) => Some(format!("[{}]", attribute.name)),
+                    _ => None,
+                })
+            };
+            class
+                .or_else(id)
+                .or_else(|| compound.tag.clone().filter(|tag| tag != "*"))
+                .or_else(attribute)
+        });
+        let Some(key) = key else {
+            return 0;
+        };
+        if let Some(index) = self.key_index.get(&key) {
+            return *index;
+        }
+        let index = u32::try_from(self.keys.len()).unwrap_or(0);
+        self.keys.push(key.clone());
+        self.key_index.insert(key, index);
+        index
+    }
+
+    /// Records that selectors with subject key `key` test a simple selector
+    /// of ancestors.
+    fn add_simple(&mut self, key: u32, simple: &SimpleSelector) {
+        match simple {
+            SimpleSelector::Id(_) => {
+                self.ids.insert(key);
+            }
+            SimpleSelector::Class(name) => {
+                self.classes.entry(name.clone()).or_default().insert(key);
+            }
+            SimpleSelector::Attribute(attribute) => self.add_attribute(key, &attribute.name),
+            SimpleSelector::PseudoClass(pseudo) | SimpleSelector::PartState(pseudo) => {
+                if *pseudo == PseudoClass::Empty {
+                    self.empty.insert(key);
+                }
+                self.add_states(key, state_flags(pseudo));
+            }
+        }
+    }
+
+    fn add_attribute(&mut self, key: u32, name: &str) {
+        self.attributes
+            .entry(name.to_ascii_lowercase())
+            .or_default()
+            .insert(key);
+    }
+
+    fn add_states(&mut self, key: u32, states: u32) {
+        for bit in 0..32 {
+            if states & (1 << bit) != 0 {
+                self.states.entry(1 << bit).or_default().insert(key);
+            }
+        }
+    }
+
+    /// Whether an element with these features has a key some selector
+    /// testing a feature among `keys` holds: the empty key always does.
+    pub fn holds(
+        &self,
+        keys: &alloc::collections::BTreeSet<u32>,
+        tag: &str,
+        id: Option<&str>,
+        classes: &[&str],
+        has_attribute: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        keys.iter().any(|key| {
+            let Some(text) = self.keys.get(*key as usize) else {
+                return true;
+            };
+            if text.is_empty() {
+                return true;
+            }
+            if let Some(class) = text.strip_prefix('.') {
+                classes.contains(&class)
+            } else if let Some(wanted) = text.strip_prefix('#') {
+                id == Some(wanted)
+            } else if let Some(name) = text.strip_prefix('[') {
+                has_attribute(name.strip_suffix(']').unwrap_or(name))
+            } else {
+                text.eq_ignore_ascii_case(tag)
+            }
+        })
+    }
 }
 
 /// What selectors test of an element's place among its siblings.
@@ -543,10 +689,82 @@ impl Relations {
         } else {
             Role::Subject
         };
-        self.add_selector(selector, role);
+        let key = self.cares.key_of(selector);
+        self.add_selector(selector, role, key);
+        self.add_positions(selector);
     }
 
-    fn add_selector(&mut self, selector: &Selector, subject: Role) {
+    /// The [`structure`] flags compounds test of an element with these
+    /// features, as far as its type, id, classes and attributes tell.
+    pub fn structure_of(
+        &self,
+        tag: &str,
+        id: Option<&str>,
+        classes: &[&str],
+        has_attribute: &dyn Fn(&str) -> bool,
+    ) -> u16 {
+        // Guards hold structure flags, which fit in their low bits.
+        let flags = self.positions.states_of(tag, id, classes, has_attribute);
+        u16::try_from(flags).unwrap_or(u16::MAX) & self.structure
+    }
+
+    /// Records what each compound tests of an element's place, with what
+    /// else the compound requires of it, in the selector and the lists the
+    /// compounds hold, as [`Relations::add_selector`] walks them.
+    fn add_positions(&mut self, selector: &Selector) {
+        for (index, compound) in selector.compounds.iter().enumerate() {
+            // A compound right of `+` or `~` tests the siblings before its
+            // element, as `:nth-child(of S)` counts them.
+            let after_sibling = index
+                .checked_sub(1)
+                .and_then(|before| selector.combinators.get(before))
+                .is_some_and(|combinator| {
+                    matches!(
+                        combinator,
+                        Combinator::NextSibling | Combinator::SubsequentSibling
+                    )
+                });
+            let flags = compound
+                .simple
+                .iter()
+                .map(|simple| match simple {
+                    SimpleSelector::PseudoClass(
+                        pseudo @ (PseudoClass::NthChildOf(..) | PseudoClass::NthLastChildOf(..)),
+                    )
+                    | SimpleSelector::PartState(
+                        pseudo @ (PseudoClass::NthChildOf(..) | PseudoClass::NthLastChildOf(..)),
+                    ) => structure_of(pseudo) | structure::PRECEDING,
+                    SimpleSelector::PseudoClass(pseudo) | SimpleSelector::PartState(pseudo) => {
+                        structure_of(pseudo)
+                    }
+                    _ => 0,
+                })
+                .fold(0, |all, flags| all | flags)
+                | if after_sibling {
+                    structure::PRECEDING
+                } else {
+                    0
+                };
+            self.positions.guard(compound, u32::from(flags));
+            self.positions.states |= u32::from(flags);
+            for simple in &compound.simple {
+                if let SimpleSelector::PseudoClass(pseudo) | SimpleSelector::PartState(pseudo) =
+                    simple
+                    && let PseudoClass::Not(list)
+                    | PseudoClass::Is(list)
+                    | PseudoClass::Where(list)
+                    | PseudoClass::NthChildOf(_, list)
+                    | PseudoClass::NthLastChildOf(_, list)
+                    | PseudoClass::Host(Some(list))
+                    | PseudoClass::HostContext(list) = pseudo
+                {
+                    list.0.iter().for_each(|nested| self.add_positions(nested));
+                }
+            }
+        }
+    }
+
+    fn add_selector(&mut self, selector: &Selector, subject: Role, key: u32) {
         let last = selector.compounds.len().saturating_sub(1);
         for (index, compound) in selector.compounds.iter().enumerate() {
             let role = match selector.combinators.get(index) {
@@ -578,15 +796,15 @@ impl Relations {
                     ) => list
                         .0
                         .iter()
-                        .for_each(|nested| self.add_selector(nested, role)),
+                        .for_each(|nested| self.add_selector(nested, role, key)),
                     SimpleSelector::PseudoClass(
                         PseudoClass::NthChildOf(_, list) | PseudoClass::NthLastChildOf(_, list),
                     )
                     | SimpleSelector::PartState(
                         PseudoClass::NthChildOf(_, list) | PseudoClass::NthLastChildOf(_, list),
                     ) => list.0.iter().for_each(|nested| {
-                        self.add_selector(nested, role);
-                        self.add_selector(nested, Role::Sibling);
+                        self.add_selector(nested, role, key);
+                        self.add_selector(nested, Role::Sibling, key);
                     }),
                     // An element's language and direction come from its
                     // ancestors' attributes.
@@ -594,10 +812,13 @@ impl Relations {
                     | SimpleSelector::PartState(PseudoClass::Lang(_)) => {
                         self.ancestors.attributes.insert("lang".to_owned());
                         self.ancestors.attributes.insert("xml:lang".to_owned());
+                        self.cares.add_attribute(key, "lang");
+                        self.cares.add_attribute(key, "xml:lang");
                     }
                     SimpleSelector::PseudoClass(PseudoClass::Dir(_))
                     | SimpleSelector::PartState(PseudoClass::Dir(_)) => {
                         self.ancestors.attributes.insert("dir".to_owned());
+                        self.cares.add_attribute(key, "dir");
                     }
                     // What `:host()` and `:host-context()` test is of the
                     // host and its ancestors, outside the shadow tree.
@@ -606,11 +827,14 @@ impl Relations {
                     ) => list
                         .0
                         .iter()
-                        .for_each(|nested| self.add_selector(nested, Role::Ancestor)),
+                        .for_each(|nested| self.add_selector(nested, Role::Ancestor, key)),
                     simple => match role {
                         Role::Subject => {}
                         Role::Sibling => self.siblings.add_simple(simple),
-                        Role::Ancestor => self.ancestors.add_simple(simple),
+                        Role::Ancestor => {
+                            self.ancestors.add_simple(simple);
+                            self.cares.add_simple(key, simple);
+                        }
                     },
                 }
             }

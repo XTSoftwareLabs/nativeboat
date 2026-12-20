@@ -5,7 +5,7 @@ use crate::prelude::*;
 use nativeboat_css::cascade::merge_matches;
 use nativeboat_css::container::QueryContainer;
 use nativeboat_css::parser::{Declaration, parse_declaration_list};
-use nativeboat_css::selector::{RelatedFeatures, Specificity, structure};
+use nativeboat_css::selector::{Cares, RelatedFeatures, Relations, Specificity, structure};
 use nativeboat_css::types::{ContainerType, Display, Overflow};
 use nativeboat_css::{
     ComputedStyle, PseudoElement, Renumbering, RuleMap, SheetRef, StyleEnvironment,
@@ -251,6 +251,14 @@ pub struct Styles {
     /// Each styled element's selector context: its inputs and what
     /// selectors test of its siblings and ancestors.
     contexts: HashMap<NodeId, u64>,
+    /// Each styled element's context without what selectors test of its
+    /// ancestors, which [`Styles::related`] holds: an element whose
+    /// ancestors changed only in features no selector its keys allow tests
+    /// keeps its matches.
+    keyed_contexts: HashMap<NodeId, u64>,
+    /// What selectors test of each element as an ancestor: the hash
+    /// [`related_state`] gives and the features.
+    related: HashMap<NodeId, (u64, Rc<[Feature]>)>,
     /// The rules with `:has()` in their subject compound that each element
     /// and its pseudo-elements matched, with the state they depend on: the
     /// element's context and its parent's subtree.
@@ -520,11 +528,138 @@ fn related_state(dom: &Dom, node: NodeId, features: &RelatedFeatures) -> u64 {
     hash.0
 }
 
+/// An element's context and lineage without what selectors test of its
+/// ancestors, what they test of it as one, and the subject keys of the
+/// selectors that test what changed of its ancestors since the last
+/// computation (`None` when nothing did).
+#[derive(Debug, Clone)]
+struct Keyed {
+    context: u64,
+    lineage: u64,
+    related: u64,
+    changed: Option<Rc<HashSet<u32>>>,
+}
+
+/// A feature selectors test of an element as an ancestor.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Feature {
+    Class(String),
+    /// A lowercased attribute name and a hash of its value.
+    Attribute(String, u64),
+    /// A hash of the id.
+    Id(u64),
+    /// One [`nativeboat_css::selector::state`] flag.
+    State(u32),
+    Empty,
+}
+
+/// The features `features` holds that selectors test of `node` as an
+/// ancestor, as [`related_state`] hashes them, in order.
+fn ancestor_features(dom: &Dom, node: NodeId, features: &RelatedFeatures) -> Vec<Feature> {
+    use nativeboat_css::selector::Element;
+    let element = ElementRef::new(dom, node);
+    let mut found = Vec::new();
+    for (name, value) in dom.attribute_list(node).iter() {
+        let tested = features
+            .attributes
+            .iter()
+            .any(|attribute| attribute.eq_ignore_ascii_case(name));
+        if tested {
+            found.push(Feature::Attribute(
+                name.to_ascii_lowercase(),
+                Fnv::new().text(value).0,
+            ));
+        }
+        if features.ids && name == "id" {
+            found.push(Feature::Id(Fnv::new().text(value).0));
+        }
+        if name == "class" && !features.classes.is_empty() {
+            for class in value
+                .split_ascii_whitespace()
+                .filter(|class| features.classes.contains(*class))
+            {
+                found.push(Feature::Class(class.to_owned()));
+            }
+        }
+    }
+    if features.states != 0 {
+        let class = dom.get_attribute(node, "class").unwrap_or("");
+        let classes: Vec<&str> = class.split_ascii_whitespace().collect();
+        let states = element.state()
+            & features.states_of(
+                element.local_name(),
+                dom.get_attribute(node, "id"),
+                &classes,
+                &|name| dom.has_attribute(node, name),
+            );
+        for bit in 0..32 {
+            if states & (1 << bit) != 0 {
+                found.push(Feature::State(1 << bit));
+            }
+        }
+    }
+    if features.empty && element.is_empty() {
+        found.push(Feature::Empty);
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// Adds to `keys` the subject keys of the selectors that test a feature
+/// one of `old` and `new` has and the other lacks.
+fn changed_keys(cares: &Cares, old: &[Feature], new: &[Feature], keys: &mut HashSet<u32>) {
+    let differ = old
+        .iter()
+        .filter(|feature| new.binary_search(feature).is_err())
+        .chain(
+            new.iter()
+                .filter(|feature| old.binary_search(feature).is_err()),
+        );
+    for feature in differ {
+        let caring = match feature {
+            Feature::Class(name) => cares.classes.get(name),
+            Feature::Attribute(name, _) => cares.attributes.get(name),
+            Feature::Id(_) => Some(&cares.ids),
+            Feature::State(bit) => cares.states.get(bit),
+            Feature::Empty => Some(&cares.empty),
+        };
+        keys.extend(caring.into_iter().flatten());
+    }
+}
+
+/// Whether an element has a key in `keys`, so that what changed of its
+/// ancestors may change what it matches.
+fn holds_key(dom: &Dom, node: NodeId, cares: &Cares, keys: &HashSet<u32>) -> bool {
+    let class = dom.get_attribute(node, "class").unwrap_or("");
+    let classes: Vec<&str> = class.split_ascii_whitespace().collect();
+    cares.holds(
+        keys,
+        dom.local_name(node).unwrap_or_default(),
+        dom.get_attribute(node, "id"),
+        &classes,
+        &|name| dom.has_attribute(node, name),
+    )
+}
+
+/// The [`structure`] flags the compounds an element can match test of its
+/// place among its siblings.
+fn element_structure(dom: &Dom, node: NodeId, relations: &Relations) -> u16 {
+    let class = dom.get_attribute(node, "class").unwrap_or("");
+    let classes: Vec<&str> = class.split_ascii_whitespace().collect();
+    relations.structure_of(
+        dom.local_name(node).unwrap_or_default(),
+        dom.get_attribute(node, "id"),
+        &classes,
+        &|name| dom.has_attribute(node, name),
+    )
+}
+
 /// What selectors with the [`structure`] flags test of each child's place
 /// among its siblings, as one word per child.
-fn places(dom: &Dom, children: &[NodeId], flags: u16) -> Vec<u64> {
+fn places(dom: &Dom, children: &[NodeId], relations: &Relations) -> Vec<u64> {
     let count = children.len();
-    let types: Vec<(&str, u64)> = if flags & structure::OF_TYPE != 0 {
+    let types: Vec<(&str, u64)> = if relations.structure & structure::OF_TYPE != 0 {
         children
             .iter()
             .map(|child| {
@@ -540,7 +675,13 @@ fn places(dom: &Dom, children: &[NodeId], flags: u16) -> Vec<u64> {
     children
         .iter()
         .enumerate()
-        .map(|(index, _)| {
+        .map(|(index, child)| {
+            // Only what the compounds this child can match test of its place.
+            let flags = if relations.structure & !structure::PRECEDING == 0 {
+                0
+            } else {
+                element_structure(dom, *child, relations)
+            };
             let mut hash = Fnv::new();
             let mut add = |flag: u16, value: usize| {
                 if flags & flag != 0 {
@@ -593,7 +734,7 @@ fn selector_state(dom: &Dom) -> u64 {
 
 /// What selectors test of the place of each element a slot shows among
 /// its own siblings, the host's children, which are not the slot's.
-fn slotted_places(dom: &Dom, children: &[NodeId], flags: u16) -> Vec<u64> {
+fn slotted_places(dom: &Dom, children: &[NodeId], relations: &Relations) -> Vec<u64> {
     children
         .iter()
         .map(|child| {
@@ -602,7 +743,7 @@ fn slotted_places(dom: &Dom, children: &[NodeId], flags: u16) -> Vec<u64> {
                 .map(|parent| dom.child_elements(parent))
                 .unwrap_or_default();
             let index = siblings.iter().position(|sibling| sibling == child);
-            index.map_or(0, |index| places(dom, &siblings, flags)[index])
+            index.map_or(0, |index| places(dom, &siblings, relations)[index])
         })
         .collect()
 }
@@ -924,6 +1065,9 @@ impl Styles {
         // element a `<use>` shows, their context and their lineage, and
         // whether a `:has()` answer above them may have changed.
         // And whether the query containers above it are as they were.
+        // And its context and lineage without what selectors test of its
+        // ancestors, with the subject keys of the selectors that test what
+        // changed of them.
         type Pending = (
             NodeId,
             Option<Rc<ComputedStyle>>,
@@ -932,7 +1076,9 @@ impl Styles {
             u64,
             bool,
             bool,
+            Keyed,
         );
+        let root_related = related_state(dom, root, &relations.ancestors);
         let mut pending: Vec<Pending> = vec![(
             root,
             None,
@@ -941,12 +1087,18 @@ impl Styles {
                 .word(u64::from(root.0))
                 .word(element_state(dom, root))
                 .0,
-            Fnv::new()
-                .word(u64::from(root.0))
-                .word(related_state(dom, root, &relations.ancestors))
-                .0,
+            Fnv::new().word(u64::from(root.0)).word(root_related).0,
             false,
             true,
+            Keyed {
+                context: Fnv::new()
+                    .word(u64::from(root.0))
+                    .word(element_state(dom, root))
+                    .0,
+                lineage: Fnv::new().word(u64::from(root.0)).0,
+                related: root_related,
+                changed: None,
+            },
         )];
         // The DOM does not change while it is styled: each element's
         // `:has()` answers serve every rule and descendant that asks.
@@ -1008,7 +1160,8 @@ impl Styles {
                 }
             }
         }
-        while let Some((node, parent, shown, context, lineage, stale, above)) = pending.pop() {
+        while let Some((node, parent, shown, context, lineage, stale, above, keyed)) = pending.pop()
+        {
             let element = ElementRef::new(dom, node).remembering(&answers);
             let fields = matches!(dom.local_name(node), Some("input" | "textarea"));
             // List items and summaries show markers that `::marker` styles.
@@ -1023,8 +1176,39 @@ impl Styles {
             .flatten()
             .filter(|_| with_pseudo)
             .collect();
-            let unchanged =
-                previous.filter(|previous| previous.contexts.get(&node) == Some(&context));
+            // What selectors test of this element as an ancestor, and the
+            // keys of the selectors that test what changed of it or above it.
+            let previous_related = previous.and_then(|previous| previous.related.get(&node));
+            let features = match previous_related {
+                Some((hash, features)) if *hash == keyed.related => features.clone(),
+                _ => Rc::from(ancestor_features(dom, node, &relations.ancestors)),
+            };
+            let below = match previous_related {
+                Some((hash, _)) if *hash == keyed.related => keyed.changed.clone(),
+                Some((_, old)) => {
+                    let mut keys = keyed.changed.as_deref().cloned().unwrap_or_default();
+                    changed_keys(&relations.cares, old, &features, &mut keys);
+                    Some(Rc::new(keys))
+                }
+                // Nothing is known of how a new element changed: the empty
+                // key stands for every element.
+                None => Some(Rc::new(HashSet::from([0]))),
+            };
+            styles.related.insert(node, (keyed.related, features));
+            styles.keyed_contexts.insert(node, keyed.context);
+            let same_context =
+                previous.is_some_and(|previous| previous.contexts.get(&node) == Some(&context));
+            // An element whose own inputs and places are as they were, and
+            // whose ancestors changed only in what no selector it could match
+            // tests, matches the same.
+            let unchanged = previous.filter(|previous| {
+                same_context
+                    || (previous.keyed_contexts.get(&node) == Some(&keyed.context)
+                        && keyed
+                            .changed
+                            .as_ref()
+                            .is_none_or(|keys| !holds_key(dom, node, &relations.cares, keys)))
+            });
             styles.stats[0] += 1;
             styles.stats[1] += u32::from(unchanged.is_some());
             let matched = unchanged
@@ -1296,7 +1480,7 @@ impl Styles {
             if let Some(previous) = previous.filter(|previous| {
                 above
                     && kept
-                    && unchanged.is_some()
+                    && same_context
                     && !stale
                     && !shown
                     && !targets.contains(&node)
@@ -1328,9 +1512,9 @@ impl Styles {
             let children = dom.flat_child_elements(node);
             let slot = dom.is_assigning_slot(node);
             let places = if slot {
-                slotted_places(dom, &children, relations.structure)
+                slotted_places(dom, &children, relations)
             } else {
-                places(dom, &children, relations.structure)
+                places(dom, &children, relations)
             };
             // A child's context holds what selectors test of its siblings:
             // its place among them, and the siblings before it when
@@ -1338,7 +1522,10 @@ impl Styles {
             // among them changes no other child's context otherwise. The
             // elements a slot shows have the host's children as siblings,
             // all of which their contexts hold.
+            // The keyed lineage follows the same words without what
+            // selectors test of the ancestors.
             let mut preceding = Fnv::new().word(lineage);
+            let mut keyed_preceding = Fnv::new().word(keyed.lineage);
             if slot {
                 for sibling in children
                     .first()
@@ -1346,30 +1533,47 @@ impl Styles {
                     .map(|host| dom.child_elements(host))
                     .unwrap_or_default()
                 {
-                    preceding = preceding.word(u64::from(sibling.0)).word(related_state(
-                        dom,
-                        sibling,
-                        &relations.siblings,
-                    ));
+                    let state = related_state(dom, sibling, &relations.siblings);
+                    preceding = preceding.word(u64::from(sibling.0)).word(state);
+                    keyed_preceding = keyed_preceding.word(u64::from(sibling.0)).word(state);
                 }
             }
             let mut contexts = Vec::with_capacity(children.len());
+            // A child that can match no compound right of `+` or `~` has no
+            // siblings before it in its context.
+            let alone = Fnv::new().word(lineage);
+            let keyed_alone = Fnv::new().word(keyed.lineage);
             for (child, place) in children.into_iter().zip(places) {
-                let within = preceding.word(u64::from(child.0)).word(place);
+                let after = slot
+                    || (relations.structure & structure::PRECEDING != 0
+                        && element_structure(dom, child, relations) & structure::PRECEDING != 0);
+                let (within, keyed_within) = if after {
+                    (preceding, keyed_preceding)
+                } else {
+                    (alone, keyed_alone)
+                };
+                let within = within.word(u64::from(child.0)).word(place);
+                let keyed_within = keyed_within.word(u64::from(child.0)).word(place);
                 if rendered || paths.contains(&child) {
-                    let context = within.word(element_state(dom, child)).0;
-                    let lineage = within
-                        .word(related_state(dom, child, &relations.ancestors))
-                        .0;
-                    contexts.push((child, context, lineage));
+                    let own = element_state(dom, child);
+                    let related = related_state(dom, child, &relations.ancestors);
+                    let context = within.word(own).0;
+                    let lineage = within.word(related).0;
+                    let keyed = Keyed {
+                        context: keyed_within.word(own).0,
+                        lineage: keyed_within.0,
+                        related,
+                        changed: below.clone(),
+                    };
+                    contexts.push((child, context, lineage, keyed));
                 }
                 if relations.structure & structure::PRECEDING != 0 {
-                    preceding = preceding
-                        .word(related_state(dom, child, &relations.siblings))
-                        .word(place);
+                    let state = related_state(dom, child, &relations.siblings);
+                    preceding = preceding.word(state).word(place);
+                    keyed_preceding = keyed_preceding.word(state).word(place);
                 }
             }
-            for (child, context, lineage) in contexts.into_iter().rev() {
+            for (child, context, lineage, keyed) in contexts.into_iter().rev() {
                 pending.push((
                     child,
                     Some(style.clone()),
@@ -1378,6 +1582,7 @@ impl Styles {
                     lineage,
                     stale,
                     above,
+                    keyed,
                 ));
             }
             styles.anchoring |= !style.anchoring.names.0.is_empty() || style.anchoring.anchored();
@@ -1404,6 +1609,8 @@ impl Styles {
             self.anchoring |= !style.anchoring.names.0.is_empty() || style.anchoring.anchored();
             self.elements.insert(child, style.clone());
             copy_entry(&previous.contexts, &mut self.contexts, child);
+            copy_entry(&previous.keyed_contexts, &mut self.keyed_contexts, child);
+            copy_entry(&previous.related, &mut self.related, child);
             copy_entry(&previous.retained, &mut self.retained, child);
             copy_entry(
                 &previous.subject_relational,

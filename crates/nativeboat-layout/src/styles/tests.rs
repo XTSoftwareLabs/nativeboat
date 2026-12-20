@@ -545,6 +545,69 @@ fn descendants_keep_their_matches_unless_an_ancestor_selector_tests_the_change()
     assert_eq!(third.context_changes(&dom, &second), [(d, 5)]);
 }
 
+/// A change of an ancestor's class or state rematches only the elements
+/// that a selector testing it could match: those with its subject's key.
+/// Selectors whose subjects require nothing rematch every element below.
+#[test]
+fn ancestor_changes_rematch_only_the_elements_whose_selectors_test_them() {
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div id=root><div id=list tabindex=0><p class=x id=x>a</p><p class=y id=y>b</p>\
+         <span id=s><b id=b>c</b></span></div></div>",
+    ));
+    let (sheet, _) = parse_stylesheet(
+        ".dark .x {color:blue} .y {color:green} .list:focus-within .y {opacity:.5} \
+         .wide * {opacity:.25}",
+    );
+    let sheets = [SheetRef {
+        sheet: &sheet,
+        origin: Origin::Author,
+    }];
+    let environment = StyleEnvironment::default();
+    let id = |dom: &Dom, name| dom.get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let (root, list, x, y, span, b) = (
+        id(&dom, "root"),
+        id(&dom, "list"),
+        id(&dom, "x"),
+        id(&dom, "y"),
+        id(&dom, "s"),
+        id(&dom, "b"),
+    );
+    let matched = |styles: &Styles, node| styles.retained[&node].matched.clone();
+    let first = Styles::compute(&dom, &sheets, &environment);
+    // `dark` matters to `.x` alone.
+    dom.set_attribute(root, "class", "dark").unwrap();
+    let second = Styles::compute_reusing(&dom, &sheets, &environment, Some(&first));
+    assert_eq!(second.get(x).unwrap().color, Color::rgb(0, 0, 255));
+    assert!(!Rc::ptr_eq(&matched(&first, x), &matched(&second, x)));
+    for node in [list, y, span, b] {
+        assert!(Rc::ptr_eq(&matched(&first, node), &matched(&second, node)));
+    }
+    // The list's focus matters to `.y` alone.
+    dom.set_attribute(list, "class", "list").unwrap();
+    let third = Styles::compute_reusing(&dom, &sheets, &environment, Some(&second));
+    assert!(dom.set_focus(Some(list), false).is_some());
+    let fourth = Styles::compute_reusing(&dom, &sheets, &environment, Some(&third));
+    assert_eq!(fourth.get(y).unwrap().opacity, 0.5);
+    assert!(!Rc::ptr_eq(&matched(&third, y), &matched(&fourth, y)));
+    for node in [x, span, b] {
+        assert!(Rc::ptr_eq(&matched(&third, node), &matched(&fourth, node)));
+    }
+    // `wide` matters to every element below.
+    dom.set_attribute(root, "class", "dark wide").unwrap();
+    let fifth = Styles::compute_reusing(&dom, &sheets, &environment, Some(&fourth));
+    for node in [list, x, span, b] {
+        assert_eq!(fifth.get(node).unwrap().opacity, 0.25);
+        assert!(!Rc::ptr_eq(&matched(&fourth, node), &matched(&fifth, node)));
+    }
+    // The focused list's rule is the more specific.
+    assert_eq!(fifth.get(y).unwrap().opacity, 0.5);
+    // Styles computed afresh agree.
+    let fresh = Styles::compute(&dom, &sheets, &environment);
+    for (node, computed) in fresh.iter() {
+        assert_eq!(fifth.get(node).map(|style| &**style), Some(computed));
+    }
+}
+
 #[test]
 fn an_inserted_sibling_rematches_only_the_siblings_whose_place_selectors_test() {
     let mut dom = Dom::from_document(&nativeboat_html::parse_document(
@@ -605,6 +668,57 @@ fn an_inserted_sibling_rematches_only_the_siblings_whose_place_selectors_test() 
     let typed = Styles::compute_reusing(&dom, &sheets, &environment, Some(&inserted));
     assert_eq!(typed.get(before).unwrap().color, Color::rgb(0, 128, 0));
     assert_eq!(typed.get(p).unwrap().color, Color::BLACK);
+}
+
+/// An element's place among its siblings is in its context only when a
+/// compound it can match tests it: inserting a sibling before it moves the
+/// indexes of rows, which rematch, and leaves the other children and their
+/// subtrees with their matches.
+#[test]
+fn places_matter_only_to_the_elements_whose_compounds_test_them() {
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div id=list><span id=s><b id=sb>x</b></span><div class=row id=r1></div><div class=row id=r2></div><i id=tail><u id=tu></u></i></div>",
+    ));
+    let (sheet, _) = parse_stylesheet(
+        ".row:nth-child(odd) {color:red} span b {opacity:.5} p + .row {opacity:.25}",
+    );
+    let sheets = [SheetRef {
+        sheet: &sheet,
+        origin: Origin::Author,
+    }];
+    let environment = StyleEnvironment::default();
+    let id = |dom: &Dom, name| dom.get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let (list, span, b, r1, r2) = (
+        id(&dom, "list"),
+        id(&dom, "s"),
+        id(&dom, "sb"),
+        id(&dom, "r1"),
+        id(&dom, "r2"),
+    );
+    let (tail, under) = (id(&dom, "tail"), id(&dom, "tu"));
+    let matched = |styles: &Styles, node| styles.retained[&node].matched.clone();
+    let first = Styles::compute(&dom, &sheets, &environment);
+    assert_eq!(first.get(r1).unwrap().color, Color::BLACK);
+    assert_eq!(first.get(r2).unwrap().color, Color::rgb(255, 0, 0));
+    let inserted = dom.create_element("p").unwrap();
+    dom.insert_before(list, inserted, Some(span)).unwrap();
+    let second = Styles::compute_reusing(&dom, &sheets, &environment, Some(&first));
+    assert_eq!(second.get(r1).unwrap().color, Color::rgb(255, 0, 0));
+    assert_eq!(second.get(r2).unwrap().color, Color::BLACK);
+    assert_eq!(second.get(b).unwrap().opacity, 0.5);
+    for node in [span, b, tail, under] {
+        assert!(Rc::ptr_eq(&matched(&first, node), &matched(&second, node)));
+    }
+    assert!(!Rc::ptr_eq(&matched(&first, r1), &matched(&second, r1)));
+    // Rows test the siblings before them; the others do not.
+    let row = dom.create_element("p").unwrap();
+    dom.insert_before(list, row, Some(r2)).unwrap();
+    let third = Styles::compute_reusing(&dom, &sheets, &environment, Some(&second));
+    assert_eq!(third.get(r2).unwrap().opacity, 0.25);
+    assert_eq!(third.get(r1).unwrap().opacity, 1.0);
+    for node in [span, b, tail, under] {
+        assert!(Rc::ptr_eq(&matched(&second, node), &matched(&third, node)));
+    }
 }
 
 #[test]

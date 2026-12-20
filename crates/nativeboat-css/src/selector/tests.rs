@@ -462,6 +462,71 @@ fn subject_relational_selectors_have_has_in_the_subject() {
     assert!(!subject(".row .item"));
 }
 
+/// Each feature compounds test of ancestors names the subject keys of the
+/// selectors that test it: the class, id, type or attribute their subjects
+/// require, or nothing.
+#[test]
+fn cares_name_the_subjects_whose_selectors_test_each_ancestor_feature() {
+    let mut relations = Relations::default();
+    for selector in [
+        ".dark .x.y",
+        "#main b",
+        "[dir] [data-k]",
+        ".menu:focus-within :is(.open .item)",
+        "p:lang(en)",
+        ".wide *",
+        ".host ::slotted(i)",
+        "*.lit > *",
+        "#a:empty #z",
+        ":not(.off) span",
+    ] {
+        for selector in SelectorList::parse(selector).unwrap().0 {
+            relations.add(&selector);
+        }
+    }
+    let cares = &relations.cares;
+    let keys = |found: Option<&alloc::collections::BTreeSet<u32>>| -> Vec<&str> {
+        found
+            .into_iter()
+            .flatten()
+            .map(|key| cares.keys[*key as usize].as_str())
+            .collect()
+    };
+    assert_eq!(keys(cares.classes.get("dark")), [".x"]);
+    assert_eq!(keys(Some(&cares.ids)), ["b", "#z"]);
+    assert_eq!(keys(cares.attributes.get("dir")), ["[data-k]"]);
+    assert_eq!(keys(cares.classes.get("open")), [""]);
+    assert_eq!(keys(cares.classes.get("menu")), [""]);
+    assert_eq!(keys(cares.states.get(&state::FOCUS_WITHIN)), [""]);
+    assert_eq!(keys(cares.attributes.get("lang")), ["p"]);
+    assert_eq!(keys(cares.attributes.get("xml:lang")), ["p"]);
+    assert_eq!(keys(cares.classes.get("wide")), [""]);
+    assert_eq!(keys(cares.classes.get("host")), [""]);
+    assert_eq!(keys(cares.classes.get("lit")), [""]);
+    assert_eq!(keys(Some(&cares.empty)), ["#z"]);
+    assert_eq!(keys(cares.classes.get("off")), ["span"]);
+    // Whether an element holds one of the keys.
+    let all = |names: &[&str]| -> alloc::collections::BTreeSet<u32> {
+        names
+            .iter()
+            .map(|name| cares.keys.iter().position(|key| key == name).unwrap() as u32)
+            .collect()
+    };
+    let none = |_: &str| false;
+    assert!(cares.holds(&all(&[".x"]), "div", None, &["x"], &none));
+    assert!(!cares.holds(&all(&[".x"]), "div", None, &["y"], &none));
+    assert!(cares.holds(&all(&["#z"]), "div", Some("z"), &[], &none));
+    assert!(cares.holds(&all(&["b"]), "B", None, &[], &none));
+    assert!(!cares.holds(&all(&["b", "#z"]), "i", Some("y"), &[], &none));
+    assert!(
+        cares.holds(&all(&["[data-k]"]), "i", None, &[], &|name| name
+            == "data-k")
+    );
+    assert!(cares.holds(&all(&[""]), "i", None, &[], &none));
+    assert!(cares.holds(&[99].into(), "i", None, &[], &none));
+    assert!(!cares.holds(&Default::default(), "i", None, &[], &none));
+}
+
 #[test]
 fn relations_name_what_compounds_left_of_combinators_test() {
     fn names(set: &alloc::collections::BTreeSet<String>) -> Vec<&str> {
@@ -486,6 +551,7 @@ fn relations_name_what_compounds_left_of_combinators_test() {
         siblings,
         ancestors,
         structure,
+        ..
     } = &relations;
     assert_eq!(
         *structure,
@@ -534,6 +600,40 @@ fn relations_name_what_compounds_left_of_combinators_test() {
         super::structure_of(&PseudoClass::NthChild(Nth { a: 0, b: 1 })),
         INDEX
     );
+    // Each element's place matters only to the compounds it can match,
+    // nested ones included.
+    let no_attributes = |_: &str| false;
+    let of = |relations: &Relations, tag: &str, classes: &[&str]| {
+        relations.structure_of(tag, None, classes, &no_attributes)
+    };
+    assert_eq!(of(&places, "li", &[]), FIRST | LAST);
+    assert_eq!(of(&places, "p", &[]), INDEX_FROM_LAST);
+    assert_eq!(of(&places, "b", &[]), INDEX_OF_TYPE);
+    assert_eq!(of(&places, "i", &[]), FIRST_OF_TYPE | LAST_OF_TYPE);
+    assert_eq!(of(&places, "q", &[]), INDEX_OF_TYPE_FROM_LAST);
+    assert_eq!(of(&places, "div", &["x"]), 0);
+    // Compounds right of `+` and `~` test the siblings before them, nested
+    // ones too.
+    assert_eq!(of(&relations, "li", &[]), FIRST | PRECEDING);
+    assert_eq!(of(&relations, "label", &[]), PRECEDING);
+    assert_eq!(of(&relations, "span", &["q"]), PRECEDING);
+    assert_eq!(of(&relations, "div", &["a"]), 0);
+    assert_eq!(
+        relations.structure_of("div", None, &[], &|name| name == "data-y"),
+        PRECEDING
+    );
+    // A compound with nothing else to require tests every element's place.
+    let mut any = Relations::default();
+    for selector in
+        SelectorList::parse(".row:nth-child(odd), :not(:last-child), .n:nth-child(1 of .m)")
+            .unwrap()
+            .0
+    {
+        any.add(&selector);
+    }
+    assert_eq!(of(&any, "div", &[]), LAST);
+    assert_eq!(of(&any, "div", &["row"]), LAST | INDEX);
+    assert_eq!(of(&any, "div", &["n"]), LAST | INDEX | PRECEDING);
 }
 
 /// `:nth-child(An+B of S)` and `:nth-last-child(An+B of S)` count only the
