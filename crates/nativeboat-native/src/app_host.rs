@@ -33,6 +33,12 @@ pub use notify::{
     unregister_hotkey, watch_system,
 };
 
+/// Whether the user asked Windows not to animate inside windows, which
+/// Chromium reports as `prefers-reduced-motion: reduce`.
+pub fn prefers_reduced_motion() -> bool {
+    !crate::electron_system::animates()
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct WinRect {

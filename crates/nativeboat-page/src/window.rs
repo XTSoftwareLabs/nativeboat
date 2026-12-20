@@ -270,6 +270,7 @@ unsafe fn show_blank_page(
         measurer,
     ));
     page.set_document(document);
+    page.set_reduced_motion(nativeboat_native::app_host::prefers_reduced_motion());
     page.set_root(root);
     page.extend_stylesheets(host.page.stylesheets());
     let opener = host.realm;
