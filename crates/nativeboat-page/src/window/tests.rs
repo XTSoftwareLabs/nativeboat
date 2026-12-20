@@ -315,6 +315,14 @@ fn rendering_tells_pages_their_viewport_changed() {
     nativeboat_win32::set_client_size(fixture.window.window, 500.0, 400.0);
     fixture.window.render();
     assert!(fixture.take().iter().any(|call| call == "resize"));
+    // A change seen while the page runs is told once it does not.
+    nativeboat_win32::set_client_size(fixture.window.window, 400.0, 300.0);
+    fixture.window.enter();
+    fixture.window.render();
+    fixture.window.leave();
+    assert!(!fixture.take().iter().any(|call| call == "resize"));
+    fixture.window.render();
+    assert!(fixture.take().iter().any(|call| call == "resize"));
 }
 
 #[test]
