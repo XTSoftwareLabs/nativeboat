@@ -803,8 +803,9 @@ fn style_sheet_links_apply_in_document_order_with_urls_from_their_files() {
     // Restyles keep the sheet a link loaded; another `media` or `href`
     // loads it again.
     let link = dom.borrow().get_elements_by_tag_name(Dom::DOCUMENT, "link")[0];
+    let paragraph = id("p");
     dom.borrow_mut()
-        .set_attribute(id("p"), "class", "x")
+        .set_attribute(paragraph, "class", "x")
         .unwrap();
     assert_eq!(page.computed_style_value(id("em"), "color"), "rgb(9, 9, 9)");
     dom.borrow_mut()
