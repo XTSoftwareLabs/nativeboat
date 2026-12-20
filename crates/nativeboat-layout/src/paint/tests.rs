@@ -1017,6 +1017,42 @@ fn inline_rects_cover_their_text() {
 }
 
 #[test]
+fn inline_rects_cover_their_padding_and_borders() {
+    // As getBoundingClientRect gives them in Chromium: VS Code's settings
+    // descriptions pad their code spans by 1px and 3px.
+    let page = render(
+        "<p>a <code id=code>afterDelay</code> b <span id=hidden>x</span></p>",
+        "body { margin: 0 } code { padding: 1px 3px; border-left: 2px solid } \
+         #hidden { padding: 0 5px; visibility: hidden }",
+    );
+    let code = page.scene.client_rect(page.id("code")).unwrap();
+    let run = page
+        .layout
+        .runs
+        .iter()
+        .find(|run| run.text == "afterDelay")
+        .unwrap();
+    let text = run.rect;
+    assert_eq!(code.x, text.x - 5.0, "{code:?} {text:?}");
+    assert_eq!(code.width, text.width + 8.0, "{code:?} {text:?}");
+    // Its content area and its padding above and below.
+    assert!(
+        (code.height - run.content.1 - 2.0).abs() < 0.01,
+        "{code:?} {:?}",
+        run.content
+    );
+    let hidden = page.scene.client_rect(page.id("hidden")).unwrap();
+    let x = page
+        .layout
+        .runs
+        .iter()
+        .find(|run| run.text == "x")
+        .unwrap()
+        .rect;
+    assert_eq!(hidden.width, x.width + 10.0, "{hidden:?} {x:?}");
+}
+
+#[test]
 fn text_an_ellipsis_hides_keeps_its_elements_rects() {
     // As in Chromium, which lays the line out whole and cuts it when
     // painting: VS Code's search results end in ellipses.
