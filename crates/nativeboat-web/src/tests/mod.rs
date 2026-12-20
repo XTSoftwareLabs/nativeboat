@@ -400,6 +400,7 @@ mod canvas;
 mod composition;
 mod contenteditable;
 mod custom_elements;
+mod edit_context;
 mod editing;
 mod events;
 mod forms;

@@ -4,6 +4,10 @@ let compositionSession = null;
 
 const interruptComposition = () => {
   if (compositionSession) finishComposition(page.completeComposition() ?? compositionSession.data);
+  if (editComposition) {
+    const data = page.completeComposition() ?? editComposition.data;
+    if (editComposition) editContextComposition('end', data, data.length);
+  }
 };
 
 const compositionEvent = (session, type, data, cancelable = false) =>
