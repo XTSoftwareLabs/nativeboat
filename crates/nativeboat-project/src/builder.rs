@@ -445,6 +445,34 @@ pub fn application_files(root: &Path, config: &Value, skipped: &[PathBuf]) -> Ve
     files
 }
 
+/// The application's files with copies, at their places in the output
+/// folders `emits` compile source folders into, of those folders' other
+/// files: builds that compile a source folder into an output folder copy
+/// its images, sounds and scripts along (VS Code's does), where the
+/// compiled code finds them beside itself.
+pub fn with_output_copies(
+    root: &Path,
+    mut files: Vec<ExtraFile>,
+    emits: &[Emit],
+) -> Vec<ExtraFile> {
+    let copies: Vec<ExtraFile> = files
+        .iter()
+        .filter(|file| crate::relative(root, &file.source) == file.destination)
+        .filter_map(|file| {
+            let destination = emits.iter().find_map(|emit| emit.copy(&file.destination))?;
+            Some(ExtraFile {
+                source: file.source.clone(),
+                destination,
+            })
+        })
+        .collect();
+    files.extend(copies);
+    // A file of the application at a copy's place is kept.
+    files.sort_by(|left, right| left.destination.cmp(&right.destination));
+    files.dedup_by(|later, earlier| later.destination == earlier.destination);
+    files
+}
+
 /// Folders of tests and their fixtures, which applications do not run.
 const TEST_FOLDERS: &[&str] = &["test", "tests", "__tests__"];
 
