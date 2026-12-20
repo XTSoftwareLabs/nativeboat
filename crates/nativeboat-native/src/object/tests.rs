@@ -802,3 +802,55 @@ fn objects_made_alike_share_their_shape() {
     assert!(shape(&map).shared.is_none());
     assert_eq!(number(map.own_property(&Key::Index(1039))), Some(39.0));
 }
+
+#[test]
+fn functions_after_the_first_start_with_its_shape() {
+    let realm = crate::Realm::new();
+    let first = realm.function("first", 1, false, |_, _, _| Ok(Value::Undefined));
+    let second = realm.function("second", 2, true, |_, _, _| Ok(Value::Undefined));
+    let third = realm.function("", 0, false, |_, _, _| Ok(Value::Undefined));
+    for (function, name, length) in [
+        (&first, "first", 1.0),
+        (&second, "second", 2.0),
+        (&third, "", 0.0),
+    ] {
+        let length_property = function.own_property(&Key::name("length")).unwrap();
+        assert!(!length_property.enumerable && length_property.configurable);
+        assert!(matches!(
+            length_property.slot,
+            Slot::Data { value: Value::Number(found), writable: false } if found == length
+        ));
+        let name_property = function.own_property(&Key::name("name")).unwrap();
+        assert!(!name_property.enumerable && name_property.configurable);
+        let Slot::Data {
+            value: Value::String(found),
+            writable: false,
+        } = name_property.slot
+        else {
+            panic!("{name_property:?}");
+        };
+        assert_eq!(found.to_string(), name);
+    }
+    assert_eq!(first.own_keys(), [Key::name("length"), Key::name("name")]);
+    assert_eq!(
+        second.own_keys(),
+        [
+            Key::name("length"),
+            Key::name("name"),
+            Key::name("prototype")
+        ]
+    );
+    // Changing one function's properties leaves the others'.
+    second.define(Key::name("name"), Property::data(Value::str("renamed")));
+    third.define(Key::name("extra"), data(1.0));
+    let name = first.own_property(&Key::name("name")).unwrap();
+    assert!(matches!(
+        name.slot,
+        Slot::Data {
+            writable: false,
+            ..
+        }
+    ));
+    assert!(first.own_property(&Key::name("extra")).is_none());
+    assert_eq!(number(third.own_property(&Key::name("extra"))), Some(1.0));
+}
