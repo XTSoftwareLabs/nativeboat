@@ -112,12 +112,28 @@ fn install_stack(realm: &mut Realm, base: &Object) {
     );
 }
 
+/// How many frames a stack holds: `Error.stackTraceLimit` when it is a
+/// data property holding a number, as V8 reads it, none otherwise.
+fn stack_trace_limit(realm: &Realm) -> usize {
+    let limit = realm
+        .error_constructor
+        .as_ref()
+        .and_then(|base| base.own_property(&Key::name("stackTraceLimit")));
+    match limit.map(|property| property.slot) {
+        Some(Slot::Data {
+            value: Value::Number(limit),
+            ..
+        }) => limit as usize, // Saturates, and NaN is none.
+        _ => 0,
+    }
+}
+
 /// Gives an object V8's lazy `stack` accessor.
 pub(crate) fn capture_stack(realm: &Realm, object: &Object) {
     let frames = realm
         .call_profile
         .as_ref()
-        .map(|profile| profile.frames(10))
+        .map(|profile| profile.frames(stack_trace_limit(realm)))
         .filter(|frames| !frames.is_empty());
     if let (Some(frames), Some((_, set))) = (frames, &realm.error_stack) {
         let get = realm.function("get stack", 0, false, move |realm, this, _| {

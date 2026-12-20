@@ -4051,6 +4051,33 @@ fn generated_boxes_paint_their_outlines() {
 }
 
 #[test]
+fn inline_blocks_hold_their_floats_and_padding() {
+    // VS Code's setting titles: an inline-block that clips, with a floated
+    // label and bottom padding, on the line above the description.
+    let page = render(
+        "<div style='font:13px Arial;line-height:18px'>\
+           <div id=title style='display:inline-block;overflow:hidden;padding-bottom:2px'>\
+             <div id=label style='float:left'>Editor: Font Size</div>\
+           </div>\
+           <div id=description>Controls the font size</div>\
+         </div>",
+        "body{margin:0}",
+    );
+    let (title, label, description) = (
+        page.rect("title"),
+        page.rect("label"),
+        page.rect("description"),
+    );
+    assert_eq!((label.y, label.height), (0.0, 18.0), "{label:?}");
+    assert_eq!(title.height, 20.0, "{title:?}");
+    // The title's bottom edge is its baseline, above the strut's descent.
+    assert!(
+        (description.y - 24.5).abs() < 0.6,
+        "{title:?} {description:?}"
+    );
+}
+
+#[test]
 fn layers_above_zero_leave_every_box_that_makes_no_stacking_context() {
     // VS Code's suggest widget, deep in editor columns that clip or are only
     // positioned, paints over the auxiliary bar beside them.

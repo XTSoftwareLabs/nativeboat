@@ -814,6 +814,14 @@ impl DocumentPage {
         self.set_environment(environment);
     }
 
+    /// Follows the user's wish for less motion, which
+    /// `prefers-reduced-motion` reports.
+    pub fn set_reduced_motion(&self, reduced: bool) {
+        let mut environment = self.environment.get();
+        environment.media.reduced_motion = reduced;
+        self.set_environment(environment);
+    }
+
     /// Sets the room the window's scrollbars take from the layout viewport.
     pub fn set_scrollbar_room(&self, room: (f32, f32)) {
         if self.scrollbar_room.get() != room {

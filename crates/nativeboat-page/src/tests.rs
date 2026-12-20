@@ -136,6 +136,22 @@ fn pseudo_elements_have_computed_styles_with_or_without_content() {
 }
 
 #[test]
+fn reduced_motion_restyles_the_page() {
+    let (page, dom) = page(
+        "<style>body { margin: 0 } #box { height: 10px } @media (prefers-reduced-motion: reduce) { #box { height: 20px } }</style><div id='box'></div>",
+    );
+    let id = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "box")
+        .unwrap();
+    assert_eq!(page.rect(id).unwrap().height, 10.0);
+    assert!(!page.match_media("(prefers-reduced-motion: reduce)"));
+    page.set_reduced_motion(true);
+    assert_eq!(page.rect(id).unwrap().height, 20.0);
+    assert!(page.match_media("(prefers-reduced-motion: reduce)"));
+}
+
+#[test]
 fn the_windows_scrollbars_leave_media_queries_and_viewport_units_the_whole_window() {
     // As in Chromium: the root lays out in what the window's scrollbars
     // leave, and its client width is that, while media queries, `vw` and

@@ -307,6 +307,41 @@ impl InlineContent {
     }
 }
 
+/// How much the pair of letters where one fragment of text meets the next
+/// kerns: `None` unless both are left-to-right text of one font without
+/// letter spacing, which Chromium shapes as one run.
+fn edge_kerning(
+    measurer: &dyn TextMeasurer,
+    segments: &[Segment],
+    first: &Fragment,
+    second: &Fragment,
+) -> Option<f32> {
+    let (one, other) = (&segments[first.segment], &segments[second.segment]);
+    if first.segment == second.segment
+        || one.font != other.font
+        || one.font.size <= 0.0
+        || one.letter_spacing != 0.0
+        || other.letter_spacing != 0.0
+        || one.symbol.is_some()
+        || other.symbol.is_some()
+        || first.level % 2 == 1
+        || second.level % 2 == 1
+    {
+        return None;
+    }
+    let last = first.text.chars().next_back()?;
+    let next = second.text.chars().next()?;
+    if last.is_whitespace() || next.is_whitespace() {
+        return None;
+    }
+    let width = |text: &str| measurer.width(text, &one.font);
+    let mut pair = String::new();
+    pair.push(last);
+    pair.push(next);
+    let kern = width(&pair) - width(&pair[..last.len_utf8()]) - width(&pair[last.len_utf8()..]);
+    (kern.abs() > 1e-3).then_some(kern)
+}
+
 fn measure(measurer: &dyn TextMeasurer, segment: &Segment, text: &str) -> f32 {
     // A disclosure triangle and its space are 0.98em wide whatever the
     // font, as measured in Chromium, which paints the triangle as a shape.
@@ -641,11 +676,29 @@ impl Builder<'_> {
         }
         // A fragment's text is shaped whole, so pairs kern across the words
         // and spaces it was measured in: each takes its whole width, and
-        // what follows it moves by the difference.
+        // what follows it moves by the difference. Text of one font is
+        // shaped across the elements it lies in, as Chromium shapes it, so
+        // pairs kern across their edges too: the first one's last letter
+        // advances less.
         let mut moved: Vec<(f32, f32)> = Vec::new();
         let mut shift = 0.0;
-        for fragment in &mut fragments {
-            let end = fragment.x + fragment.width;
+        let mut previous: Option<(usize, f32)> = None;
+        for index in 0..fragments.len() {
+            let end = fragments[index].x + fragments[index].width;
+            if let Some((before, before_end)) = previous
+                && (fragments[index].x - before_end).abs() < 0.01
+                && let Some(kern) = edge_kerning(
+                    measurer,
+                    &content.segments,
+                    &fragments[before],
+                    &fragments[index],
+                )
+            {
+                fragments[before].width += kern;
+                shift += kern;
+            }
+            previous = Some((index, end));
+            let fragment = &mut fragments[index];
             fragment.x += shift;
             if !fragment.text.is_empty() && !fragment.text.contains('\t') {
                 let whole = measure(

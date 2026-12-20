@@ -195,7 +195,7 @@ fn system_color_hex(colorref: u32) -> String {
 
 /// Whether Windows animates controls and elements inside windows; on when
 /// the setting cannot be read, as Chromium takes it.
-fn animates() -> bool {
+pub(crate) fn animates() -> bool {
     const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
     let mut enabled = 1i32;
     // SAFETY: the value is a writable BOOL.
