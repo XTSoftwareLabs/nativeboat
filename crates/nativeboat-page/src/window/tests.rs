@@ -705,3 +705,35 @@ fn frames_describe_themselves_beside_their_top_page() {
         "out.d/page.frame1"
     );
 }
+
+#[test]
+fn pages_see_the_window_controls_overlay_before_their_first_frame() {
+    let page = Rc::new(DocumentPage::new(
+        Rc::new(BlankPage {
+            url: "file:///editor.html".to_string(),
+            viewport: (300.0, 200.0),
+        }),
+        Rc::new(Measurer),
+    ));
+    let hwnd = nativeboat_native::app_host::create(&nativeboat_native::app_host::WindowOptions {
+        size: (300.0, 200.0),
+        show: false,
+        frame: false,
+        title_bar_overlay: Some(nativeboat_native::app_host::TitleBarOverlay {
+            color: None,
+            symbol_color: None,
+            height: Some(34.0),
+        }),
+        ..nativeboat_native::app_host::WindowOptions::new(&[])
+    })
+    .unwrap();
+    let mut realm = Box::new(Realm::new());
+    let realm_pointer: *mut Realm = &mut *realm;
+    // SAFETY: the realm outlives the window, which the test drops first.
+    let window =
+        unsafe { PageWindow::adopt(page.clone(), realm_pointer, hwnd.raw() as *mut c_void) }
+            .unwrap();
+    let area = nativeboat_native::web::Page::titlebar_area(page.as_ref());
+    assert_eq!(area.map(|area| area[3]), Some(34.0));
+    drop(window);
+}
