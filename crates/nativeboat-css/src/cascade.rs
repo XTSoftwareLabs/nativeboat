@@ -189,9 +189,9 @@ impl<'a> Buckets<'a> {
     /// The selectors an element may match, in cascade order: the lists of
     /// its type, id and classes and of selectors without any, merged. Each
     /// list is in cascade order already, as selectors are added in order.
-    fn candidates<E: Element>(&self, element: &E) -> Vec<usize> {
-        let mut lists: Vec<&[usize]> = Vec::new();
-        let mut add = |list: Option<&Vec<usize>>| {
+    fn candidates<'s, E: Element>(&'s self, element: &E) -> Vec<usize> {
+        let mut lists: Vec<&'s [usize]> = Vec::new();
+        let mut add = |list: Option<&'s Vec<usize>>| {
             if let Some(list) = list.filter(|list| !list.is_empty()) {
                 lists.push(list);
             }
