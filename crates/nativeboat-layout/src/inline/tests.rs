@@ -332,13 +332,15 @@ fn words_break_where_unicode_allows() {
     );
 }
 
-/// Ten pixels a character, less four where a space comes before a `T`, as
-/// a face kerns that pair.
+/// Ten pixels a character, less four where a space comes before a `T` and
+/// two where a `T` comes before an `e`, as a face kerns those pairs.
 struct Kerned;
 
 impl TextMeasurer for Kerned {
     fn width(&self, text: &str, _: &Font) -> f32 {
-        text.chars().count() as f32 * 10.0 - text.matches(" T").count() as f32 * 4.0
+        text.chars().count() as f32 * 10.0
+            - text.matches(" T").count() as f32 * 4.0
+            - text.matches("Te").count() as f32 * 2.0
     }
 
     fn metrics(&self, _: &Font) -> FontMetrics {
@@ -375,6 +377,51 @@ fn fragments_take_the_width_of_their_whole_text() {
         ]]
     );
     assert_eq!(lines.lines[0].atoms[0].x, 46.0);
+}
+
+#[test]
+fn pairs_kern_across_the_edges_of_elements_of_one_font() {
+    // As in Chromium, which shapes text of one font across the elements it
+    // lies in: VS Code's menu titles underline their first letter in an
+    // element of its own.
+    let mut first = segment("T", WhiteSpace::Normal, 10.0);
+    first.node = NodeId(7);
+    let mut atom = segment("", WhiteSpace::Normal, 10.0);
+    atom.pieces = vec![crate::text::Piece::Atom(0)];
+    let mut inline = content(
+        vec![first, segment("erm", WhiteSpace::Normal, 10.0), atom],
+        TextAlign::Start,
+    );
+    inline.atoms.push(Atom {
+        node: 9,
+        align: VerticalAlign::Baseline,
+    });
+    let size = AtomSize {
+        width: 5.0,
+        height: 5.0,
+        baseline: 5.0,
+    };
+    let lines = layout_lines(&inline, None, &Kerned, &[size]);
+    assert_eq!(
+        texts(&lines),
+        vec![vec![
+            ("T".to_owned(), 0.0, 8.0),
+            ("erm".to_owned(), 8.0, 30.0)
+        ]]
+    );
+    assert_eq!(lines.lines[0].atoms[0].x, 38.0);
+    assert_eq!(lines.width, 43.0);
+    // Other fonts, letter spacing and spaces at the edge keep their widths.
+    let mut spaced = inline.clone();
+    spaced.segments[1].letter_spacing = 1.0;
+    assert_eq!(layout_lines(&spaced, None, &Kerned, &[size]).width, 48.0);
+    let mut larger = inline.clone();
+    larger.segments[1].font.size = 12.0;
+    assert_eq!(layout_lines(&larger, None, &Kerned, &[size]).width, 45.0);
+    let mut apart = inline.clone();
+    apart.segments[1].pieces = segment(" erm", WhiteSpace::Pre, 10.0).pieces;
+    apart.segments[1].white_space = WhiteSpace::Pre;
+    assert_eq!(layout_lines(&apart, None, &Kerned, &[size]).width, 55.0);
 }
 
 /// Text with a "W" falls back to a font reaching further from the baseline.
