@@ -142,7 +142,13 @@ jobs:
                 default { $processes | Where-Object { $_.CommandLine -like "*$sampled*" } | Select-Object -First 1 }
               }
               "sampling $($target.ProcessId): $($target.CommandLine)"
-              python "$repository\scripts\sample-stacks.py" --pid $target.ProcessId --map "$root\out\native.map" `
+              # Forked processes run the child executable, which has a map
+              # of its own.
+              $map = "$root\out\native.map"
+              if ($target.ExecutablePath -like '*-node.exe' -and (Test-Path "$root\out\native-child.map")) {
+                $map = "$root\out\native-child.map"
+              }
+              python "$repository\scripts\sample-stacks.py" --pid $target.ProcessId --map $map `
                 --out "$root\result\stacks.txt" --seconds $seconds 2>&1
             }
           }
