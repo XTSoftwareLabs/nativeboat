@@ -53,6 +53,9 @@ pub struct PageWindow {
     dumped: Cell<Option<((u64, u64), f64)>>,
     /// When memory was last reported, with `NATIVEBOAT_TRACE_MEMORY` set.
     memory_reported: Cell<Option<f64>>,
+    /// How many nodes the document's tree had when unreachable ones were
+    /// last emptied.
+    released_at: Cell<usize>,
     /// The viewport the page last learned of from rendering.
     rendered_viewport: Cell<Option<(f32, f32)>>,
     /// The page revision its observers last looked at.
@@ -429,6 +432,7 @@ impl PageWindow {
                 ))
                 .map(|_| f64::MIN),
             ),
+            released_at: Cell::new(0),
             frames: RefCell::new(Vec::new()),
             parent,
             covers: RefCell::new((Vec::new(), None, None)),
@@ -618,6 +622,7 @@ impl PageWindow {
         self.page.refresh_spelling();
         self.dump();
         self.report_memory(now);
+        self.release_unreachable();
         self.rendered.set(Some((self.page.render_state(), size)));
         let Some(scene) = self.page.scene() else {
             return;
@@ -859,6 +864,31 @@ impl PageWindow {
     /// Reports on standard error, at most every ten seconds, how many
     /// objects are alive, how many nodes the page's tree made, and what the
     /// prelude keeps for nodes, as `NATIVEBOAT_TRACE_MEMORY` asks.
+    /// Empties the nodes of the trees no script can reach any more, once
+    /// the document's tree grew by an eighth, and at least 4096 nodes, since
+    /// the last time: its arena never frees a node.
+    fn release_unreachable(&self) {
+        if self.busy.get() || self.parent.is_some() {
+            return;
+        }
+        let nodes = self
+            .page
+            .document()
+            .and_then(|document| document.try_borrow().ok().map(|dom| dom.node_count()))
+            .unwrap_or_default();
+        let last = self.released_at.get();
+        if nodes < last + (last / 8).max(4096) {
+            return;
+        }
+        self.released_at.set(nodes);
+        let released = nativeboat_native::gc::release_unreachable_nodes();
+        if self.memory_reported.get().is_some() {
+            nativeboat_native::platform::write_stderr(&alloc::format!(
+                "nativeboat: emptied {released} unreachable of {nodes} nodes\n"
+            ));
+        }
+    }
+
     fn report_memory(&self, now: f64) {
         let Some(last) = self.memory_reported.get() else {
             return;

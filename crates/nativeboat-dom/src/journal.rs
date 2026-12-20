@@ -5,6 +5,7 @@
 use crate::prelude::*;
 
 use crate::{Dom, NodeId};
+use alloc::rc::Rc;
 
 /// One change to the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +34,9 @@ enum Change {
 pub struct Journal {
     host: Option<NodeId>,
     changes: Vec<Change>,
+    /// Shared by the journals of a tree while they live: they name nodes
+    /// the tree must keep.
+    alive: Option<Rc<()>>,
 }
 
 impl Journal {
@@ -46,6 +50,7 @@ impl Journal {
         Journal {
             host: self.host.or(later.host),
             changes: self.changes.iter().chain(&later.changes).cloned().collect(),
+            alive: self.alive.clone().or_else(|| later.alive.clone()),
         }
     }
 }
@@ -77,6 +82,7 @@ impl Dom {
             journal: Journal {
                 host: Some(host),
                 changes: Vec::new(),
+                alive: Some(self.journals.clone()),
             },
         });
         id

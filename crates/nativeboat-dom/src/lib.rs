@@ -28,6 +28,7 @@ pub mod mutation;
 mod ownership;
 mod query;
 mod range;
+mod release;
 mod shadow;
 
 pub use constraints::{PatternMatcher, validity};
@@ -156,6 +157,8 @@ pub(crate) struct NodeData {
     pub(crate) previous_sibling: Option<NodeId>,
     pub(crate) next_sibling: Option<NodeId>,
     pub(crate) listeners: Vec<Listener>,
+    /// Whether [`Dom::release_unreachable`] emptied it.
+    pub(crate) released: bool,
 }
 
 /// The scrollbar part under the pointer and the one pressed, each by its
@@ -224,6 +227,8 @@ pub struct Dom {
     /// those that lost it; copies count, removed elements may. With none,
     /// no element has an editing host, which styles ask of every element.
     pub(crate) editable_attributes: usize,
+    /// Held by the edit journals made here, which name nodes by id.
+    pub(crate) journals: alloc::rc::Rc<()>,
 }
 
 impl Default for Dom {
@@ -285,6 +290,7 @@ impl Dom {
             shadow_roots: HashMap::new(),
             shadow_data: HashMap::new(),
             editable_attributes: 0,
+            journals: alloc::rc::Rc::new(()),
         };
         dom.allocate(NodeKind::Document);
         dom.allocate(NodeKind::Window);
@@ -309,6 +315,7 @@ impl Dom {
             previous_sibling: None,
             next_sibling: None,
             listeners: Vec::new(),
+            released: false,
         });
         id
     }
@@ -567,8 +574,12 @@ impl Dom {
         }
         roots
             .iter()
-            .filter(|root| {
-                **root != Dom::DOCUMENT && !self.shown.contains(root) && !held[root.0 as usize]
+            .enumerate()
+            .filter(|(node, root)| {
+                **root != Dom::DOCUMENT
+                    && !self.shown.contains(root)
+                    && !held[root.0 as usize]
+                    && !self.nodes[*node].released
             })
             .count()
     }

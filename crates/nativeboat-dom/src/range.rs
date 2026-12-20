@@ -23,6 +23,16 @@ pub(crate) struct Ranges {
     selection: Option<u32>,
 }
 
+impl Ranges {
+    /// The nodes the live ranges start and end in.
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.slots
+            .iter()
+            .flatten()
+            .flat_map(|[start, end]| [start.0, end.0])
+    }
+}
+
 fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }

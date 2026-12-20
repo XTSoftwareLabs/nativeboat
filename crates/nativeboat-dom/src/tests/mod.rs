@@ -488,3 +488,42 @@ fn unreachable_nodes_are_those_of_unwrapped_trees_outside_the_document() {
     assert!(dom.unreachable_nodes(|node| node == lost) <= before - 2);
     assert_eq!(dom.unreachable_nodes(|node| node == shown), before);
 }
+
+#[test]
+fn unreachable_trees_give_up_their_contents() {
+    let mut dom = Dom::new();
+    let shown = element(&mut dom, "div");
+    dom.append_child(Dom::DOCUMENT, shown).unwrap();
+    let lost = element(&mut dom, "p");
+    dom.set_attribute(lost, "id", "lost").unwrap();
+    let lost_text = dom.create_text("lost");
+    dom.append_child(lost, lost_text).unwrap();
+    // A script holds a node of this tree.
+    let kept = element(&mut dom, "p");
+    let kept_text = dom.create_text("kept");
+    dom.append_child(kept, kept_text).unwrap();
+    // A live range names this one, an inline handler may run on that one.
+    let ranged = dom.create_text("ranged");
+    dom.create_range((ranged, 0), (ranged, 1));
+    let handled = element(&mut dom, "img");
+    dom.set_attribute(handled, "onerror", "failed()").unwrap();
+    let before = dom.unreachable_nodes(|_| false);
+    assert_eq!(dom.release_unreachable(|node| node == kept_text), 2);
+    assert_eq!(dom.node_type(lost), node_type::COMMENT);
+    assert_eq!(dom.first_child(lost), None);
+    assert_eq!(dom.parent(lost_text), None);
+    assert_eq!(dom.text_content(kept).as_deref(), Some("kept"));
+    assert_eq!(dom.text_content(ranged).as_deref(), Some("ranged"));
+    assert_eq!(dom.get_attribute(handled, "onerror"), Some("failed()"));
+    // Emptied nodes are not counted again, nor emptied again.
+    assert_eq!(dom.unreachable_nodes(|_| false), before - 2);
+    assert_eq!(dom.release_unreachable(|_| false), 2);
+    // While an edit journal lives, nothing is emptied.
+    let gone = element(&mut dom, "p");
+    let recording = dom.begin_journal(shown);
+    let journal = dom.end_journal(recording);
+    assert_eq!(dom.release_unreachable(|_| false), 0);
+    drop(journal);
+    assert_eq!(dom.release_unreachable(|_| false), 1);
+    assert_eq!(dom.node_type(gone), node_type::COMMENT);
+}

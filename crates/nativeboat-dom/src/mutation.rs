@@ -62,6 +62,25 @@ pub(crate) struct Observer {
     records: Vec<MutationRecord>,
 }
 
+impl Observer {
+    /// The nodes it observes and those its pending records name.
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let observed = self.registrations.iter().map(|(node, _)| *node);
+        let recorded = self.records.iter().flat_map(|record| {
+            [
+                Some(record.target),
+                record.previous_sibling,
+                record.next_sibling,
+            ]
+            .into_iter()
+            .flatten()
+            .chain(record.added.iter().copied())
+            .chain(record.removed.iter().copied())
+        });
+        observed.chain(recorded)
+    }
+}
+
 impl Dom {
     /// Creates a mutation observer and returns its id.
     pub fn create_observer(&mut self) -> u64 {
