@@ -814,6 +814,14 @@ impl DocumentPage {
         self.set_environment(environment);
     }
 
+    /// Follows the user's wish for less motion, which
+    /// `prefers-reduced-motion` reports.
+    pub fn set_reduced_motion(&self, reduced: bool) {
+        let mut environment = self.environment.get();
+        environment.media.reduced_motion = reduced;
+        self.set_environment(environment);
+    }
+
     /// Sets the room the window's scrollbars take from the layout viewport.
     pub fn set_scrollbar_room(&self, room: (f32, f32)) {
         if self.scrollbar_room.get() != room {
@@ -1168,6 +1176,17 @@ impl DocumentPage {
     }
 
     /// The box layout gave an element, for resolved style values.
+    /// A pseudo-element's style for `getComputedStyle`: `None` for names
+    /// that style nothing and for elements without style.
+    fn pseudo_style(&self, node: NodeId, name: &str) -> Option<Rc<ComputedStyle>> {
+        let pseudo = nativeboat_css::PseudoElement::from_script(name)?;
+        let (_, styles) = self.presented()?;
+        let document = self.document.borrow().clone()?;
+        let dom = document.borrow();
+        let indexed = self.indexed.borrow();
+        styles.script_pseudo(&dom, &indexed.as_ref()?.map, node, &pseudo)
+    }
+
     fn used_box(&self, node: NodeId, style: &ComputedStyle) -> Option<UsedBox> {
         let rendered = self.rendered()?;
         let document = self.document.borrow().clone()?;
@@ -2005,6 +2024,26 @@ fn under_media(text: String, media: Option<&str>) -> String {
     }
 }
 
+/// Every computed property of a style and its custom properties, as
+/// `getComputedStyle` lists them.
+fn declarations(style: &ComputedStyle) -> Vec<(String, String)> {
+    PropertyId::ALL
+        .iter()
+        .map(|property| {
+            (
+                String::from(property.name()),
+                style.resolved_value_of(*property, None),
+            )
+        })
+        .chain(
+            style
+                .custom
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        )
+        .collect()
+}
+
 impl Page for DocumentPage {
     fn focus(&self, node: Option<NodeId>) {
         self.focus_request.set(Some(node));
@@ -2070,14 +2109,41 @@ impl Page for DocumentPage {
         if let Some(found) = rendered.scene.client_rect(node) {
             return Some(rect(found));
         }
+        let document = self.document.borrow().clone()?;
+        let dom = document.borrow();
+        // An SVG element's place is its geometry's in its outermost
+        // `<svg>`'s content box, the nearest box around it.
+        let outer =
+            core::iter::successors(dom.parent_element(node), |node| dom.parent_element(*node))
+                .find(|ancestor| rendered.scene.client_rect(*ancestor).is_some());
+        if let Some(svg) = outer.filter(|svg| dom.local_name(*svg) == Some("svg"))
+            && let (Some(border), Some(geometry)) = (
+                rendered.scene.client_rect(svg),
+                rendered.layout.boxes.get(&svg),
+            )
+        {
+            let content = geometry.content_box();
+            let found = nativeboat_layout::svg::client_box(
+                &dom,
+                &rendered.styles,
+                svg,
+                (content.width, content.height),
+                node,
+                Some(self.measurer.as_ref()),
+            )?;
+            return Some(rect(nativeboat_ir::Rect::new(
+                border.x + content.x - geometry.rect.x + found.x,
+                border.y + content.y - geometry.rect.y + found.y,
+                found.width,
+                found.height,
+            )));
+        }
         // An inline element with nothing to show on a line of nothing else
         // is an empty rectangle where its containing block's content
         // starts, as Chromium reports it.
         if rendered.styles.get(node)?.display != nativeboat_css::types::Display::Inline {
             return None;
         }
-        let document = self.document.borrow().clone()?;
-        let dom = document.borrow();
         let mut ancestor = dom.parent_element(node);
         while let Some(parent) = ancestor {
             if let (Some(border), Some(geometry)) = (
@@ -2145,23 +2211,16 @@ impl Page for DocumentPage {
     fn computed_style(&self, node: NodeId) -> Vec<(String, String)> {
         self.presented()
             .and_then(|(_, styles)| styles.get(node).cloned())
-            .map_or_else(Vec::new, |style| {
-                PropertyId::ALL
-                    .iter()
-                    .map(|property| {
-                        (
-                            String::from(property.name()),
-                            style.resolved_value_of(*property, None),
-                        )
-                    })
-                    .chain(
-                        style
-                            .custom
-                            .iter()
-                            .map(|(name, value)| (name.clone(), value.clone())),
-                    )
-                    .collect()
-            })
+            .map_or_else(Vec::new, |style| declarations(&style))
+    }
+    fn computed_pseudo_style(&self, node: NodeId, pseudo: &str) -> Vec<(String, String)> {
+        self.pseudo_style(node, pseudo)
+            .map_or_else(Vec::new, |style| declarations(&style))
+    }
+    fn computed_pseudo_style_value(&self, node: NodeId, pseudo: &str, name: &str) -> String {
+        self.pseudo_style(node, pseudo)
+            .and_then(|style| style.resolved_value(name, None))
+            .unwrap_or_default()
     }
     fn computed_style_value(&self, node: NodeId, name: &str) -> String {
         let Some(style) = self

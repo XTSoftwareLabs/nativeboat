@@ -871,6 +871,36 @@ impl<'a> RuleMap<'a> {
         Some(style)
     }
 
+    /// A pseudo-element's style as `getComputedStyle` gives it: computed
+    /// whether or not the pseudo-element generates a box, as Chromium
+    /// computes it on demand, inheriting from the element where no rule
+    /// styles it.
+    pub fn resolve_pseudo_style<E: Element>(
+        &self,
+        element: &E,
+        pseudo: &PseudoElement,
+        element_style: &ComputedStyle,
+        environment: &StyleEnvironment,
+    ) -> ComputedStyle {
+        let specified = cascade_state(
+            element,
+            self,
+            None,
+            &[],
+            &[],
+            Some((pseudo, 0)),
+            &element_style.custom,
+        );
+        let mut style = ComputedStyle::compute(&specified, Some(element_style), environment);
+        // `normal` computes to `none` on `::before` and `::after`.
+        if matches!(pseudo, PseudoElement::Before | PseudoElement::After)
+            && style.content == crate::types::Content::Normal
+        {
+            style.content = crate::types::Content::None;
+        }
+        style
+    }
+
     /// Computes a generated part's style with its own interaction and axis state.
     pub fn compute_pseudo_style_state<E: Element>(
         &self,

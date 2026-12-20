@@ -364,3 +364,12 @@ fn windows_take_their_own_icons_and_free_them() {
     // Icons for windows that are gone are freed at once.
     set_window_icon(window, Icon::from_rgba(16, 16, &pixels));
 }
+
+/// Reduced motion is the reverse of Windows animating inside windows.
+#[test]
+fn reduced_motion_is_the_reverse_of_animation() {
+    assert_eq!(
+        prefers_reduced_motion(),
+        !crate::electron_system::animates()
+    );
+}
