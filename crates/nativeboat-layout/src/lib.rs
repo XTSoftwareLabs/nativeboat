@@ -23,6 +23,7 @@ pub mod inline;
 mod line_break;
 mod math;
 pub mod motion;
+mod node_map;
 pub mod paint;
 pub mod resize;
 pub mod scrollbars;
