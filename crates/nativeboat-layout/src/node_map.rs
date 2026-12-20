@@ -82,7 +82,6 @@ impl<V> NodeMap<V> {
     }
 
     /// Whether it holds `node`.
-    #[cfg(test)]
     pub(crate) fn contains_key(&self, node: &NodeId) -> bool {
         self.find(*node).is_some()
     }

@@ -1172,7 +1172,7 @@ impl DocumentPage {
         let state = Styles::selector_state_of(&dom);
         let styles = match previous
             .filter(|_| !stale)
-            .filter(|styled| styled.styles.reusable(&dom, state, &environment))
+            .filter(|styled| styled.styles.reusable(&dom, &state, &environment))
         {
             Some(styled) => styled.styles.clone(),
             None if container_units => {
@@ -1183,7 +1183,7 @@ impl DocumentPage {
                     &environment,
                     previous_styles,
                     &|node| sizes.get(&node).copied(),
-                    Some(state),
+                    Some(&state),
                 ))
             }
             None => Rc::new(Styles::compute_with_rules(
@@ -1191,7 +1191,7 @@ impl DocumentPage {
                 rules,
                 &environment,
                 previous_styles,
-                Some(state),
+                Some(&state),
             )),
         };
         nativeboat_native::platform::trace_layout(|| {
