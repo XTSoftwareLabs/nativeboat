@@ -1016,6 +1016,33 @@ fn inline_rects_cover_their_text() {
     assert!(texts(&page.root().items).contains(&"in"));
 }
 
+#[test]
+fn text_an_ellipsis_hides_keeps_its_elements_rects() {
+    // As in Chromium, which lays the line out whole and cuts it when
+    // painting: VS Code's search results end in ellipses.
+    let page = render(
+        "<div class=cut><span id=a>aaaa</span><span id=b>bbbbbbbbbbbb</span><span id=c>cc</span></div>\
+         <div class=whole><span id=a2>aaaa</span><span id=b2>bbbbbbbbbbbb</span><span id=c2>cc</span></div>",
+        "body { margin: 0 } div { width: 60px; white-space: nowrap } \
+         .cut { overflow: hidden; text-overflow: ellipsis }",
+    );
+    let rect = |id: &str| page.scene.client_rect(page.id(id)).unwrap();
+    for (cut, whole) in [("a", "a2"), ("b", "b2"), ("c", "c2")] {
+        let (cut, whole) = (rect(cut), rect(whole));
+        assert_eq!(
+            (cut.x, cut.width),
+            (whole.x, whole.width),
+            "{cut:?} {whole:?}"
+        );
+    }
+    assert!(
+        page.layout
+            .runs
+            .iter()
+            .any(|run| run.text.contains('\u{2026}'))
+    );
+}
+
 fn control(page: &Page, id: &str) -> Control {
     let node = page.id(id).index();
     page.root()
