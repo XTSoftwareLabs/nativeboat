@@ -923,6 +923,28 @@ fn resolve_intrinsic_limits(
     before
 }
 
+/// The line height of a single-line text field's text, as Chromium's inner
+/// editor takes it: `normal` when the field's `height` is a percentage, as
+/// VS Code's input boxes have, or a length taller than the line, and when
+/// the line, in whole pixels, is no taller than the font size.
+fn field_line_height(style: &ComputedStyle, measurer: &dyn TextMeasurer) -> f32 {
+    use nativeboat_css::LengthPercentage;
+    use nativeboat_css::types::Size;
+    let line = line_height(style, measurer);
+    let whole = crate::math::floor(line);
+    let normal = style.font_size.0 >= whole
+        || match &style.height {
+            Size::Length(LengthPercentage::Px(height)) => *height > whole,
+            Size::Length(_) => true,
+            _ => false,
+        };
+    if normal {
+        crate::text::normal_line_height(measurer, &font_of(style))
+    } else {
+        line
+    }
+}
+
 /// Lays out a node by its kind.
 fn compute_node_kind(
     tree: &mut Tree<'_>,
@@ -2473,7 +2495,10 @@ impl Builder<'_> {
                 let caption = button_caption(self.dom, element);
                 (measurer.width(&caption, &font), line)
             }
-            ControlKind::TextBox | ControlKind::Password => (number("size", 20.0) * digit, line),
+            ControlKind::TextBox | ControlKind::Password => (
+                number("size", 20.0) * digit,
+                field_line_height(style, measurer),
+            ),
             ControlKind::TextArea => (
                 number("cols", 20.0) * digit + 17.0,
                 number("rows", 2.0) * line,
@@ -2680,7 +2705,11 @@ impl Builder<'_> {
                     | ControlKind::Button
             ) {
                 let measurer = self.options.measurer;
-                let line = line_height(style, measurer);
+                let line = if matches!(kind, ControlKind::TextBox | ControlKind::Password) {
+                    field_line_height(style, measurer)
+                } else {
+                    line_height(style, measurer)
+                };
                 let above = above_baseline(measurer, &font_of(style), line);
                 self.nodes[index].text_line = Some((line, above));
             }
@@ -4635,8 +4664,8 @@ fn compressed(style: &Style) -> Option<Box<Style>> {
 
 /// Whether `width` or `max-width` depends on the containing block's width.
 fn percentage_width(style: &ComputedStyle) -> bool {
+    use nativeboat_css::LengthPercentage;
     use nativeboat_css::types::{MaxSize, Size};
-    use nativeboat_css::values::LengthPercentage;
     let relative = |length: &LengthPercentage| !matches!(length, LengthPercentage::Px(_));
     matches!(&style.width, Size::Length(length) if relative(length))
         || matches!(&style.max_width, MaxSize::Length(length) if relative(length))
