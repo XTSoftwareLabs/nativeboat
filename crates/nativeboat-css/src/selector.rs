@@ -548,7 +548,7 @@ impl Cares {
             };
             class
                 .or_else(id)
-                .or_else(|| compound.tag.clone())
+                .or_else(|| compound.tag.clone().filter(|tag| tag != "*"))
                 .or_else(attribute)
         });
         let Some(key) = key else {
@@ -585,7 +585,7 @@ impl Cares {
 
     fn add_attribute(&mut self, key: u32, name: &str) {
         self.attributes
-            .entry(name.to_owned())
+            .entry(name.to_ascii_lowercase())
             .or_default()
             .insert(key);
     }

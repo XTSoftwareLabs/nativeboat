@@ -528,8 +528,6 @@ fn related_state(dom: &Dom, node: NodeId, features: &RelatedFeatures) -> u64 {
     hash.0
 }
 
-/// What selectors with the [`structure`] flags test of each child's place
-/// among its siblings, as one word per child.
 /// An element's context and lineage without what selectors test of its
 /// ancestors, what they test of it as one, and the subject keys of the
 /// selectors that test what changed of its ancestors since the last
@@ -657,6 +655,8 @@ fn element_structure(dom: &Dom, node: NodeId, relations: &Relations) -> u16 {
     )
 }
 
+/// What selectors with the [`structure`] flags test of each child's place
+/// among its siblings, as one word per child.
 fn places(dom: &Dom, children: &[NodeId], relations: &Relations) -> Vec<u64> {
     let count = children.len();
     let types: Vec<(&str, u64)> = if relations.structure & structure::OF_TYPE != 0 {
