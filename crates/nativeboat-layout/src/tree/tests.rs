@@ -712,13 +712,15 @@ fn control_sizes() {
     assert_eq!(size("list"), (22.0, 40.0));
     assert_eq!(size("range"), (129.0, 16.0));
     assert_eq!(size("prog"), (160.0, 16.0));
-    assert_eq!(size("sized"), (25.0, 10.0));
+    // A text field's line no taller than its font is normal, as Chromium's
+    // inner editor takes it.
+    assert_eq!(size("sized"), (25.0, 12.0));
     assert_eq!(size("submit"), (30.0, 10.0));
     assert_eq!(size("file"), (55.0, 10.0));
     assert_eq!(size("reset"), (25.0, 10.0));
     assert_eq!(size("plain"), (0.0, 10.0));
     assert_eq!(size("valued"), (10.0, 10.0));
-    assert_eq!(size("bad"), (100.0, 10.0));
+    assert_eq!(size("bad"), (100.0, 12.0));
 }
 
 #[test]

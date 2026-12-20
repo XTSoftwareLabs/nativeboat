@@ -4114,3 +4114,21 @@ fn layers_above_zero_leave_every_box_that_makes_no_stacking_context() {
     );
     assert_eq!(page.hit(120.0, 20.0).as_deref(), Some("aside"));
 }
+
+#[test]
+fn text_fields_with_percentage_heights_take_the_fonts_line() {
+    // Chromium's inner editor drops the line height of a field whose height
+    // is a percentage, as VS Code's input boxes are: the field grows from
+    // the font's normal line instead.
+    let page = render(
+        "<div><input id=percent><input id=plain></div>",
+        "body{margin:0} input{font:13px Arial;line-height:30px;padding:0;border:0;vertical-align:top}\
+         #percent{height:100%}",
+    );
+    let (percent, plain) = (page.rect("percent"), page.rect("plain"));
+    assert_eq!(plain.height, 30.0, "{plain:?}");
+    assert!(
+        percent.height > 10.0 && percent.height < 20.0,
+        "{percent:?}"
+    );
+}
