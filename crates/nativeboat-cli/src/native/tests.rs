@@ -8012,7 +8012,7 @@ fn worker_threads_run_compiled_modules() {
             "main.js",
             "import { Worker } from 'node:worker_threads';\n\
              import { fileURLToPath } from 'node:url';\n\
-             const worker = new Worker(fileURLToPath(new URL('./worker.js', import.meta.url)), { workerData: { greeting: 'hi' } });\n\
+             const worker = new Worker(fileURLToPath(new URL('./worker.js', import.meta.url)), { workerData: { greeting: 'hi', bytes: new Uint8Array([5, 6]) } });\n\
              worker.on('message', (value) => { console.log('message', value.reply, value.bytes.length); worker.postMessage('stop'); });\n\
              worker.on('exit', (code) => console.log('exit', code));\n\
              setTimeout(() => { console.log('lost'); process.exit(0); }, 15000).unref();\n\
@@ -8023,7 +8023,7 @@ fn worker_threads_run_compiled_modules() {
             "import { parentPort, workerData, isMainThread } from 'node:worker_threads';\n\
              parentPort.on('message', (value) => {\n\
                if (value === 'stop') process.exit(0);\n\
-               parentPort.postMessage({ reply: `${workerData.greeting} ${value.name} ${isMainThread}`, bytes: new TextEncoder().encode('abc') });\n\
+               parentPort.postMessage({ reply: `${workerData.greeting} ${value.name} ${isMainThread} ${workerData.bytes.join('')}`, bytes: new TextEncoder().encode('abc') });\n\
              });",
         ),
     ]);
@@ -8035,7 +8035,7 @@ fn worker_threads_run_compiled_modules() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "message hi native false 3\nexit 0\n",
+        "message hi native false 56 3\nexit 0\n",
         "{}",
         String::from_utf8_lossy(&executed.stderr)
     );
@@ -8214,7 +8214,8 @@ child.stdout.on('data', (chunk) => { printed += chunk; });
 const { port1, port2 } = new MessageChannelMain();
 child.on('spawn', () => out.push('spawn', typeof child.pid));
 child.on('message', (message) => {
-  out.push(JSON.stringify(message));
+  const { back, ...rest } = message;
+  out.push(JSON.stringify(rest), back.length, back[149999]);
   port1.postMessage('ping');
 });
 port1.on('message', (event) => {
@@ -8233,6 +8234,10 @@ child.on('exit', () => {
 });
 const data = { list: [1, 'a', null, undefined], map: new Map([[1, 2]]), when: new Date(0), bytes: new Uint8Array([3, 4]), big: 5n };
 data.self = data;
+// Buffers cross as bytes, a large one in many chunks, and stay shared.
+data.again = data.bytes;
+data.large = new Uint8Array(200000).fill(7);
+data.raw = new ArrayBuffer(3);
 child.postMessage(data, [port2]);
 setTimeout(() => {
   console.log('timeout', out.join('|'));
@@ -8255,6 +8260,10 @@ setTimeout(() => {
     bytes: data.bytes instanceof Uint8Array && Array.from(data.bytes),
     big: typeof data.big,
     env: process.env.NATIVEBOAT_FORK_PORT === undefined,
+    shared: data.again === data.bytes,
+    large: data.large.length === 200000 && data.large.every((value) => value === 7),
+    raw: data.raw instanceof ArrayBuffer && data.raw.byteLength,
+    back: new Uint8Array(150000).fill(9),
   });
 });
 "#,
@@ -8266,7 +8275,7 @@ setTimeout(() => {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        r#"streams|true|spawn|number|{"args":["--flag"],"list":["1","a","null","undefined"],"cyclic":true,"date":0,"bytes":[3,4],"big":"bigint","env":true}|{"echo":"ping","size":2}|"child output"
+        r#"streams|true|spawn|number|{"args":["--flag"],"list":["1","a","null","undefined"],"cyclic":true,"date":0,"bytes":[3,4],"big":"bigint","env":true,"shared":true,"large":true,"raw":3}|150000|9|{"echo":"ping","size":2}|"child output"
 "#
     );
 }
