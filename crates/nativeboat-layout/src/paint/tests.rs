@@ -1016,6 +1016,37 @@ fn inline_rects_cover_their_text() {
     assert!(texts(&page.root().items).contains(&"in"));
 }
 
+#[test]
+fn inline_rects_cover_their_padding_and_borders() {
+    // As getBoundingClientRect gives them in Chromium: VS Code's settings
+    // descriptions pad their code spans by 1px and 3px.
+    let page = render(
+        "<p>a <code id=code>afterDelay</code> b <span id=hidden>x</span></p>",
+        "body { margin: 0 } code { padding: 1px 3px; border-left: 2px solid } \
+         #hidden { padding: 0 5px; visibility: hidden }",
+    );
+    let code = page.scene.client_rect(page.id("code")).unwrap();
+    let text = page
+        .layout
+        .runs
+        .iter()
+        .find(|run| run.text == "afterDelay")
+        .unwrap()
+        .rect;
+    assert_eq!(code.x, text.x - 5.0, "{code:?} {text:?}");
+    assert_eq!(code.width, text.width + 8.0, "{code:?} {text:?}");
+    assert!(code.height >= text.height, "{code:?} {text:?}");
+    let hidden = page.scene.client_rect(page.id("hidden")).unwrap();
+    let x = page
+        .layout
+        .runs
+        .iter()
+        .find(|run| run.text == "x")
+        .unwrap()
+        .rect;
+    assert_eq!(hidden.width, x.width + 10.0, "{hidden:?} {x:?}");
+}
+
 fn control(page: &Page, id: &str) -> Control {
     let node = page.id(id).index();
     page.root()
