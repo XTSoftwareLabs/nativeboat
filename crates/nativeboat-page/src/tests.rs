@@ -800,6 +800,24 @@ fn style_sheet_links_apply_in_document_order_with_urls_from_their_files() {
         image.contains(&alloc::format!("{folder}/img/x.png")),
         "{image}"
     );
+    // Restyles keep the sheet a link loaded; another `media` or `href`
+    // loads it again.
+    let link = dom.borrow().get_elements_by_tag_name(Dom::DOCUMENT, "link")[0];
+    let paragraph = id("p");
+    dom.borrow_mut()
+        .set_attribute(paragraph, "class", "x")
+        .unwrap();
+    assert_eq!(page.computed_style_value(id("em"), "color"), "rgb(9, 9, 9)");
+    dom.borrow_mut()
+        .set_attribute(link, "media", "print")
+        .unwrap();
+    assert_eq!(page.computed_style_value(id("em"), "color"), "rgb(5, 5, 5)");
+    dom.borrow_mut().remove_attribute(link, "media");
+    assert_eq!(page.computed_style_value(id("em"), "color"), "rgb(9, 9, 9)");
+    dom.borrow_mut()
+        .set_attribute(link, "href", "missing.css")
+        .unwrap();
+    assert_eq!(page.computed_style_value(id("em"), "color"), "rgb(5, 5, 5)");
 }
 
 #[test]
@@ -1253,10 +1271,8 @@ fn page_natives_ask_the_page_showing_each_document() {
 #[test]
 fn sheet_changes_name_the_sheets_parsed_again() {
     let kept = Rc::new(parse_stylesheet("p {}").0);
-    let sources = vec![
-        (String::from("p {}"), 0),
-        (String::from("a {\n color: red }"), 7),
-    ];
+    let sources: Vec<(Rc<str>, u32)> =
+        vec![(Rc::from("p {}"), 0), (Rc::from("a {\n color: red }"), 7)];
     let before = BTreeMap::from([(("p {}", 0), &kept), (("b {}", 0), &kept)]);
     assert_eq!(
         sheet_changes(&sources, &before),
