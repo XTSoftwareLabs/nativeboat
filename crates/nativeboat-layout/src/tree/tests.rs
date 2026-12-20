@@ -1177,6 +1177,7 @@ fn generated_content_needs_items() {
         anchored: HashMap::new(),
         statics: HashMap::new(),
         boxes: Vec::new(),
+        struts: Vec::new(),
         shift: 0.0,
         bidi: (0, false),
         images: HashMap::new(),
