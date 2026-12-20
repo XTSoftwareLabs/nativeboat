@@ -38,6 +38,40 @@ public static class Snapshot {
     [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
     public struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern IntPtr VirtualQueryEx(IntPtr process, IntPtr address, out MEMORY_BASIC_INFORMATION info, IntPtr length);
+    [StructLayout(LayoutKind.Sequential)] struct MEMORY_BASIC_INFORMATION {
+        public IntPtr BaseAddress, AllocationBase; public uint AllocationProtect; public ushort PartitionId;
+        public IntPtr RegionSize; public uint State, Protect, Type;
+    }
+
+    // A process's committed memory by kind, in MB: private (heaps, stacks),
+    // image pages it may write (data sections, copied on write), other
+    // image pages, and mapped files; with the largest private regions.
+    public static string Regions(int id) {
+        IntPtr process = OpenProcess(0x0410, false, id);
+        if (process == IntPtr.Zero) return "regions unavailable";
+        long priv = 0, imageWritable = 0, image = 0, mapped = 0; var large = new System.Collections.Generic.List<long>();
+        IntPtr address = IntPtr.Zero; MEMORY_BASIC_INFORMATION info;
+        while (VirtualQueryEx(process, address, out info, (IntPtr)Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION))) != IntPtr.Zero) {
+            long size = info.RegionSize.ToInt64();
+            if (info.State == 0x1000) {
+                bool writable = (info.Protect & 0xCC) != 0;
+                if (info.Type == 0x20000) { priv += size; large.Add(size); }
+                else if (info.Type == 0x1000000) { if (writable) imageWritable += size; else image += size; }
+                else mapped += size;
+            }
+            long next = info.BaseAddress.ToInt64() + size;
+            if (next <= address.ToInt64()) break;
+            address = (IntPtr)next;
+        }
+        CloseHandle(process);
+        large.Sort(); large.Reverse();
+        var top = string.Join(" ", large.GetRange(0, Math.Min(5, large.Count)).ConvertAll(x => (x / 1048576.0).ToString("0.0")));
+        return string.Format("committed private {0} MB (largest {1}), image writable {2} MB, image other {3} MB, mapped {4} MB",
+            priv / 1048576, top, imageWritable / 1048576, image / 1048576, mapped / 1048576);
+    }
     [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
         public int Size, Flags;
         public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
@@ -255,6 +289,7 @@ if ($process.HasExited) {
         # Windows does not trim.
         '{0} cpu {1:n1} s, {2} MB, private {3} MB, {4} threads: {5}' -f $running.Id, $running.TotalProcessorTime.TotalSeconds,
             [int]($running.WorkingSet64 / 1MB), [int]($running.PrivateMemorySize64 / 1MB), $running.Threads.Count, $command
+        '  ' + [Snapshot]::Regions($running.Id)
         $running.Threads | Sort-Object TotalProcessorTime -Descending | Select-Object -First 5 |
             ForEach-Object { '  thread {0} cpu {1:n1} s' -f $_.Id, $_.TotalProcessorTime.TotalSeconds }
     }
