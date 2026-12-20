@@ -179,6 +179,12 @@ jobs:
               $listed = Join-Path ($env:APP -eq 'electron' ? "$env:ROOT\vscode" : "$env:ROOT\out") $pair.Substring(11)
               Get-ChildItem -Recurse -Force -Name $listed | Out-File -Append "$env:ROOT\result\files.txt"
             }
+            # MAP_SUMMARY=1 sums the native executables' sections and what
+            # fills their writable data, from the link maps.
+            if ($pair -eq 'MAP_SUMMARY=1' -and $env:APP -ne 'electron') {
+              python scripts/compat/map-summary.py "$env:ROOT\out\native.map" "$env:ROOT\out\native-child.map" |
+                Out-File "$env:ROOT\result\map-summary.txt"
+            }
           }
           # The module map names the source files of the module functions
           # (`m<index>`) that stacks and traces show.
