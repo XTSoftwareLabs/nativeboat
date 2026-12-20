@@ -747,6 +747,7 @@ fn selector_state(dom: &Dom) -> SelectorState {
 /// What selectors read of a document, as [`Styles::selector_state_of`]
 /// gives it: a hash of its elements, their places and their states, and
 /// each element's own state, which a restyle reads of every element again.
+#[derive(Debug)]
 pub struct SelectorState {
     hash: u64,
     elements: NodeMap<u64>,
