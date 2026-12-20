@@ -1297,6 +1297,9 @@ struct Builder<'a> {
     anonymous_cells: HashSet<NodeId>,
     /// The inline boxes around the text being collected, outermost first.
     boxes: Vec<Rc<InlineBox>>,
+    /// The inline elements around the text being collected, outermost
+    /// first, boxes that show or not.
+    struts: Vec<crate::inline::Strut>,
     /// How far the baseline of the text being collected is raised by the
     /// `vertical-align` of the inline elements around it.
     shift: f32,
@@ -1521,6 +1524,7 @@ impl Builder<'_> {
             node,
             element,
             boxes: Rc::from(self.boxes.as_slice()),
+            struts: Rc::from(self.struts.as_slice()),
             edge: None,
             symbol: None,
             shift: self.shift,
@@ -2234,6 +2238,11 @@ impl Builder<'_> {
             // An element whose box shows takes its margin, border and
             // padding at its start and end, and its text is in its box.
             let boxed = inline_box(node, &style, self.shift);
+            self.struts.push(crate::inline::Strut {
+                font: font_of(&style),
+                line_height: line_height(&style, self.options.measurer),
+                shift: self.shift,
+            });
             let edges = boxed.as_ref().map(|boxed| {
                 let widths = &style.border_width;
                 let shows =
@@ -2301,6 +2310,7 @@ impl Builder<'_> {
                 items.push(Item::Text(self.gap(right, Edge::End, &style, node, lines)));
                 self.boxes.pop();
             }
+            self.struts.pop();
             self.shift = outer_shift;
             self.bidi = outer_bidi;
             return;
@@ -4230,6 +4240,7 @@ fn layout_pass(
         anchored: HashMap::new(),
         statics: HashMap::new(),
         boxes: Vec::new(),
+        struts: Vec::new(),
         shift: 0.0,
         bidi: (0, false),
         images: HashMap::new(),

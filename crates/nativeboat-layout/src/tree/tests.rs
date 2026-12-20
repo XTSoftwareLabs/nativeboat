@@ -1027,6 +1027,7 @@ fn leaf_and_inline_measurement() {
             node: Dom::DOCUMENT,
             element: Dom::DOCUMENT,
             boxes: alloc::rc::Rc::from([]),
+            struts: alloc::rc::Rc::from([]),
             edge: None,
             symbol: None,
             level: 0,
@@ -2227,4 +2228,19 @@ fn anchored_boxes_are_placed_over_their_anchors() {
     assert_eq!(rect("overlay"), Rect::new(30.0, 40.0, 120.0, 80.0));
     assert_eq!(rect("inline"), Rect::new(150.0, 120.0, 80.0, 10.0));
     assert_eq!(rect("plain"), Rect::new(30.0, 5.0, 120.0, 80.0));
+}
+
+/// An inline element makes its lines at least as tall as its own line
+/// height, though its box shows nothing and its text is in an element of a
+/// smaller one (CSS 2, section 10.8).
+#[test]
+fn boxless_inline_elements_make_their_lines_as_tall_as_their_line_height() {
+    let (dom, result) = lay_out(
+        "<div id=tall><span class=outer><b class=inner>x</b></span></div>\
+         <div id=plain><b class=inner>x</b></div>",
+        "body { margin: 0 } div { font-size: 10px; line-height: 10px }\
+         .outer { line-height: 30px } .inner { line-height: 10px }",
+    );
+    assert_eq!(rect(&dom, &result, "tall").height, 30.0);
+    assert_eq!(rect(&dom, &result, "plain").height, 10.0);
 }
