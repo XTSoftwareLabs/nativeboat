@@ -919,6 +919,11 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
         let query = text(args, 0, context)?;
         Ok(JsValue::from(page.match_media(&query)))
     }),
+    ("titlebarArea", |page, _, context| {
+        Ok(page
+            .titlebar_area()
+            .map_or(JsValue::null(), |area| numbers(&area, context)))
+    }),
     ("completeComposition", |page, _, _| {
         Ok(page
             .complete_composition()

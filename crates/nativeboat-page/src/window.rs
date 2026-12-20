@@ -528,6 +528,22 @@ impl PageWindow {
         })
     }
 
+    /// Tells the page the part of the title bar the window's caption buttons
+    /// leave it, in CSS pixels, while they show over it; frames have none.
+    fn update_titlebar_area(&self) {
+        if self.parent.is_some() {
+            return;
+        }
+        let area = nativeboat_win32::hwnd(self.window).and_then(|hwnd| {
+            nativeboat_native::app_host::titlebar_area(
+                nativeboat_native::app_host::Window::from_raw(hwnd as usize),
+            )
+        });
+        let zoom = self.host_zoom();
+        self.page
+            .set_titlebar_area(area.map(|area| area.map(|value| value / zoom)));
+    }
+
     /// The window's client size and the room its root scrollbars take.
     fn size(&self) -> [f32; 4] {
         let (width, height) = nativeboat_win32::client_size(self.window);
@@ -571,6 +587,7 @@ impl PageWindow {
         let size = self.size();
         if size[0] > 0.0 && size[1] > 0.0 {
             self.page.set_viewport(size[0], size[1]);
+            self.update_titlebar_area();
             // A zoom changes the viewport in CSS pixels while the window
             // keeps its size: the page learns of it from `resize`, as in
             // Chromium, as VS Code lays its workbench out again.
@@ -1178,6 +1195,7 @@ impl PageWindow {
             Event::Resized { width, height } => {
                 let before = self.page.viewport();
                 self.page.set_viewport(*width, *height);
+                self.update_titlebar_area();
                 self.page
                     .set_scrollbar_room(nativeboat_win32::scrollbar_room(self.window));
                 // A page learns its window changed size from `resize`
