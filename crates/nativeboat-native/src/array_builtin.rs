@@ -140,6 +140,21 @@ fn delete(realm: &mut Realm, object: &Value, key: &Key) -> Result<(), Thrown> {
     ops::delete(realm, object, key).map(drop)
 }
 
+/// [`ArrayData::scan`] for an array, and `Err(from)` for other objects.
+fn scan_dense(
+    object: &Value,
+    from: u64,
+    end: u64,
+    test: impl FnMut(&Value) -> bool,
+) -> Result<u64, u64> {
+    if let Value::Object(array) = object
+        && let Kind::Array(data) = &array.data().kind
+    {
+        return data.scan(from, end, test);
+    }
+    Err(from)
+}
+
 fn has(realm: &mut Realm, object: &Value, key: &Key) -> Result<bool, Thrown> {
     ops::has_property(realm, key, object)
 }
@@ -593,11 +608,21 @@ fn includes(realm: &mut Realm, this: Value, args: &[Value]) -> Completion {
     }
     let start = relative(realm, &arg(args, 1), length, 0)?;
     let target = arg(args, 0);
-    for index in start..length {
+    let mut index = start;
+    while index < length {
+        // Dense elements are compared in place; the others are read in full.
+        match scan_dense(&object, index, length, |value| {
+            same_value_zero(value, &target)
+        }) {
+            Ok(_) => return Ok(Value::Boolean(true)),
+            Err(stop) if stop >= length => break,
+            Err(stop) => index = stop,
+        }
         let value = ops::get(realm, &object, &index_key(index))?;
         if same_value_zero(&value, &target) {
             return Ok(Value::Boolean(true));
         }
+        index += 1;
     }
     Ok(Value::Boolean(false))
 }
@@ -610,7 +635,15 @@ fn index_of(realm: &mut Realm, this: Value, args: &[Value]) -> Completion {
     }
     let start = relative(realm, &arg(args, 1), length, 0)?;
     let target = arg(args, 0);
-    for index in start..length {
+    let mut index = start;
+    while index < length {
+        match scan_dense(&object, index, length, |value| {
+            ops::strict_equals(value, &target)
+        }) {
+            Ok(found) => return Ok(number(found)),
+            Err(stop) if stop >= length => break,
+            Err(stop) => index = stop,
+        }
         let key = index_key(index);
         if has(realm, &object, &key)? {
             let value = ops::get(realm, &object, &key)?;
@@ -618,6 +651,7 @@ fn index_of(realm: &mut Realm, this: Value, args: &[Value]) -> Completion {
                 return Ok(number(index));
             }
         }
+        index += 1;
     }
     Ok(Value::Number(-1.0))
 }

@@ -1158,6 +1158,31 @@ impl ArrayData {
         self.elements.get(index as usize).and_then(Option::as_ref)
     }
 
+    /// Scans the dense elements in `from..end` until `test` accepts one:
+    /// `Ok` with its index, or `Err` with the first index not stored
+    /// densely (`end` when none is), which the caller reads in full. A
+    /// dense element is a plain data property, so it reads as itself.
+    pub(crate) fn scan(
+        &self,
+        from: u64,
+        end: u64,
+        mut test: impl FnMut(&Value) -> bool,
+    ) -> Result<u64, u64> {
+        let mut index = from;
+        while index < end {
+            let stored = usize::try_from(index)
+                .ok()
+                .and_then(|slot| self.elements.get(slot))
+                .and_then(Option::as_ref);
+            match stored {
+                Some(value) if test(value) => return Ok(index),
+                Some(_) => index += 1,
+                None => return Err(index),
+            }
+        }
+        Err(end)
+    }
+
     fn fits(&self, index: u32) -> bool {
         let index = index as usize;
         index < self.elements.len() + DENSE_GAP || index < self.elements.len() * 2

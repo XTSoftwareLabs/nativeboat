@@ -289,6 +289,47 @@ fn from_and_of_build_arrays_and_subclass_instances() {
     assert!(empty.as_object().unwrap().is_array());
 }
 
+/// Searches compare dense elements in place, read the others in full, and
+/// go on comparing in place past them; objects that are not arrays are read
+/// in full.
+#[test]
+fn searches_read_elements_stored_apart_and_array_likes() {
+    let mut realm = Realm::new();
+    let values = holey(&realm, &[Some(n(1.0)), None, Some(n(3.0)), Some(n(4.0))]);
+    let two = function(&realm, |_, _, _| Ok(n(2.0)));
+    values.as_object().unwrap().define(
+        Key::Index(1),
+        Property {
+            slot: Slot::Accessor {
+                get: two.as_object().cloned(),
+                set: None,
+            },
+            enumerable: true,
+            configurable: true,
+        },
+    );
+    for (name, target, expected) in [
+        ("indexOf", 2.0, n(1.0)),
+        ("indexOf", 4.0, n(3.0)),
+        ("indexOf", 5.0, n(-1.0)),
+        ("includes", 2.0, Value::Boolean(true)),
+        ("includes", 4.0, Value::Boolean(true)),
+        ("includes", 5.0, Value::Boolean(false)),
+    ] {
+        let found = call(&mut realm, &values, name, &[n(target)]).unwrap();
+        equal(&found, &expected);
+    }
+    let like = array_like(&realm, 2.0, &[(0, s("a")), (1, s("b"))]);
+    equal(
+        &call(&mut realm, &like, "indexOf", &[s("b")]).unwrap(),
+        &n(1.0),
+    );
+    equal(
+        &call(&mut realm, &like, "includes", &[s("c")]).unwrap(),
+        &Value::Boolean(false),
+    );
+}
+
 #[test]
 fn reading_methods_handle_holes_negatives_and_absent_values() {
     let mut realm = Realm::new();
