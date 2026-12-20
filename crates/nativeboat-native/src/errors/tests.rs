@@ -342,6 +342,38 @@ fn profiled_errors_have_frames_of_the_calls_in_progress() {
     assert_eq!(text(&mut realm, &error, "stack"), "Error: b");
 }
 
+/// `Error.stackTraceLimit` bounds the frames, and a value that is no
+/// number leaves none.
+#[test]
+fn the_stack_trace_limit_bounds_the_frames() {
+    let mut realm = Realm::new();
+    let mut profile = crate::trace::CallProfile::default();
+    for site in ["a", "b", "c"] {
+        profile.enter(site);
+    }
+    realm.call_profile = Some(profile);
+    let base = global(&mut realm, "Error");
+    let limit = |realm: &mut Realm, value: Value| {
+        let base = global(realm, "Error");
+        ops::set(realm, &base, &Key::name("stackTraceLimit"), value).unwrap();
+    };
+    limit(&mut realm, Value::Number(2.0));
+    let error = ops::construct(&mut realm, &base, &[]).unwrap();
+    assert_eq!(
+        text(&mut realm, &error, "stack"),
+        "Error\n    at c\n    at b"
+    );
+    limit(&mut realm, Value::Number(f64::INFINITY));
+    let error = ops::construct(&mut realm, &base, &[]).unwrap();
+    assert_eq!(
+        text(&mut realm, &error, "stack"),
+        "Error\n    at c\n    at b\n    at a"
+    );
+    limit(&mut realm, Value::str("5"));
+    let error = ops::construct(&mut realm, &base, &[]).unwrap();
+    assert_eq!(text(&mut realm, &error, "stack"), "Error");
+}
+
 #[test]
 fn errors_have_v8_lazy_stack_headers() {
     let mut realm = Realm::new();
