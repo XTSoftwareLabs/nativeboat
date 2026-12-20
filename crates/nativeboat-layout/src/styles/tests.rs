@@ -1149,3 +1149,24 @@ fn renumbered_styles_rematch_only_what_a_sheet_change_touches() {
     assert!(styles.pseudo(p, &PseudoElement::Before).is_some());
     assert_ne!(styles.get(b).unwrap().color, Color::rgb(255, 0, 0));
 }
+
+#[test]
+fn selector_input_hashes_tell_apart_what_differs() {
+    let of = |parts: &[&str]| {
+        parts
+            .iter()
+            .fold(Mix::new(), |hash, part| hash.text(part))
+            .0
+    };
+    assert_eq!(
+        of(&["class", "monaco-editor"]),
+        of(&["class", "monaco-editor"])
+    );
+    assert_ne!(of(&["a"]), of(&["a\0"]));
+    assert_ne!(of(&["ab", "c"]), of(&["a", "bc"]));
+    assert_ne!(of(&["abcdefgh"]), of(&["abcdefg"]));
+    assert_ne!(of(&["abcdefgh1"]), of(&["abcdefgh2"]));
+    assert_ne!(Mix::new().bytes(b"a").0, Mix::new().bytes(b"a\0").0);
+    assert_ne!(Mix::new().bytes(b"").0, Mix::new().bytes(b"\0").0);
+    assert_ne!(Mix::new().word(1).word(2).0, Mix::new().word(2).word(1).0);
+}
