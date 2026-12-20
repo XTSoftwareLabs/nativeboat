@@ -1026,16 +1026,22 @@ fn inline_rects_cover_their_padding_and_borders() {
          #hidden { padding: 0 5px; visibility: hidden }",
     );
     let code = page.scene.client_rect(page.id("code")).unwrap();
-    let text = page
+    let run = page
         .layout
         .runs
         .iter()
         .find(|run| run.text == "afterDelay")
-        .unwrap()
-        .rect;
+        .unwrap();
+    let text = run.rect;
     assert_eq!(code.x, text.x - 5.0, "{code:?} {text:?}");
     assert_eq!(code.width, text.width + 8.0, "{code:?} {text:?}");
-    assert!(code.height >= text.height, "{code:?} {text:?}");
+    // Its content area and its padding above and below.
+    assert_eq!(
+        code.height,
+        run.content.1 + 2.0,
+        "{code:?} {:?}",
+        run.content
+    );
     let hidden = page.scene.client_rect(page.id("hidden")).unwrap();
     let x = page
         .layout
