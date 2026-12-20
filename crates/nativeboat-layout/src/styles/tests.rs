@@ -601,6 +601,45 @@ fn an_inserted_sibling_rematches_only_the_siblings_whose_place_selectors_test() 
     assert_eq!(typed.get(p).unwrap().color, Color::BLACK);
 }
 
+/// An element's place among its siblings is in its context only when a
+/// compound it can match tests it: inserting a sibling before it moves the
+/// indexes of rows, which rematch, and leaves the other children and their
+/// subtrees with their matches.
+#[test]
+fn places_matter_only_to_the_elements_whose_compounds_test_them() {
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div id=list><span id=s><b id=sb>x</b></span><div class=row id=r1></div><div class=row id=r2></div></div>",
+    ));
+    let (sheet, _) = parse_stylesheet(".row:nth-child(odd) {color:red} span b {opacity:.5}");
+    let sheets = [SheetRef {
+        sheet: &sheet,
+        origin: Origin::Author,
+    }];
+    let environment = StyleEnvironment::default();
+    let id = |dom: &Dom, name| dom.get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let (list, span, b, r1, r2) = (
+        id(&dom, "list"),
+        id(&dom, "s"),
+        id(&dom, "sb"),
+        id(&dom, "r1"),
+        id(&dom, "r2"),
+    );
+    let matched = |styles: &Styles, node| styles.retained[&node].matched.clone();
+    let first = Styles::compute(&dom, &sheets, &environment);
+    assert_eq!(first.get(r1).unwrap().color, Color::BLACK);
+    assert_eq!(first.get(r2).unwrap().color, Color::rgb(255, 0, 0));
+    let inserted = dom.create_element("p").unwrap();
+    dom.insert_before(list, inserted, Some(span)).unwrap();
+    let second = Styles::compute_reusing(&dom, &sheets, &environment, Some(&first));
+    assert_eq!(second.get(r1).unwrap().color, Color::rgb(255, 0, 0));
+    assert_eq!(second.get(r2).unwrap().color, Color::BLACK);
+    assert_eq!(second.get(b).unwrap().opacity, 0.5);
+    for node in [span, b] {
+        assert!(Rc::ptr_eq(&matched(&first, node), &matched(&second, node)));
+    }
+    assert!(!Rc::ptr_eq(&matched(&first, r1), &matched(&second, r1)));
+}
+
 #[test]
 fn only_boxes_that_can_show_scrollbars_style_them() {
     let (dom, styles) = styles_for(

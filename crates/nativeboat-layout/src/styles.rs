@@ -5,7 +5,7 @@ use crate::prelude::*;
 use nativeboat_css::cascade::merge_matches;
 use nativeboat_css::container::QueryContainer;
 use nativeboat_css::parser::{Declaration, parse_declaration_list};
-use nativeboat_css::selector::{RelatedFeatures, Specificity, structure};
+use nativeboat_css::selector::{RelatedFeatures, Relations, Specificity, structure};
 use nativeboat_css::types::{ContainerType, Display, Overflow};
 use nativeboat_css::{
     ComputedStyle, PseudoElement, Renumbering, RuleMap, SheetRef, StyleEnvironment,
@@ -522,9 +522,9 @@ fn related_state(dom: &Dom, node: NodeId, features: &RelatedFeatures) -> u64 {
 
 /// What selectors with the [`structure`] flags test of each child's place
 /// among its siblings, as one word per child.
-fn places(dom: &Dom, children: &[NodeId], flags: u16) -> Vec<u64> {
+fn places(dom: &Dom, children: &[NodeId], relations: &Relations) -> Vec<u64> {
     let count = children.len();
-    let types: Vec<(&str, u64)> = if flags & structure::OF_TYPE != 0 {
+    let types: Vec<(&str, u64)> = if relations.structure & structure::OF_TYPE != 0 {
         children
             .iter()
             .map(|child| {
@@ -540,7 +540,20 @@ fn places(dom: &Dom, children: &[NodeId], flags: u16) -> Vec<u64> {
     children
         .iter()
         .enumerate()
-        .map(|(index, _)| {
+        .map(|(index, child)| {
+            // Only what the compounds this child can match test of its place.
+            let flags = if relations.structure & !structure::PRECEDING == 0 {
+                0
+            } else {
+                let class = dom.get_attribute(*child, "class").unwrap_or("");
+                let classes: Vec<&str> = class.split_ascii_whitespace().collect();
+                relations.structure_of(
+                    dom.local_name(*child).unwrap_or_default(),
+                    dom.get_attribute(*child, "id"),
+                    &classes,
+                    &|name| dom.has_attribute(*child, name),
+                )
+            };
             let mut hash = Fnv::new();
             let mut add = |flag: u16, value: usize| {
                 if flags & flag != 0 {
@@ -593,7 +606,7 @@ fn selector_state(dom: &Dom) -> u64 {
 
 /// What selectors test of the place of each element a slot shows among
 /// its own siblings, the host's children, which are not the slot's.
-fn slotted_places(dom: &Dom, children: &[NodeId], flags: u16) -> Vec<u64> {
+fn slotted_places(dom: &Dom, children: &[NodeId], relations: &Relations) -> Vec<u64> {
     children
         .iter()
         .map(|child| {
@@ -602,7 +615,7 @@ fn slotted_places(dom: &Dom, children: &[NodeId], flags: u16) -> Vec<u64> {
                 .map(|parent| dom.child_elements(parent))
                 .unwrap_or_default();
             let index = siblings.iter().position(|sibling| sibling == child);
-            index.map_or(0, |index| places(dom, &siblings, flags)[index])
+            index.map_or(0, |index| places(dom, &siblings, relations)[index])
         })
         .collect()
 }
@@ -1328,9 +1341,9 @@ impl Styles {
             let children = dom.flat_child_elements(node);
             let slot = dom.is_assigning_slot(node);
             let places = if slot {
-                slotted_places(dom, &children, relations.structure)
+                slotted_places(dom, &children, relations)
             } else {
-                places(dom, &children, relations.structure)
+                places(dom, &children, relations)
             };
             // A child's context holds what selectors test of its siblings:
             // its place among them, and the siblings before it when
