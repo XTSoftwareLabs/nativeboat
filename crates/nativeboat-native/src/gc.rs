@@ -150,6 +150,17 @@ impl Vertex {
         }
     }
 
+    /// Asks the processor to load the vertex's memory, which the loop
+    /// will look at a few vertices later.
+    fn prefetch(&self) {
+        match self {
+            Vertex::Object(object) => prefetch(Rc::as_ptr(object)),
+            Vertex::Cell(cell) => prefetch(Rc::as_ptr(cell)),
+            Vertex::Entries(entries) => prefetch(Rc::as_ptr(entries)),
+            Vertex::Promise(promise) => prefetch(Rc::as_ptr(promise)),
+        }
+    }
+
     fn strong(&self) -> usize {
         match self {
             Vertex::Object(object) => Rc::strong_count(object),
@@ -420,9 +431,31 @@ fn collect_new() -> Collected {
 
 /// Drops the entries of `list` from `first` on whose referent is gone,
 /// keeping the others in order, and passes each kept one to `keep`.
+/// How many entries ahead of the one it looks at a loop over scattered
+/// objects asks for their memory: enough for the loads to overlap.
+const PREFETCH_AHEAD: usize = 8;
+
+/// Asks the processor to load the memory at `pointer` into its caches. A
+/// collection walks lists of objects scattered over the heap, each a cache
+/// miss: loads asked for ahead overlap instead of following one another.
+#[inline(always)]
+fn prefetch<T>(pointer: *const T) {
+    // SAFETY: a prefetch only hints the cache; it never faults or reads the
+    // memory into the program, whatever the address.
+    unsafe {
+        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(
+            pointer.cast::<i8>(),
+        );
+    }
+}
+
 fn retain_from<T>(list: &mut Vec<Weak<T>>, first: usize, mut keep: impl FnMut(Rc<T>)) {
     let mut kept = first;
     for position in first..list.len() {
+        // A weak handle's count is in the allocation, next to the value.
+        if let Some(ahead) = list.get(position + PREFETCH_AHEAD) {
+            prefetch(ahead.as_ptr());
+        }
         if let Some(strong) = list[position].upgrade() {
             keep(strong);
             list.swap(kept, position);
@@ -559,6 +592,9 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     let mut discovered: Vec<(usize, Vertex)> = Vec::new();
     let mut next = 0;
     while next < vertices.len() {
+        if let Some(ahead) = vertices.get(next + PREFETCH_AHEAD) {
+            ahead.prefetch();
+        }
         starts.push(targets.len() as u32);
         let traced = vertices[next].trace(&mut |target| {
             let address = target.address();
@@ -612,6 +648,9 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     };
     let mut pending: Vec<usize> = Vec::new();
     for (position, vertex) in vertices.iter().enumerate() {
+        if let Some(ahead) = vertices.get(position + PREFETCH_AHEAD) {
+            ahead.prefetch();
+        }
         if opaque[position] || vertex.strong().saturating_sub(1) > internal[position] as usize {
             live[position] = true;
             pending.push(position);
