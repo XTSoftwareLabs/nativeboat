@@ -667,7 +667,9 @@ const matchMedia = (query) => {
   mediaLists.add(new WeakRef(list));
   return list;
 };
-const getComputedStyle = (element) => computedStyle(element);
+// The second argument names a pseudo-element, after up to two colons as
+// Blink reads it; null and the empty string name the element itself.
+const getComputedStyle = (element, pseudo = null) => computedStyle(element, pseudo === null || pseudo === undefined ? '' : String(pseudo));
 
 // Observers. ---------------------------------------------------------------------
 

@@ -728,6 +728,8 @@ fn page_lifecycle_and_frames() {
     page.check("{ const overlay = navigator.windowControlsOverlay; eq(overlay.visible, false, 'no overlay'); eq(overlay.getTitlebarAreaRect().width, 0, 'no area'); assert(overlay instanceof WindowControlsOverlay, 'overlay class'); globalThis.geometry = []; overlay.ongeometrychange = (event) => geometry.push([event.visible, event.titlebarAreaRect.width, event instanceof WindowControlsOverlayGeometryChangeEvent]); }");
     page.page.titlebar.set(Some([0.0, 0.0, 887.0, 34.0]));
     page.check("{ const overlay = navigator.windowControlsOverlay; eq(overlay.visible, true, 'overlay'); eq(overlay.getTitlebarAreaRect().height, 34, 'area height'); web.resize(); eq(geometry, [[true, 887, true]], 'geometry'); web.resize(); eq(geometry.length, 1, 'one change'); throws(() => new WindowControlsOverlayGeometryChangeEvent('geometrychange'), 'TypeError', 'init required'); throws(() => new WindowControlsOverlayGeometryChangeEvent('geometrychange', {}), 'TypeError', 'rect required'); }");
+    // A pseudo-element's computed style comes from the page's.
+    page.check("{ const style = getComputedStyle(document.body, '::after'); eq(style.width, '', 'pseudo value'); eq(style.length, 0, 'pseudo values'); eq(getComputedStyle(document.body, null).length > 0, true, 'null names the element'); }");
     assert!(
         page.printed()
             .iter()

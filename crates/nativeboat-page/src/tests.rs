@@ -32,6 +32,38 @@ fn page(html: &str) -> (DocumentPage, Rc<RefCell<Dom>>) {
 }
 
 #[test]
+fn svg_elements_have_client_rects_from_their_geometry() {
+    // As Chromium gives them: VS Code's source control graph measures its
+    // circles, whose bounding boxes leave their strokes out.
+    let (page, dom) = page(
+        "<svg id=graph width=22 height=22><circle id=outer cx=11 cy=11 r=7 stroke-width=2 />\
+         <circle id=inner cx=11 cy=11 r=2 stroke-width=4 /></svg>\
+         <svg id=scaled width=40 height=40 viewBox='0 0 20 20'><g transform='translate(5 0)'>\
+         <rect id=rect x=1 y=2 width=4 height=3 transform='translate(0 1)' /></g>\
+         <defs><rect id=defined width=5 height=5 /></defs>\
+         <svg x=2 y=2 width=10 height=10 viewBox='0 0 5 5'><rect id=nested width=1 height=1 /></svg>\
+         <g style='display:none'><rect id=hidden width=5 height=5 /></g></svg>",
+    );
+    page.extend_stylesheets(vec![
+        "body { margin: 0 } svg { display: block; padding: 1px }".to_string(),
+    ]);
+    let id = |name: &str| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let bounds = |name: &str| {
+        page.rect(id(name))
+            .map(|rect| (rect.x, rect.y, rect.width, rect.height))
+    };
+    assert_eq!(bounds("graph"), Some((0.0, 0.0, 24.0, 24.0)));
+    assert_eq!(bounds("outer"), Some((5.0, 5.0, 14.0, 14.0)));
+    assert_eq!(bounds("inner"), Some((10.0, 10.0, 4.0, 4.0)));
+    // The `viewBox` doubles the rectangle, moved by both transforms.
+    assert_eq!(bounds("rect"), Some((13.0, 31.0, 8.0, 6.0)));
+    assert_eq!(bounds("defined"), None);
+    // A nested `<svg>` doubles its content again.
+    assert_eq!(bounds("nested"), Some((5.0, 29.0, 4.0, 4.0)));
+    assert_eq!(bounds("hidden"), None);
+}
+
+#[test]
 fn geometry_styles_and_painting_retain_the_live_document_ids() {
     let (page, dom) = page("<main id='editor'>hello</main>");
     page.extend_stylesheets(vec!["body { margin: 0 } #editor { box-sizing: border-box; width: 200px; height: 100px; padding: 10px; border: 2px solid black; --accent: red; color: red }".to_string()]);
@@ -120,6 +152,35 @@ fn the_titlebar_area_sets_environment_variables() {
     page.set_titlebar_area(Some([0.0, 0.0, 663.0, 34.0]));
     assert_eq!(page.rect(bar).unwrap().width, 663.0);
     assert_eq!(Page::titlebar_area(&page), Some([0.0, 0.0, 663.0, 34.0]));
+}
+
+#[test]
+fn pseudo_elements_have_computed_styles_with_or_without_content() {
+    // As Chromium gives them to getComputedStyle: VS Code measures its
+    // connected tab's shoulders from `::after` and `::before` widths.
+    let (page, dom) = page(
+        "<style>#fill { width: 130px } #fill::after { content: ''; width: 7px } #fill::before { width: 6px }</style><div id='fill'></div>",
+    );
+    let fill = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "fill")
+        .unwrap();
+    let value = |pseudo: &str, name: &str| page.computed_pseudo_style_value(fill, pseudo, name);
+    assert_eq!(value("::after", "width"), "7px");
+    assert_eq!(value("::after", "content"), "\"\"");
+    assert_eq!(value("::before", "width"), "6px");
+    assert_eq!(value("::before", "content"), "none");
+    assert_eq!(value(":before", "width"), "6px");
+    assert_eq!(value("after", "width"), "7px");
+    // Nothing styles `::marker` here: it inherits from the element.
+    assert_eq!(value("::marker", "width"), "auto");
+    assert_eq!(value("::nope", "width"), "");
+    assert!(page.computed_pseudo_style(fill, "::nope").is_empty());
+    assert!(
+        page.computed_pseudo_style(fill, "::after")
+            .contains(&("width".to_string(), "7px".to_string()))
+    );
+    assert_eq!(page.computed_style_value(fill, "width"), "130px");
 }
 
 #[test]

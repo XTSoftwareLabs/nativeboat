@@ -940,3 +940,20 @@ fn text_areas_treat_visible_overflow_as_auto() {
     assert_eq!(overflow("h").1, Overflow::Hidden);
     assert_eq!(overflow("d"), (Overflow::Visible, Overflow::Visible));
 }
+
+#[test]
+fn pseudo_element_names_from_scripts() {
+    assert_eq!(
+        PseudoElement::from_script("::after"),
+        Some(PseudoElement::After)
+    );
+    assert_eq!(
+        PseudoElement::from_script(":before"),
+        Some(PseudoElement::Before)
+    );
+    assert_eq!(
+        PseudoElement::from_script("Marker"),
+        Some(PseudoElement::Marker)
+    );
+    assert_eq!(PseudoElement::from_script("::part(x)"), None);
+}

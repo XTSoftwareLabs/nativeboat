@@ -75,6 +75,17 @@ fn ids(values: Vec<NodeId>, context: &mut Context) -> JsValue {
     JsArray::from_iter(values.into_iter().map(|id| JsValue::from(id.0)), context).into()
 }
 
+/// Declarations as `[name, value]` arrays.
+fn declarations(values: Vec<(String, String)>, context: &mut Context) -> JsValue {
+    let pairs: Vec<JsValue> = values
+        .into_iter()
+        .map(|(name, value)| {
+            JsArray::from_iter([string(name.as_str()), string(value.as_str())], context).into()
+        })
+        .collect();
+    JsArray::from_iter(pairs, context).into()
+}
+
 fn numbers(values: &[f32], context: &mut Context) -> JsValue {
     JsArray::from_iter(
         values.iter().map(|value| JsValue::from(f64::from(*value))),
@@ -853,14 +864,24 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
     }),
     ("computedStyle", |page, args, context| {
         let id = number(args, 0, context)? as u32;
-        let pairs: Vec<JsValue> = page
-            .computed_style(NodeId(id))
-            .into_iter()
-            .map(|(name, value)| {
-                JsArray::from_iter([string(name.as_str()), string(value.as_str())], context).into()
-            })
-            .collect();
-        Ok(JsArray::from_iter(pairs, context).into())
+        Ok(declarations(page.computed_style(NodeId(id)), context))
+    }),
+    ("computedPseudoStyle", |page, args, context| {
+        let id = number(args, 0, context)? as u32;
+        let pseudo = text(args, 1, context)?;
+        Ok(declarations(
+            page.computed_pseudo_style(NodeId(id), &pseudo),
+            context,
+        ))
+    }),
+    ("computedPseudoStyleValue", |page, args, context| {
+        let id = number(args, 0, context)? as u32;
+        let pseudo = text(args, 1, context)?;
+        let name = text(args, 2, context)?;
+        Ok(string(
+            page.computed_pseudo_style_value(NodeId(id), &pseudo, &name)
+                .as_str(),
+        ))
     }),
     ("viewport", |page, _, context| {
         let (width, height) = page.viewport();
