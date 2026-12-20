@@ -16,15 +16,19 @@ import sys
 SECTION = re.compile(r"^\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8})\s+([0-9a-fA-F]{8})H\s+(\S+)\s+(\S+)")
 SYMBOL = re.compile(r"^\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8})\s+(\S+)\s+([0-9a-fA-F]{16})")
 
-# A static string: its lookup cache (24 bytes), then the header (count,
-# length, capacity, hash; 8 bytes each), then its UTF-16 units.
-UNITS_AT = 56
+# A static string: the header (count, length, capacity, hash; 8 bytes
+# each), then its UTF-16 units; before #269 a 24-byte lookup cache came
+# first.
+HEADER_AT = (0, 24)
 
 
 def kind(symbol):
     # Generated statics are named S<module>_<n> and L<module>_<n>, or
     # P<module>_<part>_S<n> in a module split into parts; mangled names end
     # with the item's length and name.
+    # Shared strings (#270) are named for their text.
+    if symbol.startswith("nbs_"):
+        return "static strings"
     match = re.search(r"\d+(P\d+_\d+_([SL])\d+|([SL])\d+_\d+)(?:$|[^0-9A-Za-z_])", symbol)
     if match:
         return "static strings" if (match.group(2) or match.group(3)) == "S" else "lookup caches"
@@ -66,11 +70,15 @@ def strings(found, exe):
         if at is None:
             skipped += 1
             continue
-        count, length = struct.unpack_from("<QQ", data, at + 24)
-        if count != 0 or UNITS_AT + 2 * length > size:
+        for header in HEADER_AT:
+            count, length, capacity = struct.unpack_from("<QQQ", data, at + header)
+            # Each string fills its symbol, to its 8-byte alignment.
+            if count == 0 and length == capacity and (header + 32 + 2 * length + 7) // 8 * 8 == size:
+                break
+        else:
             skipped += 1
             continue
-        units = data[at + UNITS_AT:at + UNITS_AT + 2 * length]
+        units = data[at + header + 32:at + header + 32 + 2 * length]
         contents[units] += 1
         sizes[units] = size
     total = sum(contents.values())
