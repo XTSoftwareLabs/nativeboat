@@ -387,11 +387,15 @@ impl Shape {
             })
         };
         let mut transitions = shared.transitions.borrow_mut();
-        for next in transitions.range((fingerprint, 0)..=(fingerprint, u32::MAX)) {
-            if let Some(next) = next.1.upgrade()
-                && same(&next)
-            {
-                return next;
+        // A dead transition with the same fingerprint is reused: objects
+        // made and dropped one at a time, as JSON.stringify's holders are,
+        // would otherwise add one each.
+        let mut dead = None;
+        for (order, next) in transitions.range((fingerprint, 0)..=(fingerprint, u32::MAX)) {
+            match next.upgrade() {
+                Some(next) if same(&next) => return next,
+                Some(_) => {}
+                None => dead = dead.or(Some(order.1)),
             }
         }
         let mut next = Shape {
@@ -405,8 +409,11 @@ impl Shape {
         };
         next.push(entry);
         let next = Rc::new(next);
-        let made = shared.made.get();
-        shared.made.set(made.wrapping_add(1));
+        let made = dead.unwrap_or_else(|| {
+            let made = shared.made.get();
+            shared.made.set(made.wrapping_add(1));
+            made
+        });
         transitions.insert((fingerprint, made), Rc::downgrade(&next));
         if transitions.len() >= 2 * shared.pruned.get().max(8) {
             transitions.retain(|_, next| next.strong_count() > 0);

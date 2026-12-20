@@ -720,6 +720,22 @@ fn many_first_keys_keep_their_shapes_shared() {
         drop(made(&alloc::format!("gone{index}")));
     }
     assert!(count() < 100, "{}", count());
+    // Objects made and dropped one at a time reuse their transition.
+    let before = count();
+    for _ in 0..50 {
+        drop(made("holder"));
+    }
+    assert!(count() <= before + 1, "{} {before}", count());
+    // One alive with a different attribute keeps its own beside it.
+    let kept = made("holder");
+    let hidden = Object::new(None, Kind::Ordinary);
+    hidden.define(Key::name("holder"), Property::hidden(Value::Number(1.0)));
+    assert!(!Rc::ptr_eq(&shape(&kept), &shape(&hidden)));
+    drop(hidden);
+    let again = Object::new(None, Kind::Ordinary);
+    again.define(Key::name("holder"), Property::hidden(Value::Number(2.0)));
+    assert!(!Rc::ptr_eq(&shape(&kept), &shape(&again)));
+    assert!(count() <= before + 2, "{} {before}", count());
 }
 
 /// Objects whose properties were made in the same order with the same
