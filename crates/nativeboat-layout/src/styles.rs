@@ -300,26 +300,45 @@ type PseudoMatched = (
     Option<Rc<ComputedStyle>>,
 );
 
-/// A 64-bit FNV-1a hash of selector inputs.
+/// A 64-bit hash of selector inputs, compared only with the hashes it made
+/// of earlier states. Each eight bytes are mixed in at once, by a
+/// multiplication and a shift that change every distinct value, rather than
+/// each byte by a multiplication: every restyle hashes each element's
+/// attributes, whose class lists and inline styles are long.
 #[derive(Clone, Copy)]
-struct Fnv(u64);
+struct Mix(u64);
 
-impl Fnv {
-    fn new() -> Fnv {
-        Fnv(0xcbf2_9ce4_8422_2325)
+impl Mix {
+    fn new() -> Mix {
+        Mix(0xcbf2_9ce4_8422_2325)
     }
 
-    fn bytes(self, bytes: &[u8]) -> Fnv {
-        Fnv(bytes.iter().fold(self.0, |hash, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-        }))
+    fn word(self, word: u64) -> Mix {
+        let mixed = (self.0 ^ word).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        Mix(mixed ^ (mixed >> 29))
     }
 
-    fn word(self, word: u64) -> Fnv {
-        self.bytes(&word.to_le_bytes())
+    fn bytes(self, bytes: &[u8]) -> Mix {
+        let mut chunks = bytes.chunks_exact(8);
+        let mut hash = self;
+        for chunk in &mut chunks {
+            let mut word = [0; 8];
+            word.copy_from_slice(chunk);
+            hash = hash.word(u64::from_le_bytes(word));
+        }
+        let rest = chunks.remainder();
+        if rest.is_empty() {
+            return hash;
+        }
+        // The count of the last bytes, in the byte they leave empty, tells
+        // `a` from `a\0`.
+        let mut last = [0; 8];
+        last[..rest.len()].copy_from_slice(rest);
+        last[7] = rest.len() as u8;
+        hash.word(u64::from_le_bytes(last))
     }
 
-    fn text(self, text: &str) -> Fnv {
+    fn text(self, text: &str) -> Mix {
         self.word(text.len() as u64).bytes(text.as_bytes())
     }
 }
@@ -331,7 +350,7 @@ fn element_state(dom: &Dom, node: NodeId) -> u64 {
     use nativeboat_css::selector::Element;
     let element = ElementRef::new(dom, node);
     let hash = dom.attribute_list(node).iter().fold(
-        Fnv::new()
+        Mix::new()
             .text(element.local_name())
             .word(namespace_code(dom, node)),
         |hash, (name, value)| hash.text(name).text(value),
@@ -365,7 +384,7 @@ fn subtree_states(dom: &Dom, root: NodeId, own: &SelectorState) -> NodeMap<u64> 
         }
     }
     for node in order.into_iter().rev() {
-        let mut hash = Fnv::new().word(own.of(dom, node));
+        let mut hash = Mix::new().word(own.of(dom, node));
         let mut child = dom.first_child(node);
         while let Some(current) = child {
             if let Some(state) = states.get(&current) {
@@ -479,7 +498,7 @@ fn flat_subtree_states(dom: &Dom, root: NodeId, own: &SelectorState) -> NodeMap<
         }
         let hash = known
             .iter()
-            .fold(Fnv::new().word(own.of(dom, node)), |hash, child| {
+            .fold(Mix::new().word(own.of(dom, node)), |hash, child| {
                 hash.word(u64::from(child.0))
                     .word(*states.get(child).expect("children come first"))
             });
@@ -495,7 +514,7 @@ fn flat_subtree_states(dom: &Dom, root: NodeId, own: &SelectorState) -> NodeMap<
 fn related_state(dom: &Dom, node: NodeId, features: &RelatedFeatures) -> u64 {
     use nativeboat_css::selector::Element;
     let element = ElementRef::new(dom, node);
-    let mut hash = Fnv::new()
+    let mut hash = Mix::new()
         .text(element.local_name())
         .word(namespace_code(dom, node));
     for (name, value) in dom.attribute_list(node).iter() {
@@ -572,11 +591,11 @@ fn ancestor_features(dom: &Dom, node: NodeId, features: &RelatedFeatures) -> Vec
         if tested {
             found.push(Feature::Attribute(
                 name.to_ascii_lowercase(),
-                Fnv::new().text(value).0,
+                Mix::new().text(value).0,
             ));
         }
         if features.ids && name == "id" {
-            found.push(Feature::Id(Fnv::new().text(value).0));
+            found.push(Feature::Id(Mix::new().text(value).0));
         }
         if name == "class" && !features.classes.is_empty() {
             for class in value
@@ -687,7 +706,7 @@ fn places(dom: &Dom, children: &[NodeId], relations: &Relations) -> Vec<u64> {
             } else {
                 element_structure(dom, *child, relations)
             };
-            let mut hash = Fnv::new();
+            let mut hash = Mix::new();
             let mut add = |flag: u16, value: usize| {
                 if flags & flag != 0 {
                     hash = hash.word(value as u64);
@@ -727,7 +746,7 @@ fn selector_state(dom: &Dom) -> SelectorState {
     let mut states = NodeMap::default();
     let hash = elements
         .into_iter()
-        .fold(Fnv::new(), |hash, node| {
+        .fold(Mix::new(), |hash, node| {
             let own = element_state(dom, node);
             states.insert(node, own);
             hash.word(u64::from(node.0))
@@ -1127,19 +1146,19 @@ impl Styles {
             root,
             None,
             false,
-            Fnv::new()
+            Mix::new()
                 .word(u64::from(root.0))
                 .word(selected.of(dom, root))
                 .0,
-            Fnv::new().word(u64::from(root.0)).word(root_related).0,
+            Mix::new().word(u64::from(root.0)).word(root_related).0,
             false,
             true,
             Keyed {
-                context: Fnv::new()
+                context: Mix::new()
                     .word(u64::from(root.0))
                     .word(selected.of(dom, root))
                     .0,
-                lineage: Fnv::new().word(u64::from(root.0)).0,
+                lineage: Mix::new().word(u64::from(root.0)).0,
                 related: root_related,
                 changed: None,
             },
@@ -1284,7 +1303,7 @@ impl Styles {
                 let around = dom.parent_element(node).unwrap_or(node);
                 let key = subtrees
                     .get(&around)
-                    .map(|subtree| Fnv::new().word(context).word(*subtree).0);
+                    .map(|subtree| Mix::new().word(context).word(*subtree).0);
                 let subject: Vec<MatchedRules> = key
                     .and_then(|key| {
                         previous
@@ -1568,8 +1587,8 @@ impl Styles {
             // all of which their contexts hold.
             // The keyed lineage follows the same words without what
             // selectors test of the ancestors.
-            let mut preceding = Fnv::new().word(lineage);
-            let mut keyed_preceding = Fnv::new().word(keyed.lineage);
+            let mut preceding = Mix::new().word(lineage);
+            let mut keyed_preceding = Mix::new().word(keyed.lineage);
             if slot {
                 for sibling in children
                     .first()
@@ -1585,8 +1604,8 @@ impl Styles {
             let mut contexts = Vec::with_capacity(children.len());
             // A child that can match no compound right of `+` or `~` has no
             // siblings before it in its context.
-            let alone = Fnv::new().word(lineage);
-            let keyed_alone = Fnv::new().word(keyed.lineage);
+            let alone = Mix::new().word(lineage);
+            let keyed_alone = Mix::new().word(keyed.lineage);
             for (child, place) in children.into_iter().zip(places) {
                 let after = slot
                     || (relations.structure & structure::PRECEDING != 0
