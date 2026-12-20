@@ -723,6 +723,8 @@ fn page_lifecycle_and_frames() {
     page.page.dark.set(true);
     page.check("web.resize(); eq(mediaChanges, ['resize', 'listener', 'onchange'], 'media change'); web.resize(); eq(mediaChanges.length, 4, 'no second change');");
     page.check("darkList.removeListener(() => {});");
+    // A pseudo-element's computed style comes from the page's.
+    page.check("{ const style = getComputedStyle(document.body, '::after'); eq(style.width, '', 'pseudo value'); eq(style.length, 0, 'pseudo values'); eq(getComputedStyle(document.body, null).length > 0, true, 'null names the element'); }");
     assert!(
         page.printed()
             .iter()

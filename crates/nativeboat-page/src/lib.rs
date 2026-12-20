@@ -1168,6 +1168,17 @@ impl DocumentPage {
     }
 
     /// The box layout gave an element, for resolved style values.
+    /// A pseudo-element's style for `getComputedStyle`: `None` for names
+    /// that style nothing and for elements without style.
+    fn pseudo_style(&self, node: NodeId, name: &str) -> Option<Rc<ComputedStyle>> {
+        let pseudo = nativeboat_css::PseudoElement::from_script(name)?;
+        let (_, styles) = self.presented()?;
+        let document = self.document.borrow().clone()?;
+        let dom = document.borrow();
+        let indexed = self.indexed.borrow();
+        styles.script_pseudo(&dom, &indexed.as_ref()?.map, node, &pseudo)
+    }
+
     fn used_box(&self, node: NodeId, style: &ComputedStyle) -> Option<UsedBox> {
         let rendered = self.rendered()?;
         let document = self.document.borrow().clone()?;
@@ -2005,6 +2016,26 @@ fn under_media(text: String, media: Option<&str>) -> String {
     }
 }
 
+/// Every computed property of a style and its custom properties, as
+/// `getComputedStyle` lists them.
+fn declarations(style: &ComputedStyle) -> Vec<(String, String)> {
+    PropertyId::ALL
+        .iter()
+        .map(|property| {
+            (
+                String::from(property.name()),
+                style.resolved_value_of(*property, None),
+            )
+        })
+        .chain(
+            style
+                .custom
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        )
+        .collect()
+}
+
 impl Page for DocumentPage {
     fn focus(&self, node: Option<NodeId>) {
         self.focus_request.set(Some(node));
@@ -2145,23 +2176,16 @@ impl Page for DocumentPage {
     fn computed_style(&self, node: NodeId) -> Vec<(String, String)> {
         self.presented()
             .and_then(|(_, styles)| styles.get(node).cloned())
-            .map_or_else(Vec::new, |style| {
-                PropertyId::ALL
-                    .iter()
-                    .map(|property| {
-                        (
-                            String::from(property.name()),
-                            style.resolved_value_of(*property, None),
-                        )
-                    })
-                    .chain(
-                        style
-                            .custom
-                            .iter()
-                            .map(|(name, value)| (name.clone(), value.clone())),
-                    )
-                    .collect()
-            })
+            .map_or_else(Vec::new, |style| declarations(&style))
+    }
+    fn computed_pseudo_style(&self, node: NodeId, pseudo: &str) -> Vec<(String, String)> {
+        self.pseudo_style(node, pseudo)
+            .map_or_else(Vec::new, |style| declarations(&style))
+    }
+    fn computed_pseudo_style_value(&self, node: NodeId, pseudo: &str, name: &str) -> String {
+        self.pseudo_style(node, pseudo)
+            .and_then(|style| style.resolved_value(name, None))
+            .unwrap_or_default()
     }
     fn computed_style_value(&self, node: NodeId, name: &str) -> String {
         let Some(style) = self

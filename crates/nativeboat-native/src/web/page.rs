@@ -85,6 +85,17 @@ pub trait Page {
     fn text_rects(&self, node: NodeId, start: u32, end: u32) -> Vec<Rect>;
     /// Whether a media query matches.
     fn match_media(&self, query: &str) -> bool;
+    /// The computed style of an element's pseudo-element, as
+    /// `getComputedStyle(element, pseudo)` gives it; nothing for names that
+    /// style nothing.
+    fn computed_pseudo_style(&self, _node: NodeId, _pseudo: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// One value of a pseudo-element's computed style; empty for names
+    /// that style nothing.
+    fn computed_pseudo_style_value(&self, _node: NodeId, _pseudo: &str, _name: &str) -> String {
+        String::new()
+    }
     /// The misspelled word of a text node around an offset, as painted
     /// spelling marks show it: its start and end.
     fn misspelling(&self, _node: NodeId, _offset: u32) -> Option<(u32, u32)> {
@@ -423,6 +434,19 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
     ("computedStyle", |page, realm, args| {
         let node = node(realm, args, 0)?;
         Ok(pairs(realm, page.computed_style(node)))
+    }),
+    ("computedPseudoStyle", |page, realm, args| {
+        let node = node(realm, args, 0)?;
+        let pseudo = text(realm, args, 1)?;
+        Ok(pairs(realm, page.computed_pseudo_style(node, &pseudo)))
+    }),
+    ("computedPseudoStyleValue", |page, realm, args| {
+        let node = node(realm, args, 0)?;
+        let pseudo = text(realm, args, 1)?;
+        let name = text(realm, args, 2)?;
+        Ok(string(
+            &page.computed_pseudo_style_value(node, &pseudo, &name),
+        ))
     }),
     ("viewport", |page, realm, _| {
         let (width, height) = page.viewport();

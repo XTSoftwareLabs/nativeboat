@@ -210,6 +210,20 @@ pub enum PseudoElement {
 }
 
 impl PseudoElement {
+    /// The pseudo-element a script names, as `getComputedStyle` reads its
+    /// argument: with up to two leading colons, as Blink parses it; `None`
+    /// for names that style nothing.
+    pub fn from_script(name: &str) -> Option<PseudoElement> {
+        let name = name
+            .strip_prefix("::")
+            .or_else(|| name.strip_prefix(':'))
+            .unwrap_or(name);
+        match PseudoElement::from_name(name) {
+            PseudoElement::Other(_) => None,
+            pseudo => Some(pseudo),
+        }
+    }
+
     fn from_name(name: &str) -> PseudoElement {
         match name.to_ascii_lowercase().as_str() {
             "before" => PseudoElement::Before,
