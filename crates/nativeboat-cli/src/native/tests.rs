@@ -1859,7 +1859,16 @@ fn compiles_and_runs_plugin_packages_loaded_by_path() {
     let fixture = Fixture::new(&[
         (
             "package.json",
-            r#"{"name":"native-test","type":"module","main":"main.ts","nativeboat":{"plugins":["plugins/*"]},"devDependencies":{"electron":"44"}}"#,
+            r#"{"name":"native-test","type":"module","main":"main.ts","nativeboat":{"plugins":["plugins/*","!plugins/left"]},"devDependencies":{"electron":"44"}}"#,
+        ),
+        // A package the application is built without ships no files.
+        (
+            "plugins/left/package.json",
+            r#"{"name":"left","main":"./out/main"}"#,
+        ),
+        (
+            "plugins/left/src/main.ts",
+            "export function activate() {}\n",
         ),
         (
             "main.ts",
@@ -1938,6 +1947,11 @@ try {
             "{file}"
         );
     }
+    assert!(
+        !fixture
+            .path("native-output/resources/app/plugins/left")
+            .exists()
+    );
 }
 
 #[test]

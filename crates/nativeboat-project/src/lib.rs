@@ -935,8 +935,15 @@ fn load_package(
         renderer_build.as_ref().map(|_| "electron-vite"),
     ));
     let output_directory = builder::output_directory(&build, &emits);
-    let application_files =
-        builder::application_files(root, &build, &[std::path::PathBuf::from(&output_directory)]);
+    // The output and the plugin packages the application is built without.
+    let mut skipped = vec![std::path::PathBuf::from(&output_directory)];
+    skipped.extend(
+        plugin_patterns
+            .as_deref()
+            .map(|patterns| plugins::excluded(root, patterns))
+            .unwrap_or_default(),
+    );
+    let application_files = builder::application_files(root, &build, &skipped);
     Ok(Project {
         root: root.to_path_buf(),
         metadata,
