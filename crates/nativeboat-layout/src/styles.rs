@@ -1,5 +1,6 @@
 //! Computed styles for every element of a DOM.
 
+use crate::node_map::NodeMap;
 use crate::prelude::*;
 
 use nativeboat_css::cascade::merge_matches;
@@ -239,33 +240,33 @@ fn svg_presentation_hints(dom: &Dom, node: NodeId) -> Vec<Declaration> {
 pub struct Styles {
     elements: HashMap<NodeId, Rc<ComputedStyle>>,
     pseudo: HashMap<(NodeId, u8), Rc<ComputedStyle>>,
-    scrollbars: HashMap<NodeId, nativeboat_ir::Scrollbars>,
+    scrollbars: NodeMap<nativeboat_ir::Scrollbars>,
     /// The rules each scroll container's scrollbar parts match.
-    scrollbar_rules: HashMap<NodeId, Vec<MatchedRules>>,
+    scrollbar_rules: NodeMap<Vec<MatchedRules>>,
     environment: StyleEnvironment,
-    retained: HashMap<NodeId, Rc<StyleKey>>,
+    retained: NodeMap<Rc<StyleKey>>,
     source_environment: StyleEnvironment,
     /// A hash of every element's selector inputs, so an unchanged
     /// document reuses all styles at once.
     selector_state: Option<u64>,
     /// Each styled element's selector context: its inputs and what
     /// selectors test of its siblings and ancestors.
-    contexts: HashMap<NodeId, u64>,
+    contexts: NodeMap<u64>,
     /// Each styled element's context without what selectors test of its
     /// ancestors, which [`Styles::related`] holds: an element whose
     /// ancestors changed only in features no selector its keys allow tests
     /// keeps its matches.
-    keyed_contexts: HashMap<NodeId, u64>,
+    keyed_contexts: NodeMap<u64>,
     /// What selectors test of each element as an ancestor: the hash
     /// [`related_state`] gives and the features.
-    related: HashMap<NodeId, (u64, Rc<[Feature]>)>,
+    related: NodeMap<(u64, Rc<[Feature]>)>,
     /// The rules with `:has()` in their subject compound that each element
     /// and its pseudo-elements matched, with the state they depend on: the
     /// element's context and its parent's subtree.
-    subject_relational: HashMap<NodeId, (u64, Vec<MatchedRules>)>,
+    subject_relational: NodeMap<(u64, Vec<MatchedRules>)>,
     /// The rules with `:has()` left of their subject compound that each
     /// element and its pseudo-elements matched, with the element's context.
-    ancestral: HashMap<NodeId, (u64, Vec<MatchedRules>)>,
+    ancestral: NodeMap<(u64, Vec<MatchedRules>)>,
     /// The `:has()` answers matching gave, by element and relative
     /// selector key, which the next computation checks again.
     has_answers: Vec<((NodeId, usize), bool)>,
@@ -430,7 +431,7 @@ fn renumbered_key(key: &StyleKey, renumbering: &Renumbering) -> Option<StyleKey>
     })
 }
 
-fn copy_entry<K: Copy + Ord, V: Clone>(from: &HashMap<K, V>, to: &mut HashMap<K, V>, key: K) {
+fn copy_entry<V: Clone>(from: &NodeMap<V>, to: &mut NodeMap<V>, key: NodeId) {
     if let Some(value) = from.get(&key) {
         to.insert(key, value.clone());
     }
