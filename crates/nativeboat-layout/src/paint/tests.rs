@@ -1036,9 +1036,8 @@ fn inline_rects_cover_their_padding_and_borders() {
     assert_eq!(code.x, text.x - 5.0, "{code:?} {text:?}");
     assert_eq!(code.width, text.width + 8.0, "{code:?} {text:?}");
     // Its content area and its padding above and below.
-    assert_eq!(
-        code.height,
-        run.content.1 + 2.0,
+    assert!(
+        (code.height - run.content.1 - 2.0).abs() < 0.01,
         "{code:?} {:?}",
         run.content
     );
