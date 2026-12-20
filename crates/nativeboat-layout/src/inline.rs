@@ -32,6 +32,19 @@ pub struct InlineBox {
     pub rtl: bool,
 }
 
+/// An inline element around text, whether or not its box shows: its font
+/// and line height make every line the text is on at least as tall as the
+/// element's inline box (CSS 2, section 10.8), as Chromium's inline box states do.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Strut {
+    /// The element's font.
+    pub font: Font,
+    /// Its used line height in pixels.
+    pub line_height: f32,
+    /// How far its baseline is raised above the line's (`vertical-align`).
+    pub shift: f32,
+}
+
 /// Where an inline box's start or end gap is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
@@ -77,6 +90,9 @@ pub struct Segment {
     pub element: NodeId,
     /// The inline boxes the text is in, outermost first.
     pub boxes: Rc<[Rc<InlineBox>]>,
+    /// The inline elements the text is in, boxes that show or not,
+    /// outermost first.
+    pub struts: Rc<[Strut]>,
     /// The edge of the innermost box that this segment's gap is.
     pub edge: Option<Edge>,
     /// The shape a list marker's symbol is painted as.
@@ -721,8 +737,19 @@ impl Builder<'_> {
         // and below it as they do, starting from the container's strut.
         let mut above = above_baseline(measurer, &content.strut_font, content.strut);
         let mut below = content.strut - above;
+        // The inline elements around the text reach as far as their own
+        // fonts and line heights do; neighbouring text shares them.
+        let mut reached: Option<&Rc<[Strut]>> = None;
         for fragment in &fragments {
             let segment = &content.segments[fragment.segment];
+            if reached.is_none_or(|struts| !Rc::ptr_eq(struts, &segment.struts)) {
+                for strut in segment.struts.iter() {
+                    let top = above_baseline(measurer, &strut.font, strut.line_height);
+                    above = above.max(top + strut.shift);
+                    below = below.max(strut.line_height - top - strut.shift);
+                }
+                reached = Some(&segment.struts);
+            }
             let top = above_baseline(measurer, &segment.font, segment.line_height);
             above = above.max(top + segment.shift);
             below = below.max(segment.line_height - top - segment.shift);

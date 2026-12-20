@@ -31,6 +31,7 @@ fn segment(text: &str, white_space: WhiteSpace, line_height: f32) -> Segment {
         node: NodeId(5),
         element: NodeId(4),
         boxes: alloc::rc::Rc::from([]),
+        struts: alloc::rc::Rc::from([]),
         edge: None,
         symbol: None,
         shift: 0.0,
