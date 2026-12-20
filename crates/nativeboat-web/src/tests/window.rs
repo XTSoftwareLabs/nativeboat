@@ -151,6 +151,9 @@ fn storage_and_platform_objects() {
         eq(performance.getEntriesByType('mark').length, 2, 'marks'); eq(performance.getEntriesByName('m', 'mark').length, 0, 'typed name'); eq(performance.getEntries().length, 5, 'entries');
         performance.clearMarks('a'); performance.clearMeasures('m'); eq(performance.getEntries().length, 3, 'cleared named'); performance.clearMarks(); performance.clearMeasures();
         eq(performance.getEntries().length, 0, 'cleared'); eq(performance.toJSON().timeOrigin, performance.timeOrigin, 'json');
+        performance.mark('r', { startTime: 1 }); performance.mark('r', { startTime: 3 }); performance.mark('s', { startTime: 7 });
+        eq(performance.measure('q', 'r', 's').duration, 4, 'latest mark'); performance.clearMarks('r');
+        eq(performance.getEntries().map((entry) => entry.name), ['s', 'q'], 'cleared by name'); performance.clearMarks(); performance.clearMeasures();
         eq(document.cookie, '', 'cookie'); document.cookie = 'a=1; path=/'; document.cookie = 'b=2'; document.cookie = 'a=3'; eq(document.cookie, 'b=2; a=3', 'cookies');
         document.cookie = 'b=; max-age=0'; eq(document.cookie, 'a=3', 'deleted cookie');
         eq([document.characterSet, document.charset, document.contentType, document.compatMode, document.visibilityState, document.hidden], ['UTF-8', 'UTF-8', 'text/html', 'CSS1Compat', 'visible', false], 'document props');
