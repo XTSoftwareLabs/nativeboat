@@ -189,6 +189,38 @@ fn images_are_decoded_and_replaced() {
 }
 
 #[test]
+fn clips_wait_for_drawing_and_keep_the_transform_they_were_made_under() {
+    let canvas = Canvas::new(40, 20);
+    paint(
+        canvas.dc,
+        &[
+            DisplayItem::PushClip {
+                rect: Rect::new(0.0, 0.0, 10.0, 20.0),
+                radii: NONE,
+            },
+            // A clip nothing is drawn inside.
+            DisplayItem::PushClip {
+                rect: Rect::new(30.0, 0.0, 10.0, 20.0),
+                radii: NONE,
+            },
+            DisplayItem::PopClip,
+            DisplayItem::PushTransform([1.0, 0.0, 0.0, 1.0, 5.0, 0.0]),
+            fill(Rect::new(0.0, 0.0, 40.0, 20.0), BLUE),
+            DisplayItem::PopTransform,
+            DisplayItem::PopClip,
+            fill(Rect::new(30.0, 0.0, 10.0, 20.0), RED),
+        ],
+        1.0,
+        (0.0, 0.0),
+    );
+    assert_eq!(canvas.pixel(2, 10), WHITE);
+    assert_eq!(canvas.pixel(7, 10), (0, 0, 255));
+    // The clip stays where it was made, before the translation.
+    assert_eq!(canvas.pixel(15, 10), WHITE);
+    assert_eq!(canvas.pixel(35, 10), (255, 0, 0));
+}
+
+#[test]
 fn fills_clip_and_opacity() {
     let canvas = Canvas::new(40, 40);
     paint(
@@ -1225,6 +1257,8 @@ fn image_alpha_fallback_draws_and_releases_its_image_attributes() {
         // SAFETY: an unavailable bitmap has no pixels to blend.
         corners: RefCell::new(unsafe { corners::Coverage::new(BITMAP::default()) }),
         rounded_clips: vec![],
+        clips: vec![],
+        applied: 0,
         target: BITMAP::default(),
         states: vec![],
         transforms: vec![],
@@ -1741,6 +1775,8 @@ fn shadow_failures_release_allocations_and_restore_clipping() {
         // SAFETY: an unavailable bitmap has no pixels to blend.
         corners: RefCell::new(unsafe { corners::Coverage::new(BITMAP::default()) }),
         rounded_clips: vec![],
+        clips: vec![],
+        applied: 0,
         states: vec![],
         transforms: vec![],
         caret: false,
@@ -2192,6 +2228,8 @@ fn filters_fade_by_alpha_where_groups_cannot_be_isolated() {
         // SAFETY: an unavailable bitmap has no pixels to blend.
         corners: RefCell::new(unsafe { corners::Coverage::new(BITMAP::default()) }),
         rounded_clips: vec![],
+        clips: vec![],
+        applied: 0,
         states: vec![],
         transforms: vec![],
         caret: false,
