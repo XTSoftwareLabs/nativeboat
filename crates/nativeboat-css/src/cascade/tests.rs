@@ -957,3 +957,13 @@ fn pseudo_element_names_from_scripts() {
     );
     assert_eq!(PseudoElement::from_script("::part(x)"), None);
 }
+
+#[test]
+fn candidate_lists_merge_in_cascade_order_without_repeats() {
+    assert_eq!(
+        merge_sorted(&[&[1, 4, 9], &[2, 4, 10], &[0, 9, 11, 12], &[2, 4, 10]]),
+        [0, 1, 2, 4, 9, 10, 11, 12]
+    );
+    assert_eq!(merge_sorted(&[&[3, 5], &[]]), [3, 5]);
+    assert!(merge_sorted(&[&[], &[]]).is_empty());
+}
