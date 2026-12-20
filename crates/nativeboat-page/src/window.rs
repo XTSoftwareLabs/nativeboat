@@ -381,7 +381,12 @@ impl PageWindow {
         let window = unsafe { nativeboat_win32::adopt(hwnd) }?;
         page.attach_window(window);
         page.set_transparent(nativeboat_win32::is_transparent(window));
-        Ok(PageWindow::new(page, realm, window, None))
+        let window = PageWindow::new(page, realm, window, None);
+        // The page's first scripts, which run before its first frame, see
+        // the window controls overlay: VS Code marks its title bar's
+        // controls by `navigator.windowControlsOverlay.visible` once.
+        window.update_titlebar_area();
+        Ok(window)
     }
 
     fn new(
