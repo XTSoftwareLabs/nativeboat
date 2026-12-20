@@ -596,9 +596,15 @@ impl PageWindow {
             // A zoom changes the viewport in CSS pixels while the window
             // keeps its size: the page learns of it from `resize`, as in
             // Chromium, as VS Code lays its workbench out again.
+            // A frame rendered while the page runs leaves the change for the
+            // next one.
             let viewport = (size[0], size[1]);
-            let before = self.rendered_viewport.replace(Some(viewport));
-            if before.is_some_and(|before| before != viewport) && !self.busy.get() {
+            let before = if self.busy.get() {
+                None
+            } else {
+                self.rendered_viewport.replace(Some(viewport))
+            };
+            if before.is_some_and(|before| before != viewport) {
                 self.busy.set(true);
                 self.call("resize", &[]);
                 self.busy.set(false);
