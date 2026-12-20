@@ -224,6 +224,36 @@ fn the_windows_scrollbars_leave_media_queries_and_viewport_units_the_whole_windo
 }
 
 #[test]
+fn sizes_are_read_from_the_layout_without_painting_it() {
+    let (page, dom) = page("<main id='editor'>text</main>");
+    page.extend_stylesheets(vec![
+        "main { width: 120px; height: 30px; padding: 5px }".to_string(),
+    ]);
+    let editor = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "editor")
+        .unwrap();
+    let client = page.client(editor).unwrap();
+    assert_eq!((client.width, client.height), (130.0, 40.0));
+    assert!(page.scroll_size(editor).is_some());
+    assert_eq!(page.computed_style_value(editor, "width"), "120px");
+    assert!(page.rendered.borrow().is_none());
+    // The scene is painted from the same layout.
+    let laid_out = page.laid_out().unwrap();
+    assert!(page.scene().is_some());
+    assert!(Rc::ptr_eq(
+        &page.rendered.borrow().as_ref().unwrap().layout,
+        &laid_out
+    ));
+    // A new document version is laid out again.
+    dom.borrow_mut()
+        .set_attribute(editor, "style", "width: 60px")
+        .unwrap();
+    assert_eq!(page.client(editor).unwrap().width, 70.0);
+    assert!(!Rc::ptr_eq(&page.laid_out().unwrap(), &laid_out));
+}
+
+#[test]
 fn transparent_frames_show_their_scrollbars() {
     let (page, _) = page("<p>loose</p>");
     page.set_transparent(true);
