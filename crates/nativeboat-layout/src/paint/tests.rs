@@ -1043,6 +1043,20 @@ fn text_an_ellipsis_hides_keeps_its_elements_rects() {
     );
 }
 
+#[test]
+fn inline_rects_cover_their_childrens_margins() {
+    // As in Chromium: VS Code's icon label description container starts
+    // at its description's margin, not its border.
+    let page = render(
+        "<p><span id=outer><span id=inner>b</span></span></p>",
+        "body { margin: 0 } #inner { margin: 0 4px 0 6px }",
+    );
+    let rect = |id: &str| page.scene.client_rect(page.id(id)).unwrap();
+    let (outer, inner) = (rect("outer"), rect("inner"));
+    assert_eq!((outer.x, inner.x), (0.0, 6.0), "{outer:?} {inner:?}");
+    assert_eq!(outer.width, inner.width + 10.0, "{outer:?} {inner:?}");
+}
+
 fn control(page: &Page, id: &str) -> Control {
     let node = page.id(id).index();
     page.root()

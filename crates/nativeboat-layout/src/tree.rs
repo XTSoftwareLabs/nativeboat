@@ -216,16 +216,20 @@ pub struct InlineBoxRect {
     pub end: bool,
 }
 
-/// Text an ellipsis hides: it shows no glyphs, but its element's client
-/// rects reach over it, as Chromium lays lines out whole and cuts them
-/// only when painting.
+/// Line content no text run shows that elements' client rects reach over,
+/// as in Chromium: text an ellipsis hides, as Chromium lays lines out whole
+/// and cuts them only when painting, and inline boxes' start and end gaps,
+/// whose margins lie in their parents.
 #[derive(Debug, Clone, PartialEq)]
-pub struct CutText {
-    /// The block container whose inline content holds the text.
+pub struct Extent {
+    /// The block container whose inline content holds it.
     pub container: NodeId,
-    /// The element the text is in.
+    /// The element it belongs to.
     pub element: NodeId,
-    /// The text's content area, in document coordinates.
+    /// Whether it lies outside the element's own box, in its parent's: a
+    /// gap whose margin does.
+    pub outside: bool,
+    /// Its content area, in document coordinates.
     pub rect: Rect,
 }
 
@@ -241,8 +245,8 @@ pub struct LayoutResult {
     pub generated: HashMap<NodeId, Vec<GeneratedBox>>,
     /// Text runs in paint order.
     pub runs: Vec<TextRun>,
-    /// The whole text of lines that end in an ellipsis.
-    pub cut: Vec<CutText>,
+    /// Line content no text run shows.
+    pub extents: Vec<Extent>,
     /// Width of the document content.
     pub width: f32,
     /// Height of the document content.
@@ -3403,16 +3407,13 @@ fn collect_results(
                 Some((kept, mark)) => (kept.as_slice(), mark.as_ref()),
                 None => (line.fragments.as_slice(), None),
             };
-            if ellipsized.is_some() {
-                for fragment in line
-                    .fragments
-                    .iter()
-                    .filter(|fragment| !fragment.text.is_empty())
-                {
-                    let segment = &content.segments[fragment.segment];
-                    if segment.font.size <= 0.0 {
-                        continue;
-                    }
+            for fragment in &line.fragments {
+                let segment = &content.segments[fragment.segment];
+                // An inline box's margin lies in its parent.
+                let margin =
+                    fragment.text.is_empty() && segment.edge.is_some() && fragment.width > 0.0;
+                let cut = ellipsized.is_some() && !fragment.text.is_empty();
+                if (margin || cut) && segment.font.size > 0.0 {
                     let metrics = tree.measurer.metrics(&segment.font);
                     let height = metrics.ascent + metrics.descent;
                     let above =
@@ -3420,9 +3421,10 @@ fn collect_results(
                     let top = y + line.top + line.baseline
                         - segment.shift
                         - above_baseline(tree.measurer, &segment.font, segment.line_height);
-                    result.cut.push(CutText {
+                    result.extents.push(Extent {
                         container,
                         element: segment.element,
+                        outside: margin,
                         rect: Rect::new(x + fragment.x, top + above, fragment.width, height),
                     });
                 }
