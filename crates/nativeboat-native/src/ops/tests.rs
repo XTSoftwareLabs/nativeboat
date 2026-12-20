@@ -1045,13 +1045,21 @@ fn ordinary_invocations_keep_new_target_local_and_restore_it_after_calls_and_err
 
 #[test]
 fn static_reads_follow_their_cache_only_while_it_holds() {
-    use crate::string::StaticStr;
+    use crate::string::{LookupCache, StaticStr};
     static NAME: StaticStr<4> = StaticStr::new("name");
     static LENGTH: StaticStr<6> = StaticStr::new("length");
     static VALUE: StaticStr<5> = StaticStr::new("value");
+    static NAME_SITE: LookupCache = LookupCache::new();
+    static OTHER_SITE: LookupCache = LookupCache::new();
     let mut realm = Realm::new();
     let read = |realm: &mut Realm, base: &Object, name: &'static StaticStr<4>| {
-        let value = get_static(realm, &Value::Object(base.clone()), &name.header).unwrap();
+        let value = get_static_at(
+            realm,
+            &Value::Object(base.clone()),
+            &name.header,
+            &NAME_SITE,
+        )
+        .unwrap();
         text(realm, &value)
     };
     // A prototype's property, through a child that lacks it.
@@ -1092,13 +1100,16 @@ fn static_reads_follow_their_cache_only_while_it_holds() {
         },
     );
     child.define(Key::name("own"), Property::data(Value::str("mine")));
-    let value = get_static(&mut realm, &Value::Object(child.clone()), &VALUE.header).unwrap();
+    let child_value = Value::Object(child.clone());
+    let value = get_static_at(&mut realm, &child_value, &VALUE.header, &OTHER_SITE).unwrap();
     assert_eq!(text(&mut realm, &value), "mine");
     // Arrays' lengths, proxies and primitives take the general reads.
     let array = realm.array(vec![Value::Number(1.0), Value::Number(2.0)]);
-    let length = get_static(&mut realm, &Value::Object(array), &LENGTH.header).unwrap();
+    let array = Value::Object(array);
+    let length = get_static_at(&mut realm, &array, &LENGTH.header, &OTHER_SITE).unwrap();
     assert!(strict_equals(&length, &Value::Number(2.0)));
-    let length = get_static(&mut realm, &Value::str("abc"), &LENGTH.header).unwrap();
+    let length =
+        get_static_at(&mut realm, &Value::str("abc"), &LENGTH.header, &OTHER_SITE).unwrap();
     assert!(strict_equals(&length, &Value::Number(3.0)));
     let global = Value::Object(realm.global.clone());
     let proxy_constructor = get(&mut realm, &global, &Key::name("Proxy")).unwrap();

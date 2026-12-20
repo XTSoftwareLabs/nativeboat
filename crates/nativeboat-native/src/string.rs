@@ -101,21 +101,17 @@ impl LookupCache {
 }
 
 /// A string literal compiled into the program: a header and its units laid
-/// out as a shared buffer is, after the cache of reads of the property it
-/// names.
+/// out as a shared buffer is. Programs have hundreds of thousands, so it
+/// holds nothing else: the reads of the property it names keep their
+/// caches at each place in the program.
 #[repr(C)]
 pub struct StaticStr<const N: usize> {
-    lookup: LookupCache,
     /// The header that handles to the string point to.
     pub header: StaticHeader,
     units: [u16; N],
 }
 
-// The header follows the cache directly, so the header finds it.
-const _: () =
-    assert!(core::mem::offset_of!(StaticStr<1>, header) == core::mem::size_of::<LookupCache>());
-
-// SAFETY: nothing writes a static string but its atomic cache: handles skip
+// SAFETY: nothing writes a static string but its atomic hash: handles skip
 // counting when the count is zero.
 unsafe impl<const N: usize> Sync for StaticStr<N> {}
 
@@ -165,7 +161,6 @@ impl<const N: usize> StaticStr<N> {
     /// A string of the given code units, which may be unpaired surrogates.
     pub const fn from_units(units: [u16; N]) -> StaticStr<N> {
         StaticStr {
-            lookup: LookupCache::new(),
             header: StaticHeader(Header {
                 count: Cell::new(0),
                 len: Cell::new(N),
@@ -219,18 +214,6 @@ impl StaticHeader {
     #[inline]
     pub fn key(&'static self) -> crate::Key {
         crate::Key::String(self.str())
-    }
-
-    /// The cache of reads of the property this string names.
-    pub(crate) fn lookup(&'static self) -> &'static LookupCache {
-        // SAFETY: every static header is the `header` of a `StaticStr`,
-        // which lays its cache out directly before it.
-        unsafe {
-            &*(self as *const StaticHeader)
-                .cast::<u8>()
-                .sub(core::mem::size_of::<LookupCache>())
-                .cast::<LookupCache>()
-        }
     }
 }
 
