@@ -104,6 +104,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item "$env:ROOT\native.map" "$env:ROOT\out\native.map" -ErrorAction SilentlyContinue
+          Copy-Item "$env:ROOT\native-child.map" "$env:ROOT\out\native-child.map" -ErrorAction SilentlyContinue
           Copy-Item "$env:ROOT\modules.txt" "$env:ROOT\out\modules.txt" -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         if: steps.build.outputs.state == 'built'

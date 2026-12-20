@@ -1990,6 +1990,20 @@ fn link_map(path: Option<OsString>) -> Vec<OsString> {
     .collect()
 }
 
+/// The map of the child executable beside the application's: `app.map`
+/// names `app-child.map`.
+fn child_map(path: Option<OsString>) -> Option<OsString> {
+    let path = PathBuf::from(path?);
+    let stem = path.file_stem().unwrap_or_default().to_os_string();
+    let mut name = stem;
+    name.push("-child");
+    if let Some(extension) = path.extension() {
+        name.push(".");
+        name.push(extension);
+    }
+    Some(path.with_file_name(name).into_os_string())
+}
+
 /// Removes the staging directories in `directory` that builds which were
 /// killed left behind: those named `<prefix>...-<process id>-<count>` whose
 /// process no longer runs.
@@ -3395,7 +3409,12 @@ fn link_inner(
         arguments.push(generated_dependencies);
         toolchain(
             &rustc,
-            &[arguments, link_arguments("child.exe")].concat(),
+            &[
+                arguments,
+                link_arguments("child.exe"),
+                link_map(child_map(std::env::var_os("NATIVEBOAT_LINK_MAP"))),
+            ]
+            .concat(),
             &work.0,
         )?;
         if let Some(command) = &args.sign {

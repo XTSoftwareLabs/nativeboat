@@ -7660,6 +7660,16 @@ fn a_link_map_is_written_only_on_request() {
         link_map(Some("C:/maps/app.map".into())),
         [OsString::from("-Clink-arg=/MAP:C:/maps/app.map")]
     );
+    // The child executable's map is beside it.
+    assert_eq!(child_map(None), None);
+    assert_eq!(
+        child_map(Some("C:/maps/app.map".into())).map(PathBuf::from),
+        Some(PathBuf::from("C:/maps/app-child.map"))
+    );
+    assert_eq!(
+        child_map(Some("C:/maps/app".into())).map(PathBuf::from),
+        Some(PathBuf::from("C:/maps/app-child"))
+    );
 }
 
 #[test]
