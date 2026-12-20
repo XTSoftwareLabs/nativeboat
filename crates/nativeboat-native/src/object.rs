@@ -199,12 +199,16 @@ struct Shape {
 /// What a shared shape keeps beyond its keys.
 #[derive(Debug)]
 struct Shared {
-    /// The shapes adding a key leads to, by that key's fingerprint, in
-    /// order. They hold nothing once their objects are gone, not even the
-    /// key, and are dropped as their number doubles.
-    transitions: RefCell<Vec<(u64, Weak<Shape>)>>,
+    /// The shapes adding a key leads to, by that key's fingerprint and the
+    /// order they were made. They hold nothing once their objects are gone,
+    /// not even the key, and are dropped as their number doubles. A tree,
+    /// as the root shape alone leads to a shape for each first key objects
+    /// used as maps have: a sorted list moved half its entries for each.
+    transitions: RefCell<alloc::collections::BTreeMap<(u64, u32), Weak<Shape>>>,
     /// How many transitions were left when dead ones were last dropped.
     pruned: core::cell::Cell<usize>,
+    /// How many transitions were made, which orders the next.
+    made: core::cell::Cell<u32>,
     /// The shape this one adds its last key to: held, never read, so the
     /// next objects made alike pass through the same shapes.
     #[allow(dead_code)]
@@ -269,8 +273,9 @@ impl Shape {
             bloom: 0,
             index: None,
             shared: shared.then(|| Shared {
-                transitions: RefCell::new(Vec::new()),
+                transitions: RefCell::new(alloc::collections::BTreeMap::new()),
                 pruned: core::cell::Cell::new(0),
+                made: core::cell::Cell::new(0),
                 parent: None,
             }),
         }
@@ -382,30 +387,36 @@ impl Shape {
             })
         };
         let mut transitions = shared.transitions.borrow_mut();
-        let start = transitions.partition_point(|(known, _)| *known < fingerprint);
-        for (known, next) in &transitions[start..] {
-            if *known != fingerprint {
-                break;
-            }
-            if let Some(next) = next.upgrade()
-                && same(&next)
-            {
-                return next;
+        // A dead transition with the same fingerprint is reused: objects
+        // made and dropped one at a time, as JSON.stringify's holders are,
+        // would otherwise add one each.
+        let mut dead = None;
+        for (order, next) in transitions.range((fingerprint, 0)..=(fingerprint, u32::MAX)) {
+            match next.upgrade() {
+                Some(next) if same(&next) => return next,
+                Some(_) => {}
+                None => dead = dead.or(Some(order.1)),
             }
         }
         let mut next = Shape {
             shared: Some(Shared {
-                transitions: RefCell::new(Vec::new()),
+                transitions: RefCell::new(alloc::collections::BTreeMap::new()),
                 pruned: core::cell::Cell::new(0),
+                made: core::cell::Cell::new(0),
                 parent: Some(self.clone()),
             }),
             ..self.own()
         };
         next.push(entry);
         let next = Rc::new(next);
-        transitions.insert(start, (fingerprint, Rc::downgrade(&next)));
+        let made = dead.unwrap_or_else(|| {
+            let made = shared.made.get();
+            shared.made.set(made.wrapping_add(1));
+            made
+        });
+        transitions.insert((fingerprint, made), Rc::downgrade(&next));
         if transitions.len() >= 2 * shared.pruned.get().max(8) {
-            transitions.retain(|(_, next)| next.strong_count() > 0);
+            transitions.retain(|_, next| next.strong_count() > 0);
             shared.pruned.set(transitions.len());
         }
         next
