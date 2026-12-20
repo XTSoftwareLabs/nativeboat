@@ -946,12 +946,12 @@ fn compute_formatting_context(
             .border
             .bottom
             .resolve_or_zero(basis, CalcStore::resolve);
-    let auto = |dimension: taffy::Dimension| dimension == taffy::Dimension::auto();
+    let auto = taffy::LengthPercentageAuto::auto();
     if inputs.known_dimensions.height.is_some()
         || below <= 0.0
-        || !auto(style.size.height)
-        || !auto(style.min_size.height)
-        || !auto(style.max_size.height)
+        || style.size.height != taffy::Dimension::auto()
+        || style.min_size.height != auto
+        || style.max_size.height != auto
         || !holds_floats(tree, index)
     {
         return compute_block_layout(tree, node, inputs, None);
