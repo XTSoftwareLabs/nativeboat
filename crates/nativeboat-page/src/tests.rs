@@ -139,6 +139,22 @@ fn viewport_and_cssom_changes_invalidate_cached_geometry() {
 }
 
 #[test]
+fn the_titlebar_area_sets_environment_variables() {
+    let (page, dom) = page(
+        "<style>body { margin: 0 } #bar { width: env(titlebar-area-width, 10px); height: 1px }</style><div id='bar'></div>",
+    );
+    let bar = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "bar")
+        .unwrap();
+    assert_eq!(page.rect(bar).unwrap().width, 10.0);
+    assert_eq!(Page::titlebar_area(&page), None);
+    page.set_titlebar_area(Some([0.0, 0.0, 663.0, 34.0]));
+    assert_eq!(page.rect(bar).unwrap().width, 663.0);
+    assert_eq!(Page::titlebar_area(&page), Some([0.0, 0.0, 663.0, 34.0]));
+}
+
+#[test]
 fn pseudo_elements_have_computed_styles_with_or_without_content() {
     // As Chromium gives them to getComputedStyle: VS Code measures its
     // connected tab's shoulders from `::after` and `::before` widths.

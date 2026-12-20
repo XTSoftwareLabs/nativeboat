@@ -365,6 +365,12 @@ fn windows_take_their_own_icons_and_free_them() {
     set_window_icon(window, Icon::from_rgba(16, 16, &pixels));
 }
 
+/// A window without caption buttons has no title bar area.
+#[test]
+fn windows_without_caption_buttons_have_no_titlebar_area() {
+    assert_eq!(titlebar_area(Window::from_raw(0)), None);
+}
+
 /// Reduced motion is the reverse of Windows animating inside windows.
 #[test]
 fn reduced_motion_is_the_reverse_of_animation() {

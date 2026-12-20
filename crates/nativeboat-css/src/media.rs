@@ -23,6 +23,10 @@ pub struct MediaEnvironment {
     /// Whether the document is laid out for printing: the `print` media
     /// type instead of `screen`.
     pub print: bool,
+    /// The part of the title bar the window's caption buttons leave the
+    /// page, as `x`, `y`, width and height in CSS pixels, while a window
+    /// controls overlay shows: the `titlebar-area-*` environment variables.
+    pub titlebar_area: Option<[f32; 4]>,
 }
 
 impl Default for MediaEnvironment {
@@ -35,6 +39,7 @@ impl Default for MediaEnvironment {
             reduced_motion: false,
             high_contrast: false,
             print: false,
+            titlebar_area: None,
         }
     }
 }

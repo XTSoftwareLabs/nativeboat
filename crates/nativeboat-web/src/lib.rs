@@ -85,6 +85,13 @@ pub trait Page {
     fn text_rects(&self, node: NodeId, start: u32, end: u32) -> Vec<Rect>;
     /// Whether a media query matches.
     fn match_media(&self, query: &str) -> bool;
+    /// The part of the title bar the window's caption buttons leave the
+    /// page, as `x`, `y`, width and height, while a window controls overlay
+    /// shows.
+    fn titlebar_area(&self) -> Option<[f32; 4]> {
+        None
+    }
+
     /// The computed style of an element's pseudo-element, as
     /// `getComputedStyle(element, pseudo)` gives it; nothing for names that
     /// style nothing.

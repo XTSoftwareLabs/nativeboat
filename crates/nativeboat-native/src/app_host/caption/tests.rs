@@ -176,6 +176,13 @@ fn frameless_windows_answer_their_buttons() {
     .unwrap();
     let hwnd = window.0 as Hwnd;
     assert!(enabled(hwnd));
+    // The page has the title bar but for the buttons, as Electron's window
+    // controls overlay tells it.
+    let (width, _) = crate::app_host::client_size(window).unwrap();
+    assert_eq!(
+        crate::app_host::titlebar_area(window),
+        Some([0.0, 0.0, width - 137.0, 34.0])
+    );
     let mut client = WinRect::default();
     // SAFETY: `client` is writable; the window is live.
     unsafe { GetClientRect(hwnd, &mut client) };
@@ -263,6 +270,7 @@ fn frameless_windows_answer_their_buttons() {
     assert_eq!(state.height(), 29.0);
     set_full_screen(hwnd, true);
     assert_eq!(hit_test(hwnd, inside(10.0), 5), None);
+    assert_eq!(buttons(hwnd), None);
     set_full_screen(hwnd, false);
     assert_eq!(hit_test(hwnd, inside(10.0), 5), Some(HTCLOSE));
     destroy_window(window).unwrap();
@@ -276,6 +284,7 @@ fn frameless_windows_answer_their_buttons() {
     .unwrap();
     let hwnd = plain.0 as Hwnd;
     assert!(!enabled(hwnd));
+    assert_eq!(crate::app_host::titlebar_area(plain), None);
     assert_eq!(hit_test(hwnd, 1, 1), None);
     assert_eq!(message(hwnd, WM_NCMOUSEMOVE, HTCLOSE as usize), None);
     assert!(!crate::app_host::set_title_bar_overlay(
