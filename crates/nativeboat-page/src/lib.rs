@@ -2078,14 +2078,41 @@ impl Page for DocumentPage {
         if let Some(found) = rendered.scene.client_rect(node) {
             return Some(rect(found));
         }
+        let document = self.document.borrow().clone()?;
+        let dom = document.borrow();
+        // An SVG element's place is its geometry's in its outermost
+        // `<svg>`'s content box, the nearest box around it.
+        let outer =
+            core::iter::successors(dom.parent_element(node), |node| dom.parent_element(*node))
+                .find(|ancestor| rendered.scene.client_rect(*ancestor).is_some());
+        if let Some(svg) = outer.filter(|svg| dom.local_name(*svg) == Some("svg"))
+            && let (Some(border), Some(geometry)) = (
+                rendered.scene.client_rect(svg),
+                rendered.layout.boxes.get(&svg),
+            )
+        {
+            let content = geometry.content_box();
+            let found = nativeboat_layout::svg::client_box(
+                &dom,
+                &rendered.styles,
+                svg,
+                (content.width, content.height),
+                node,
+                Some(self.measurer.as_ref()),
+            )?;
+            return Some(rect(nativeboat_ir::Rect::new(
+                border.x + content.x - geometry.rect.x + found.x,
+                border.y + content.y - geometry.rect.y + found.y,
+                found.width,
+                found.height,
+            )));
+        }
         // An inline element with nothing to show on a line of nothing else
         // is an empty rectangle where its containing block's content
         // starts, as Chromium reports it.
         if rendered.styles.get(node)?.display != nativeboat_css::types::Display::Inline {
             return None;
         }
-        let document = self.document.borrow().clone()?;
-        let dom = document.borrow();
         let mut ancestor = dom.parent_element(node);
         while let Some(parent) = ancestor {
             if let (Some(border), Some(geometry)) = (

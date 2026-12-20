@@ -1555,6 +1555,99 @@ pub fn bbox(dom: &Dom, styles: &Styles, node: NodeId, measurer: Option<&dyn Text
     outline_bounds(&items).unwrap_or(empty)
 }
 
+/// Where an element of an outermost `<svg>` shows, in that `<svg>`'s
+/// content box of `size`: its geometry's bounding box mapped by the
+/// `viewBox`es and the transforms around it, its own included, as Chromium
+/// gives `getBoundingClientRect()`, strokes left out. Elements that are
+/// not rendered, as in `<defs>`, and the content of `<foreignObject>`s,
+/// which has boxes of its own, have none.
+pub fn client_box(
+    dom: &Dom,
+    styles: &Styles,
+    svg: NodeId,
+    size: (f32, f32),
+    node: NodeId,
+    measurer: Option<&dyn TextMeasurer>,
+) -> Option<Rect> {
+    let mut chain: Vec<NodeId> =
+        core::iter::successors(Some(node), |node| dom.parent_element(*node))
+            .take_while(|element| *element != svg)
+            .collect();
+    // The chain runs from the `<svg>`'s child down to the element.
+    chain.reverse();
+    let area = Rect::new(0.0, 0.0, size.0, size.1);
+    let view_box_text = dom.get_attribute(svg, "viewBox");
+    let mut transform = view_box(
+        view_box_text,
+        dom.get_attribute(svg, "preserveAspectRatio"),
+        area,
+    );
+    let mut viewport = view_box_size(view_box_text, Viewport(size.0, size.1));
+    for element in chain {
+        if styles
+            .get(element)
+            .is_none_or(|style| style.display == Display::None)
+        {
+            return None;
+        }
+        let name = dom.local_name(element).unwrap_or("");
+        if matches!(
+            name,
+            "defs"
+                | "clipPath"
+                | "mask"
+                | "symbol"
+                | "pattern"
+                | "marker"
+                | "linearGradient"
+                | "radialGradient"
+                | "filter"
+                | "foreignObject"
+        ) {
+            return None;
+        }
+        if let Some(text) = dom.get_attribute(element, "transform") {
+            transform = multiply(transform, transform_list(text));
+        }
+        // A nested `<svg>` maps its content into its own viewport.
+        if name == "svg" {
+            let length = |name| length(dom, element, name, viewport);
+            let width = dom
+                .get_attribute(element, "width")
+                .map_or(viewport.0, |_| length("width"));
+            let height = dom
+                .get_attribute(element, "height")
+                .map_or(viewport.1, |_| length("height"));
+            let area = Rect::new(length("x"), length("y"), width, height);
+            let view_box_text = dom.get_attribute(element, "viewBox");
+            transform = multiply(
+                transform,
+                view_box(
+                    view_box_text,
+                    dom.get_attribute(element, "preserveAspectRatio"),
+                    area,
+                ),
+            );
+            viewport = view_box_size(view_box_text, Viewport(width, height));
+        }
+    }
+    let local = bbox(dom, styles, node, measurer);
+    let [a, b, c, d, e, f] = transform;
+    let (right, bottom) = (local.x + local.width, local.y + local.height);
+    let points = [
+        (local.x, local.y),
+        (right, local.y),
+        (right, bottom),
+        (local.x, bottom),
+    ]
+    .map(|(x, y)| (a * x + c * y + e, b * x + d * y + f));
+    let left = points.iter().map(|point| point.0).fold(f32::MAX, f32::min);
+    let top = points.iter().map(|point| point.1).fold(f32::MAX, f32::min);
+    let right = points.iter().map(|point| point.0).fold(f32::MIN, f32::max);
+    let bottom = points.iter().map(|point| point.1).fold(f32::MIN, f32::max);
+    Some(Rect::new(left, top, right - left, bottom - top))
+}
+
 /// The `<foreignObject>` elements of an outermost `<svg>` whose content box
 /// has a size, with their areas in that box: their `x`, `y`, `width` and
 /// `height` mapped by the `viewBox` and the transforms around them.
