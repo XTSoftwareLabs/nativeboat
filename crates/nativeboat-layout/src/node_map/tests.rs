@@ -12,7 +12,7 @@ fn node_maps_hold_insert_replace_and_remove_like_ordered_maps() {
     for step in 0..20_000u32 {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         let node = NodeId((seed >> 8) % 3_000);
-        if seed % 3 == 0 {
+        if seed.is_multiple_of(3) {
             assert_eq!(map.remove(&node), model.remove(&node), "step {step}");
         } else {
             assert_eq!(
