@@ -746,10 +746,14 @@ impl PageWindow {
         }
     }
 
-    /// Fires the transition events of the frame at the page's elements.
+    /// Fires the transition events of the frame at the page's elements; a
+    /// frame rendered while the page's realm runs leaves them for the next.
     fn deliver_transition_events(&self) {
+        if self.busy.get() {
+            return;
+        }
         let events = self.page.take_transition_events();
-        if events.is_empty() || self.busy.get() {
+        if events.is_empty() {
             return;
         }
         self.run(|realm| {
