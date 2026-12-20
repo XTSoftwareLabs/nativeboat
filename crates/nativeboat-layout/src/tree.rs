@@ -923,6 +923,97 @@ fn resolve_intrinsic_limits(
     before
 }
 
+/// Lays out a block that starts its own block formatting context, which
+/// holds its floats: its content box reaches down to the lowest of them,
+/// with the bottom padding and border below. The layout engine lets the
+/// floats reach only the bottom of the border box, so such a box whose
+/// floats are taller than its other content, such as VS Code's setting
+/// titles, is measured once without its bottom padding and border, which
+/// then go below what that holds.
+fn compute_formatting_context(
+    tree: &mut Tree<'_>,
+    node: taffy::NodeId,
+    inputs: LayoutInput,
+) -> LayoutOutput {
+    let index = usize::from(node);
+    let style = &tree.nodes[index].style;
+    let basis = inputs.parent_size.width;
+    let below = style
+        .padding
+        .bottom
+        .resolve_or_zero(basis, CalcStore::resolve)
+        + style
+            .border
+            .bottom
+            .resolve_or_zero(basis, CalcStore::resolve);
+    let auto = taffy::LengthPercentageAuto::auto();
+    if inputs.known_dimensions.height.is_some()
+        || below <= 0.0
+        || style.size.height != taffy::Dimension::auto()
+        || style.min_size.height != auto
+        || style.max_size.height != auto
+        || !holds_floats(tree, index)
+    {
+        return compute_block_layout(tree, node, inputs, None);
+    }
+    let zero = taffy::LengthPercentage::length(0.0);
+    let style = &mut tree.nodes[index].style;
+    let kept = (
+        core::mem::replace(&mut style.padding.bottom, zero),
+        core::mem::replace(&mut style.border.bottom, zero),
+    );
+    let held = compute_block_layout(
+        tree,
+        node,
+        LayoutInput {
+            run_mode: RunMode::ComputeSize,
+            ..inputs
+        },
+        None,
+    )
+    .size
+    .height
+        + below;
+    let style = &mut tree.nodes[index].style;
+    (style.padding.bottom, style.border.bottom) = kept;
+    let output = compute_block_layout(tree, node, inputs, None);
+    if output.size.height >= held - 0.01 {
+        return output;
+    }
+    // The height comes from the content, so percentages in it stay
+    // indefinite.
+    compute_block_layout(
+        tree,
+        node,
+        LayoutInput {
+            known_dimensions: Size {
+                width: Some(output.size.width),
+                height: Some(held),
+            },
+            known_dimensions_are_definite: Size {
+                width: inputs.known_dimensions.width.is_some(),
+                height: false,
+            },
+            ..inputs
+        },
+        None,
+    )
+}
+
+/// Whether floats lie in a block's formatting context: among its children
+/// or in the blocks among them that start none of their own.
+fn holds_floats(tree: &Tree<'_>, index: usize) -> bool {
+    tree.nodes[index].children.iter().any(|&child| {
+        let node = &tree.nodes[child];
+        node.style.float != taffy::style::Float::None
+            || (matches!(node.kind, Kind::Container(Mode::Block))
+                && node.style.position != taffy::Position::Absolute
+                && node.style.overflow.x == taffy::Overflow::Visible
+                && node.style.overflow.y == taffy::Overflow::Visible
+                && holds_floats(tree, child))
+    })
+}
+
 /// Lays out a node by its kind.
 fn compute_node_kind(
     tree: &mut Tree<'_>,
@@ -931,7 +1022,7 @@ fn compute_node_kind(
 ) -> LayoutOutput {
     let index = usize::from(node);
     match tree.nodes[index].kind.clone() {
-        Kind::Container(Mode::Block) => compute_block_layout(tree, node, inputs, None),
+        Kind::Container(Mode::Block) => compute_formatting_context(tree, node, inputs),
         Kind::Container(Mode::Flex) => compute_flexbox_layout(tree, node, inputs),
         Kind::Container(Mode::Grid) => match table_columns(tree, index, &inputs) {
             // A table sizes its columns as tables do, then lays its
