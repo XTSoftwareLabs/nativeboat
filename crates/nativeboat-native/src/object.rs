@@ -1404,11 +1404,13 @@ impl Object {
         let ordinary = |data: &ObjectData| {
             !data.has_mapped_arguments()
                 && match &data.kind {
-                    Kind::Proxy(_)
-                    | Kind::Environment
-                    | Kind::TypedArray(_)
-                    | Kind::Primitive(_) => false,
-                    Kind::Array(_) => !matches!(key, Key::Index(_)) && !is_length(key),
+                    Kind::Proxy(_) | Kind::Environment | Kind::TypedArray(_) => false,
+                    // A string wrapper's own length and indices are its
+                    // string's; its other properties, as every other
+                    // wrapper's, are ordinary.
+                    Kind::Array(_) | Kind::Primitive(Wrapped::String(_)) => {
+                        !matches!(key, Key::Index(_)) && !is_length(key)
+                    }
                     _ => true,
                 }
         };

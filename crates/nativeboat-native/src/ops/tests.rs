@@ -1192,6 +1192,73 @@ fn keyed_reads_cache_string_keys_only() {
     assert!(strict_equals(&length, &Value::Number(3.0)));
 }
 
+/// A primitive's properties other than a string's length and indices are
+/// its prototype's: reads of them use the site's cache, and getters see the
+/// primitive itself.
+#[test]
+fn primitive_reads_find_their_prototypes_properties_through_the_cache() {
+    use crate::string::LookupCache;
+    static SITE: LookupCache = LookupCache::new();
+    let mut realm = Realm::new();
+    let getter = realm.function("get", 0, false, |_, this, _| Ok(this));
+    realm.string_prototype.define(
+        Key::name("itself"),
+        Property {
+            slot: Slot::Accessor {
+                get: Some(getter),
+                set: None,
+            },
+            enumerable: false,
+            configurable: true,
+        },
+    );
+    let (string, number, boolean) = (
+        realm.string_prototype.clone(),
+        realm.number_prototype.clone(),
+        realm.boolean_prototype.clone(),
+    );
+    let method = |realm: &mut Realm, prototype: Object, name: &str| {
+        get(realm, &Value::Object(prototype), &Key::name(name)).unwrap()
+    };
+    let char_at = method(&mut realm, string.clone(), "charAt");
+    let to_fixed = method(&mut realm, number.clone(), "toFixed");
+    let value_of = method(&mut realm, boolean.clone(), "valueOf");
+    for _ in 0..2 {
+        let found = get_at(&mut realm, &Value::str("ab"), &Key::name("charAt"), &SITE).unwrap();
+        assert!(strict_equals(&found, &char_at));
+        let itself = get_at(&mut realm, &Value::str("ab"), &Key::name("itself"), &SITE).unwrap();
+        assert!(strict_equals(&itself, &Value::str("ab")));
+        let found = get_at(
+            &mut realm,
+            &Value::Number(1.5),
+            &Key::name("toFixed"),
+            &SITE,
+        )
+        .unwrap();
+        assert!(strict_equals(&found, &to_fixed));
+        let found = get_at(
+            &mut realm,
+            &Value::Boolean(true),
+            &Key::name("valueOf"),
+            &SITE,
+        )
+        .unwrap();
+        assert!(strict_equals(&found, &value_of));
+        let missing = get_at(&mut realm, &Value::str("ab"), &Key::name("missing"), &SITE).unwrap();
+        assert!(matches!(missing, Value::Undefined));
+    }
+    // A string wrapper's length is its string's; its other properties are
+    // read as an ordinary object's.
+    let wrapper = Value::Object(Object::new(
+        Some(string),
+        Kind::Primitive(crate::object::Wrapped::String(crate::JsStr::from("abc"))),
+    ));
+    let length = get_at(&mut realm, &wrapper, &Key::name("length"), &SITE).unwrap();
+    assert!(strict_equals(&length, &Value::Number(3.0)));
+    let found = get_at(&mut realm, &wrapper, &Key::name("charAt"), &SITE).unwrap();
+    assert!(strict_equals(&found, &char_at));
+}
+
 #[test]
 fn writes_replace_values_where_their_site_cache_says() {
     use crate::string::LookupCache;

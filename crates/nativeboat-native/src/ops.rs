@@ -683,8 +683,18 @@ pub fn get_at(
     key: &Key,
     cache: &crate::string::LookupCache,
 ) -> Completion {
-    // Objects read where the cache remembers the property.
-    if let (Value::Object(object), Key::String(_)) = (base, key) {
+    // Objects read where the cache remembers the property, and primitives
+    // other than a string's length on their prototype: a string's other
+    // own properties are its indices, and other primitives have none.
+    let start = match (base, key) {
+        (Value::Object(object), Key::String(_)) => Some(object.clone()),
+        (Value::String(_), Key::String(_)) if !crate::object::is_length(key) => {
+            Some(realm.string_prototype.clone())
+        }
+        (Value::Number(_) | Value::Boolean(_), Key::String(_)) => base_object(realm, base),
+        _ => None,
+    };
+    if let Some(object) = start {
         return match object.cached_property(key, cache) {
             crate::object::Cached::Found(Property {
                 slot: Slot::Data { value, .. },
@@ -697,7 +707,7 @@ pub fn get_at(
                 ..
             }) => call(realm, &Value::Object(getter), base.clone(), &[]),
             crate::object::Cached::Found(_) | crate::object::Cached::Absent => Ok(Value::Undefined),
-            crate::object::Cached::Unknown => get_with_receiver(realm, object, key, base),
+            crate::object::Cached::Unknown => get_with_receiver(realm, &object, key, base),
         };
     }
     get(realm, base, key)
