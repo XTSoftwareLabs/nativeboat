@@ -5,9 +5,10 @@
 // graph, so the child is the program's own executable, started with the
 // fork's index in NATIVEBOAT_FORK_ENTRY; it connects back to a loopback
 // server of its parent with a one-time token. Messages travel as
-// length-prefixed frames of JSON that encodes structured-clone values, and
-// transferred `MessagePortMain`s keep working across the link: each moved
-// port gets a channel id, and messages for it travel on the link too.
+// length-prefixed frames of JSON that encodes structured-clone values, with
+// the bytes of their buffers after it, and transferred `MessagePortMain`s
+// keep working across the link: each moved port gets a channel id, and
+// messages for it travel on the link too.
 
 const EventEmitter = require('events');
 const net = require('net');
@@ -33,7 +34,8 @@ function cloneError(message) {
 
 // Structured-clone values as JSON: primitives JSON has stay as they are,
 // everything else is a tagged object. Objects are numbered as they are met,
-// so shared and cyclic references come back shared.
+// so shared and cyclic references come back shared. Buffers keep a copy of
+// their bytes, `b`, which the link sends as they are, not as text.
 function encode(value, seen = new Map()) {
   switch (typeof value) {
     case 'string':
@@ -81,13 +83,13 @@ function encode(value, seen = new Map()) {
     return { $: 's', i, v };
   }
   if (value instanceof ArrayBuffer) {
-    return { $: 'B', i, v: Buffer.from(value).toString('base64') };
+    return { $: 'B', i, b: Buffer.from(new Uint8Array(value)) };
   }
   if (ArrayBuffer.isView(value)) {
-    const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    const bytes = Buffer.from(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
     const type = value instanceof DataView ? 'DataView' :
       value instanceof Buffer ? 'Uint8Array' : value.constructor.name;
-    return { $: 'T', i, t: type, v: bytes.toString('base64') };
+    return { $: 'T', i, t: type, b: bytes };
   }
   if (value instanceof Error) {
     const encoded = { $: 'e', i, n: value.name, m: value.message, s: value.stack };
@@ -100,6 +102,48 @@ function encode(value, seen = new Map()) {
   const v = {};
   for (const key of Object.keys(value)) v[key] = encode(value[key], seen);
   return { $: 'o', i, v };
+}
+
+// Replaces the bytes of each buffer in an encoded value with what `swap`
+// gives for them, in the order `encode` met the buffers.
+function swapBytes(node, swap) {
+  if (node === null || typeof node !== 'object') return;
+  switch (node.$) {
+    case 'B':
+    case 'T':
+      node.b = swap(node.b);
+      break;
+    case 'a':
+    case 's':
+      for (const entry of node.v) swapBytes(entry, swap);
+      break;
+    case 'm':
+      for (const [key, entry] of node.v) {
+        swapBytes(key, swap);
+        swapBytes(entry, swap);
+      }
+      break;
+    case 'o':
+      for (const key of Object.keys(node.v)) swapBytes(node.v[key], swap);
+      break;
+    case 'e':
+      if ('c' in node) swapBytes(node.c, swap);
+      break;
+    default:
+      break;
+  }
+}
+
+// An encoded value as JSON text alone, its buffers' bytes as base64.
+function encodeText(value) {
+  const encoded = encode(value);
+  swapBytes(encoded, (bytes) => bytes.toString('base64'));
+  return JSON.stringify(encoded);
+}
+
+// The bytes of an encoded buffer: as they came, or as base64 text.
+function bytesOf(node) {
+  return typeof node.b === 'string' ? Buffer.from(node.b, 'base64') : node.b;
 }
 
 const ERRORS = {
@@ -134,13 +178,13 @@ function decode(node, made = []) {
       return set;
     }
     case 'B': {
-      const bytes = Buffer.from(node.v, 'base64');
+      const bytes = bytesOf(node);
       const buffer = new ArrayBuffer(bytes.length);
       new Uint8Array(buffer).set(bytes);
       return (made[node.i] = buffer);
     }
     case 'T': {
-      const bytes = Buffer.from(node.v, 'base64');
+      const bytes = bytesOf(node);
       const buffer = new ArrayBuffer(bytes.length);
       new Uint8Array(buffer).set(bytes);
       const Type = node.t === 'DataView' ? DataView : globalThis[node.t] || Uint8Array;
@@ -368,7 +412,11 @@ class Link {
     this.channels = new Map();
     this.socket = null;
     this.pending = [];
-    this.input = Buffer.alloc(0);
+    // What arrived of frames not yet whole, and the bytes the next frame
+    // needs before it can be read.
+    this.parts = [];
+    this.buffered = 0;
+    this.needed = 4;
     this.onMessage = onMessage;
     this.onClose = onClose;
     this.closed = false;
@@ -384,12 +432,25 @@ class Link {
     this.pending.length = 0;
   }
 
+  // A frame: its length, its JSON's length, the JSON, then each buffer's
+  // length and bytes.
   _send(message) {
     if (this.closed) return;
+    const buffers = [];
+    if (message.m !== undefined) swapBytes(message.m, (bytes) => buffers.push(bytes) - 1);
     const body = Buffer.from(JSON.stringify(message), 'utf8');
-    const frame = Buffer.alloc(4 + body.length);
-    frame.writeUInt32LE(body.length, 0);
-    body.copy(frame, 4);
+    let size = 4 + body.length;
+    for (const bytes of buffers) size += 4 + bytes.length;
+    const frame = Buffer.allocUnsafe(4 + size);
+    frame.writeUInt32LE(size, 0);
+    frame.writeUInt32LE(body.length, 4);
+    body.copy(frame, 8);
+    let at = 8 + body.length;
+    for (const bytes of buffers) {
+      frame.writeUInt32LE(bytes.length, at);
+      frame.set(bytes, at + 4);
+      at += 4 + bytes.length;
+    }
     if (this.socket) this.socket.write(frame);
     else this.pending.push(frame);
   }
@@ -421,21 +482,48 @@ class Link {
     });
   }
 
+  // Chunks join only once the frame they end is whole, so a large frame's
+  // chunks are not copied again with each one that arrives.
   _receive(chunk) {
-    this.input = this.input.length === 0 ? chunk : Buffer.concat([this.input, chunk]);
-    while (this.input.length >= 4) {
-      const length = this.input.readUInt32LE(0);
-      if (this.input.length < 4 + length) break;
-      const text = this.input.toString('utf8', 4, 4 + length);
-      this.input = this.input.subarray(4 + length);
-      let frame;
-      try {
-        frame = JSON.parse(text);
-      } catch {
-        continue;
+    this.parts.push(chunk);
+    this.buffered += chunk.length;
+    if (this.buffered < this.needed) return;
+    let input = this.parts.length === 1 ? this.parts[0] : Buffer.concat(this.parts, this.buffered);
+    this.parts = [];
+    this.buffered = 0;
+    this.needed = 4;
+    while (input.length >= 4) {
+      const size = input.readUInt32LE(0);
+      if (input.length < 4 + size) {
+        this.needed = 4 + size;
+        break;
       }
-      this._frame(frame);
+      const frameBytes = input.subarray(4, 4 + size);
+      input = input.subarray(4 + size);
+      this._read(frameBytes);
     }
+    if (input.length > 0) {
+      this.parts.push(input);
+      this.buffered = input.length;
+    }
+  }
+
+  _read(bytes) {
+    const length = bytes.readUInt32LE(0);
+    const buffers = [];
+    for (let at = 4 + length; at + 4 <= bytes.length;) {
+      const count = bytes.readUInt32LE(at);
+      buffers.push(bytes.subarray(at + 4, at + 4 + count));
+      at += 4 + count;
+    }
+    let frame;
+    try {
+      frame = JSON.parse(bytes.toString('utf8', 4, 4 + length));
+    } catch {
+      return;
+    }
+    if (frame.m !== undefined && buffers.length > 0) swapBytes(frame.m, (index) => buffers[index]);
+    this._frame(frame);
   }
 
   _frame(frame) {
@@ -927,6 +1015,7 @@ module.exports = {
   fork,
   connectParent,
   encode,
+  encodeText,
   decode,
   _exportPort: exportPort,
   _adoptNativePort: adoptNativePort,

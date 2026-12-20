@@ -10,7 +10,7 @@
 
 const EventEmitter = require('events');
 const { URL, fileURLToPath } = require('internal/url');
-const { UtilityProcess, encode } = require('internal/electron/utility_process');
+const { UtilityProcess, encodeText } = require('internal/electron/utility_process');
 
 const forkBinding = internalBinding('fork');
 
@@ -50,7 +50,7 @@ class Worker extends EventEmitter {
     }
     const env = { ...(options.env && typeof options.env === 'object' ? options.env : process.env) };
     env[KIND_VARIABLE] = 'worker';
-    env[WORKER_DATA_VARIABLE] = JSON.stringify(encode(options.workerData));
+    env[WORKER_DATA_VARIABLE] = encodeText(options.workerData);
     env[WORKER_ID_VARIABLE] = String(this.threadId);
     const child = new UtilityProcess(entry, path, (options.argv || []).map(String), { env, stdio: 'pipe' });
     this._process = child;
