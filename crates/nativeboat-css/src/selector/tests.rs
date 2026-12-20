@@ -716,3 +716,40 @@ fn shadow_selectors_parse_with_their_specificity() {
             .matches(&tree.by_id("app"))
     );
 }
+
+/// A selector's ancestor hashes name what compounds before descendant and
+/// child combinators require, which every ancestor filter that rejects
+/// nothing a match needs holds.
+#[test]
+fn ancestor_hashes_name_what_ancestors_must_have() {
+    let hashes = |text: &str| SelectorList::parse(text).unwrap().0[0].ancestor_hashes();
+    assert!(hashes(".item").is_empty());
+    assert!(hashes("* > .item").is_empty());
+    // Siblings are not ancestors, but their ancestors are.
+    assert!(hashes(".item + .item").is_empty());
+    assert_eq!(hashes("#list .item ~ a").len(), 1);
+    assert_eq!(hashes("div#app.main > ul li.item").len(), 4);
+    assert_eq!(hashes("UL .item").len(), 1);
+    let document = parse_document(PAGE);
+    let tree = Tree::new(&document);
+    let link = tree.by_id("link");
+    let filter = link.ancestor_filter().unwrap();
+    // What matches, the filter never rules out; it rules out what lacks an
+    // ancestor, but not what lacks a sibling.
+    for (text, matches, may_match) in [
+        ("#app.main > ul li > a", true, true),
+        ("DIV ul .item a", true, true),
+        ("#list .item ~ a", false, true),
+        (".missing a", false, false),
+        ("#missing > a", false, false),
+        ("section a", false, false),
+    ] {
+        let selector = &SelectorList::parse(text).unwrap().0[0];
+        assert_eq!(selector.matches(&link), matches, "{text}");
+        assert_eq!(
+            filter.may_contain_all(&selector.ancestor_hashes()),
+            may_match,
+            "{text}"
+        );
+    }
+}

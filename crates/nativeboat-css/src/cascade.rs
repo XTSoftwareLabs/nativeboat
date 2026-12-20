@@ -233,6 +233,9 @@ pub struct RuleMap<'a> {
     rules: Vec<IndexedRule<'a>>,
     /// Every selector with its rule, in cascade order.
     selectors: Vec<(usize, &'a Selector)>,
+    /// What each selector requires of its subject's ancestors, by position:
+    /// see [`Selector::ancestor_hashes`].
+    ancestor_hashes: Vec<Box<[u32]>>,
     elements: Buckets<'a>,
     pseudo_elements: Buckets<'a>,
     /// Selectors with `:has()`, which depend on an element's descendants;
@@ -323,6 +326,7 @@ impl<'a> RuleMap<'a> {
         let mut map = RuleMap {
             rules: Vec::new(),
             selectors: Vec::new(),
+            ancestor_hashes: Vec::new(),
             elements: Buckets::default(),
             pseudo_elements: Buckets::default(),
             relational_elements: Buckets::default(),
@@ -392,6 +396,8 @@ impl<'a> RuleMap<'a> {
                     for selector in &style.selectors.0 {
                         let position = self.selectors.len();
                         self.selectors.push((index, selector));
+                        self.ancestor_hashes
+                            .push(selector.ancestor_hashes().into_boxed_slice());
                         self.relations.add(selector);
                         if selector.is_relational() {
                             let mut keys = Vec::new();
@@ -724,10 +730,19 @@ impl<'a> RuleMap<'a> {
         let tree = element.tree_scope();
         let shadow = element.shadow_scope();
         let host = shadow.and_then(|_| element.as_featureless_host());
+        // The element's ancestors' features rule out most selectors that
+        // require ancestors before any compound is matched.
+        let filter = element.ancestor_filter();
         for position in buckets.candidates(element) {
             let (rule, selector) = self.selectors[position];
             let indexed = &self.rules[rule];
             let subject = if indexed.origin == Origin::UserAgent || indexed.scope == tree {
+                if filter
+                    .as_ref()
+                    .is_some_and(|filter| !filter.may_contain_all(&self.ancestor_hashes[position]))
+                {
+                    continue;
+                }
                 Some(element)
             } else if shadow == Some(indexed.scope) {
                 host.as_ref()

@@ -115,6 +115,20 @@ impl Element for Node<'_> {
         self.index == other.index
     }
 
+    fn ancestor_filter(&self) -> Option<crate::selector::AncestorFilter> {
+        let mut filter = crate::selector::AncestorFilter::default();
+        let mut current = self.parent_element();
+        while let Some(ancestor) = current {
+            filter.insert_element(
+                ancestor.local_name(),
+                ancestor.id(),
+                ancestor.attribute("class"),
+            );
+            current = ancestor.parent_element();
+        }
+        Some(filter)
+    }
+
     fn is_root(&self) -> bool {
         self.entry().parent.is_none()
     }
