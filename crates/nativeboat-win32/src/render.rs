@@ -353,6 +353,12 @@ struct Painter {
     states: Vec<u32>,
     /// Whether each open clip is rounded, ending a coverage group.
     rounded_clips: Vec<bool>,
+    /// The open clips, innermost last: a rectangle in device pixels until
+    /// something is drawn inside it, as most clips of a page enclose only
+    /// what lies outside the area being painted.
+    clips: Vec<Option<RectF>>,
+    /// How many of the open clips, from the outermost, are applied.
+    applied: usize,
     /// The combined transforms of the enclosing transformed elements.
     transforms: Vec<[f32; 6]>,
     /// Whether the text insertion caret shows, in its blink phase.
@@ -2072,6 +2078,7 @@ impl Painter {
         // by coverage when it ends, as Chromium antialiases them.
         let snapped = self.rect(self.snapped(rect));
         if let Some(shape) = self.shape(snapped, radii, None) {
+            self.apply_clips();
             let mut state = 0;
             // SAFETY: the graphics and DC are live.
             unsafe {
@@ -2090,30 +2097,25 @@ impl Painter {
             }
             self.states.push(state);
             self.rounded_clips.push(true);
+            self.clips.push(None);
+            self.applied = self.clips.len();
             self.begin_corners(shape);
             return;
         }
         let area = self.rect(rect);
+        // A rectangle waits until something is drawn inside it.
+        if radii.iter().all(|corner| corner.is_square()) {
+            self.clips.push(Some(area));
+            return;
+        }
+        self.apply_clips();
         let mut state = 0;
         // SAFETY: the graphics and DC are live; the path is deleted.
         unsafe {
             GdipSaveGraphics(self.graphics, &mut state);
-            // A rectangle clips as one, which GDI+ intersects far faster
-            // than a path: a page clips each of hundreds of elements.
-            if radii.iter().all(|corner| corner.is_square()) {
-                GdipSetClipRect(
-                    self.graphics,
-                    area.X,
-                    area.Y,
-                    area.Width,
-                    area.Height,
-                    CombineModeIntersect,
-                );
-            } else {
-                let path = self.path(area, radii);
-                GdipSetClipPath(self.graphics, path, CombineModeIntersect);
-                GdipDeletePath(path);
-            }
+            let path = self.path(area, radii);
+            GdipSetClipPath(self.graphics, path, CombineModeIntersect);
+            GdipDeletePath(path);
             SaveDC(self.dc);
             IntersectClipRect(
                 self.dc,
@@ -2125,11 +2127,50 @@ impl Painter {
         }
         self.states.push(state);
         self.rounded_clips.push(false);
+        self.clips.push(None);
+        self.applied = self.clips.len();
+    }
+
+    /// Applies the open rectangular clips that wait, outermost first, before
+    /// something is drawn inside them.
+    fn apply_clips(&mut self) {
+        while self.applied < self.clips.len() {
+            if let Some(area) = self.clips[self.applied] {
+                let mut state = 0;
+                // SAFETY: the graphics and DC are live.
+                unsafe {
+                    GdipSaveGraphics(self.graphics, &mut state);
+                    // A rectangle clips as one, which GDI+ intersects far
+                    // faster than a path: a page clips each of hundreds of
+                    // elements.
+                    GdipSetClipRect(
+                        self.graphics,
+                        area.X,
+                        area.Y,
+                        area.Width,
+                        area.Height,
+                        CombineModeIntersect,
+                    );
+                    SaveDC(self.dc);
+                    IntersectClipRect(
+                        self.dc,
+                        area.X.floor() as i32,
+                        area.Y.floor() as i32,
+                        (area.X + area.Width).ceil() as i32,
+                        (area.Y + area.Height).ceil() as i32,
+                    );
+                }
+                self.states.push(state);
+                self.rounded_clips.push(false);
+            }
+            self.applied += 1;
+        }
     }
 
     /// Clips to a path in content coordinates: GDI+ to the path, GDI to the
     /// region it covers.
     fn push_clip_path(&mut self, segments: &[PathSegment], fill_rule: FillRule) {
+        self.apply_clips();
         let mode = match fill_rule {
             FillRule::NonZero => FillModeWinding,
             FillRule::EvenOdd => FillModeAlternate,
@@ -2184,9 +2225,18 @@ impl Painter {
         }
         self.states.push(state);
         self.rounded_clips.push(false);
+        self.clips.push(None);
+        self.applied = self.clips.len();
     }
 
     fn pop_clip(&mut self) {
+        // A clip nothing was drawn inside was never applied.
+        let applied = self.clips.len() <= self.applied;
+        self.clips.pop();
+        self.applied = self.applied.min(self.clips.len());
+        if !applied {
+            return;
+        }
         if self.rounded_clips.pop() == Some(true) {
             self.end_corners();
         }
@@ -2407,6 +2457,7 @@ impl Painter {
     /// functions. The layer is painted over black and over white to recover
     /// its transparency, because GDI text has no alpha channel.
     fn filter_group(&mut self, filters: &[Filter], items: &[DisplayItem]) {
+        self.apply_clips();
         let transform = self.current();
         let Some(content) = bounds::bounds(items, transform) else {
             return;
@@ -2440,6 +2491,7 @@ impl Painter {
     /// Paints items off-screen, then keeps of them only what the alpha of
     /// `mask`, painted over the same region, covers.
     fn mask_group(&mut self, mask: &[DisplayItem], items: &[DisplayItem]) {
+        self.apply_clips();
         let transform = self.current();
         let Some(content) = bounds::bounds(items, transform) else {
             return;
@@ -2605,6 +2657,15 @@ impl Painter {
     }
 
     fn item(&mut self, item: &DisplayItem) {
+        if !matches!(
+            item,
+            DisplayItem::PushClip { .. }
+                | DisplayItem::PopClip
+                | DisplayItem::PushOpacity(_)
+                | DisplayItem::PopOpacity
+        ) {
+            self.apply_clips();
+        }
         match item {
             DisplayItem::Fill { rect, color, radii } => {
                 self.fill_color(self.rect(self.snapped(*rect)), *color, *radii)
@@ -2931,6 +2992,8 @@ fn paint_with(dc: HDC, items: &[DisplayItem], setup: Setup) {
         corners: RefCell::new(unsafe { corners::Coverage::new(section.dsBm) }),
         states: Vec::new(),
         rounded_clips: Vec::new(),
+        clips: Vec::new(),
+        applied: 0,
         transforms: vec![transform],
         caret,
         area,
