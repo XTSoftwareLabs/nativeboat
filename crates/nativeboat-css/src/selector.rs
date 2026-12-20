@@ -1061,22 +1061,35 @@ pub mod state {
 /// A Bloom filter of the tags, ids and classes of an element's ancestors:
 /// a descendant selector whose ancestor part names something no ancestor
 /// has fails without walking them, as Chromium's selector filter does.
+/// Deep trees of elements with several classes each, as editors' are, set
+/// a hundred features or more: 1024 bits keep few false positives.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct AncestorFilter([u64; 4]);
+pub struct AncestorFilter([u64; 16]);
+
+/// The two bits of the filter a feature's hash sets.
+fn filter_bits(hash: u32) -> [u32; 2] {
+    [hash & 0x3ff, hash >> 10 & 0x3ff]
+}
 
 impl AncestorFilter {
     /// Adds a feature's hash.
     pub fn insert(&mut self, hash: u32) {
-        for bit in [hash & 0xff, hash >> 8 & 0xff] {
+        for bit in filter_bits(hash) {
             self.0[(bit >> 6) as usize] |= 1 << (bit & 63);
         }
     }
 
     /// Whether a feature may be among the ancestors.
     pub fn may_contain(&self, hash: u32) -> bool {
-        [hash & 0xff, hash >> 8 & 0xff]
+        filter_bits(hash)
             .iter()
             .all(|bit| self.0[(bit >> 6) as usize] & 1 << (bit & 63) != 0)
+    }
+
+    /// Whether every feature of `hashes`, as [`Selector::ancestor_hashes`]
+    /// gives them, may be among the ancestors.
+    pub fn may_contain_all(&self, hashes: &[u32]) -> bool {
+        hashes.iter().all(|hash| self.may_contain(*hash))
     }
 
     /// Adds an element's tag, id and classes.
@@ -1106,6 +1119,41 @@ fn feature_hash(kind: u8, name: &str, fold: bool) -> u32 {
             },
         )
     })
+}
+
+impl Selector {
+    /// The hashes of the tags, ids and classes the selector requires of
+    /// the subject's ancestors: those of the compounds before a descendant
+    /// or child combinator, which ancestors match. A sibling's ancestors
+    /// are the subject's too, so compounds further left count as well.
+    /// Matching an element whose [`AncestorFilter`] may not contain one
+    /// fails: Chromium's selector filter rejects most descendant selectors
+    /// so, before matching any compound.
+    pub fn ancestor_hashes(&self) -> Vec<u32> {
+        let mut hashes = Vec::new();
+        for (compound, combinator) in self.compounds.iter().zip(&self.combinators) {
+            if !matches!(combinator, Combinator::Descendant | Combinator::Child) {
+                continue;
+            }
+            if let Some(tag) = &compound.tag
+                && tag != "*"
+            {
+                hashes.push(feature_hash(b't', tag, true));
+            }
+            for simple in &compound.simple {
+                match simple {
+                    SimpleSelector::Id(id) => hashes.push(feature_hash(b'#', id, false)),
+                    SimpleSelector::Class(class) => {
+                        hashes.push(feature_hash(b'.', class, false));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        hashes.sort_unstable();
+        hashes.dedup();
+        hashes
+    }
 }
 
 /// Whether some ancestor could match a compound by the features it names.
