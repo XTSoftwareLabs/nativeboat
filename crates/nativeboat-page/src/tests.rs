@@ -800,6 +800,23 @@ fn style_sheet_links_apply_in_document_order_with_urls_from_their_files() {
         image.contains(&alloc::format!("{folder}/img/x.png")),
         "{image}"
     );
+    // Restyles keep the sheet a link loaded; another `media` or `href`
+    // loads it again.
+    let link = dom.borrow().get_elements_by_tag_name(Dom::DOCUMENT, "link")[0];
+    dom.borrow_mut()
+        .set_attribute(id("p"), "class", "x")
+        .unwrap();
+    assert_eq!(page.computed_style_value(id("em"), "color"), "rgb(9, 9, 9)");
+    dom.borrow_mut()
+        .set_attribute(link, "media", "print")
+        .unwrap();
+    assert_eq!(page.computed_style_value(id("em"), "color"), "rgb(5, 5, 5)");
+    dom.borrow_mut().remove_attribute(link, "media");
+    assert_eq!(page.computed_style_value(id("em"), "color"), "rgb(9, 9, 9)");
+    dom.borrow_mut()
+        .set_attribute(link, "href", "missing.css")
+        .unwrap();
+    assert_eq!(page.computed_style_value(id("em"), "color"), "rgb(5, 5, 5)");
 }
 
 #[test]

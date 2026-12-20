@@ -127,15 +127,24 @@ impl IndexedSheets {
 struct ParsedSheets {
     imported_version: u64,
     /// The document's and its shadow trees' sheets: each source with the
-    /// tree it applies in (0 for the document).
-    document_sources: Vec<(String, u32)>,
+    /// tree it applies in (0 for the document). A `<link>`'s source is the
+    /// one it loaded, so comparing it is comparing addresses.
+    document_sources: Vec<(Rc<str>, u32)>,
     /// The source and tree of each sheet, imported and document sheets
     /// alike.
-    sources: Vec<(String, u32)>,
+    sources: Vec<(Rc<str>, u32)>,
     sheets: Vec<Rc<nativeboat_css::Stylesheet>>,
     /// Whether a sheet uses container query units, whose values depend on
     /// the laid-out size of their containers.
     container_units: bool,
+}
+
+/// The sheet a `<link>` loaded and what it was loaded under.
+#[derive(Debug)]
+struct LinkSheet {
+    href: String,
+    media: Option<String>,
+    sheet: Rc<str>,
 }
 
 /// An element as a selector names it, for traces: its name, id and
@@ -201,6 +210,10 @@ pub struct DocumentPage {
     /// The text of each style sheet `<link>` elements name, by file, with
     /// its `url()`s made absolute; `None` for those that did not load.
     linked: RefCell<BTreeMap<String, Option<String>>>,
+    /// The sheet each `<link>` loaded, with the `href` and `media` it was
+    /// loaded under: restyles read it again only when they change, not
+    /// asking the page's protocols where its file is each time.
+    link_sheets: RefCell<BTreeMap<NodeId, LinkSheet>>,
     sheet_version: Cell<u64>,
     view_version: Cell<u64>,
     environment: Cell<StyleEnvironment>,
@@ -275,20 +288,20 @@ impl fmt::Debug for DocumentPage {
 /// The style sheets parsed again, with the start of each and how many
 /// were parsed before, for `NATIVEBOAT_TRACE_LAYOUT`.
 fn sheet_changes(
-    sources: &[(String, u32)],
+    sources: &[(Rc<str>, u32)],
     parsed_before: &BTreeMap<(&str, u32), &Rc<nativeboat_css::Stylesheet>>,
 ) -> String {
     let mut text = alloc::format!(
         "sheets: {} of {} new ({} before)",
         sources
             .iter()
-            .filter(|(source, scope)| !parsed_before.contains_key(&(source.as_str(), *scope)))
+            .filter(|(source, scope)| !parsed_before.contains_key(&(&**source, *scope)))
             .count(),
         sources.len(),
         parsed_before.len()
     );
     for (source, scope) in sources {
-        if parsed_before.contains_key(&(source.as_str(), *scope)) {
+        if parsed_before.contains_key(&(&**source, *scope)) {
             continue;
         }
         let start: String = source
@@ -332,6 +345,7 @@ impl DocumentPage {
             stylesheets: RefCell::new(Vec::new()),
             inserted: RefCell::new(BTreeMap::new()),
             linked: RefCell::new(BTreeMap::new()),
+            link_sheets: RefCell::new(BTreeMap::new()),
             sheet_version: Cell::new(0),
             view_version: Cell::new(0),
             environment: Cell::new(environment),
@@ -631,7 +645,7 @@ impl DocumentPage {
     /// loads from its URL once.
     /// The style sheet a `<link rel="stylesheet">` loads: its file's text,
     /// read once, under its `media` query.
-    fn linked_sheet(&self, dom: &Dom, link: NodeId) -> Option<String> {
+    fn linked_sheet(&self, dom: &Dom, link: NodeId) -> Option<Rc<str>> {
         let rel = dom.get_attribute(link, "rel")?.to_ascii_lowercase();
         let tokens: Vec<&str> = rel.split_ascii_whitespace().collect();
         if !tokens.contains(&"stylesheet")
@@ -645,15 +659,32 @@ impl DocumentPage {
             return None;
         }
         let page = self.platform.url();
+        let media = dom.get_attribute(link, "media");
         // A sheet the page read itself, as from the service worker that
         // controls it.
         if let Some(text) = self.inserted.borrow().get(&link) {
             let sheet = assets::join_url(&page, href).unwrap_or_else(|| String::from(href));
             let text = assets::rebase_urls(text, &sheet);
-            return Some(under_media(text, dom.get_attribute(link, "media")));
+            return Some(Rc::from(under_media(text, media)));
         }
-        let text = self.sheet_file(&page, href, 0)?;
-        Some(under_media(text, dom.get_attribute(link, "media")))
+        if let Some(loaded) = self.link_sheets.borrow().get(&link)
+            && loaded.href == href
+            && loaded.media.as_deref() == media
+        {
+            return Some(Rc::clone(&loaded.sheet));
+        }
+        // A sheet that did not load is looked for again, as when the page
+        // registers the protocol that serves it later.
+        let sheet: Rc<str> = Rc::from(under_media(self.sheet_file(&page, href, 0)?, media));
+        self.link_sheets.borrow_mut().insert(
+            link,
+            LinkSheet {
+                href: String::from(href),
+                media: media.map(String::from),
+                sheet: Rc::clone(&sheet),
+            },
+        );
+        Some(sheet)
     }
 
     /// The text of a style sheet file, read once: its `url()`s made
@@ -801,6 +832,7 @@ impl DocumentPage {
         self.laid_out.borrow_mut().take();
         self.parsed.borrow_mut().take();
         self.inserted.borrow_mut().clear();
+        self.link_sheets.borrow_mut().clear();
         self.view_version
             .set(self.view_version.get().wrapping_add(1));
     }
@@ -1072,7 +1104,7 @@ impl DocumentPage {
                         if source.contains("@import") {
                             source = self.with_imports(&source, &self.platform.url(), 0);
                         }
-                        document_sources.push((source, scope));
+                        document_sources.push((Rc::from(source), scope));
                     }
                     Some("link") => {
                         if let Some(source) = self.linked_sheet(&dom, owner) {
@@ -1089,11 +1121,11 @@ impl DocumentPage {
         if changed {
             // Pages add `<style>` elements one at a time; only sources not
             // parsed before are parsed.
-            let sources: Vec<(String, u32)> = self
+            let sources: Vec<(Rc<str>, u32)> = self
                 .stylesheets
                 .borrow()
                 .iter()
-                .map(|source| (source.clone(), 0))
+                .map(|source| (Rc::from(source.as_str()), 0))
                 .chain(document_sources.iter().cloned())
                 .collect();
             let previous = self.parsed.borrow_mut().take();
@@ -1103,7 +1135,7 @@ impl DocumentPage {
                     parsed
                         .sources
                         .iter()
-                        .map(|(source, scope)| (source.as_str(), *scope))
+                        .map(|(source, scope)| (&**source, *scope))
                         .zip(&parsed.sheets)
                         .collect()
                 })
@@ -1111,7 +1143,7 @@ impl DocumentPage {
             let sheets: Vec<Rc<nativeboat_css::Stylesheet>> = sources
                 .iter()
                 .map(|(source, scope)| {
-                    parsed_before.get(&(source.as_str(), *scope)).map_or_else(
+                    parsed_before.get(&(&**source, *scope)).map_or_else(
                         || {
                             let mut sheet = parse_stylesheet(source).0;
                             sheet.scope = *scope;
