@@ -150,6 +150,17 @@ impl Vertex {
         }
     }
 
+    /// Asks the processor to load the vertex's memory, which the loop
+    /// will look at a few vertices later.
+    fn prefetch(&self) {
+        match self {
+            Vertex::Object(object) => prefetch(Rc::as_ptr(object)),
+            Vertex::Cell(cell) => prefetch(Rc::as_ptr(cell)),
+            Vertex::Entries(entries) => prefetch(Rc::as_ptr(entries)),
+            Vertex::Promise(promise) => prefetch(Rc::as_ptr(promise)),
+        }
+    }
+
     fn strong(&self) -> usize {
         match self {
             Vertex::Object(object) => Rc::strong_count(object),
@@ -420,9 +431,31 @@ fn collect_new() -> Collected {
 
 /// Drops the entries of `list` from `first` on whose referent is gone,
 /// keeping the others in order, and passes each kept one to `keep`.
+/// How many entries ahead of the one it looks at a loop over scattered
+/// objects asks for their memory: enough for the loads to overlap.
+const PREFETCH_AHEAD: usize = 8;
+
+/// Asks the processor to load the memory at `pointer` into its caches. A
+/// collection walks lists of objects scattered over the heap, each a cache
+/// miss: loads asked for ahead overlap instead of following one another.
+#[inline(always)]
+fn prefetch<T>(pointer: *const T) {
+    // SAFETY: a prefetch only hints the cache; it never faults or reads the
+    // memory into the program, whatever the address.
+    unsafe {
+        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(
+            pointer.cast::<i8>(),
+        );
+    }
+}
+
 fn retain_from<T>(list: &mut Vec<Weak<T>>, first: usize, mut keep: impl FnMut(Rc<T>)) {
     let mut kept = first;
     for position in first..list.len() {
+        // A weak handle's count is in the allocation, next to the value.
+        if let Some(ahead) = list.get(position + PREFETCH_AHEAD) {
+            prefetch(ahead.as_ptr());
+        }
         if let Some(strong) = list[position].upgrade() {
             keep(strong);
             list.swap(kept, position);
@@ -430,6 +463,98 @@ fn retain_from<T>(list: &mut Vec<Weak<T>>, first: usize, mut keep: impl FnMut(Rc
         }
     }
     list.truncate(kept);
+}
+
+/// Where each vertex of a collection is in its list, by address: a table
+/// made once per collection, at most half full, of addresses and positions
+/// kept apart, so that the millions of lookups of a full collection touch
+/// little memory and hash nothing but a multiplication.
+struct VertexIndex {
+    /// Zero for an empty slot: no vertex is at address zero.
+    addresses: Vec<usize>,
+    positions: Vec<u32>,
+    /// `64 - log2(addresses.len())`.
+    shift: u32,
+    len: usize,
+}
+
+impl VertexIndex {
+    /// Room for `count` vertices before growing.
+    fn with_capacity(count: usize) -> VertexIndex {
+        let slots = (count.max(4) * 2).next_power_of_two();
+        VertexIndex {
+            addresses: alloc::vec![0; slots],
+            positions: alloc::vec![0; slots],
+            shift: 64 - slots.trailing_zeros(),
+            len: 0,
+        }
+    }
+
+    /// The slot where the search for `address` starts. Vertices are at
+    /// least word aligned; the multiplication spreads the rest of the
+    /// address over the high bits.
+    fn home(&self, address: usize) -> usize {
+        ((address as u64 >> 3).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> self.shift) as usize
+    }
+
+    /// The position of the vertex at `address`.
+    fn get(&self, address: usize) -> Option<usize> {
+        let mask = self.addresses.len() - 1;
+        let mut slot = self.home(address);
+        loop {
+            match self.addresses[slot] {
+                0 => return None,
+                found if found == address => return Some(self.positions[slot] as usize),
+                _ => slot = (slot + 1) & mask,
+            }
+        }
+    }
+
+    /// Records the position of the vertex at `address`.
+    fn insert(&mut self, address: usize, position: usize) {
+        if (self.len + 1) * 2 > self.addresses.len() {
+            let mut grown = VertexIndex::with_capacity(self.addresses.len());
+            for (address, position) in self.addresses.iter().zip(&self.positions) {
+                if *address != 0 {
+                    grown.insert(*address, *position as usize);
+                }
+            }
+            *self = grown;
+        }
+        let mask = self.addresses.len() - 1;
+        let mut slot = self.home(address);
+        loop {
+            match self.addresses[slot] {
+                0 => {
+                    self.addresses[slot] = address;
+                    self.positions[slot] = position as u32;
+                    self.len += 1;
+                    return;
+                }
+                found if found == address => {
+                    self.positions[slot] = position as u32;
+                    return;
+                }
+                _ => slot = (slot + 1) & mask,
+            }
+        }
+    }
+}
+
+/// How many objects and cells there are when the next full collection is
+/// due, after one that left `survivors` of the `scanned` and freed `freed`:
+/// the more of what it looked at was garbage, the sooner. A full collection
+/// that finds little is mostly wasted, as a heap's growth then is mostly
+/// live data, so the next waits until the heap has grown more.
+fn next_full(survivors: usize, scanned: usize, freed: usize) -> usize {
+    let growth = if freed * 20 < scanned {
+        3
+    } else if freed * 5 < scanned {
+        2
+    } else {
+        1
+    };
+    survivors + survivors * growth / 2 + THRESHOLD
 }
 
 fn collect_in(registry: &Registry, full: bool) -> Collected {
@@ -454,7 +579,7 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
         let first = old_cells.min(cells.len());
         retain_from(&mut cells, first, |cell| vertices.push(Vertex::Cell(cell)));
     }
-    let mut index: crate::table::HashMap<usize, usize> = crate::table::HashMap::new();
+    let mut index = VertexIndex::with_capacity(vertices.len());
     for (position, vertex) in vertices.iter().enumerate() {
         index.insert(vertex.address(), position);
     }
@@ -467,11 +592,14 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     let mut discovered: Vec<(usize, Vertex)> = Vec::new();
     let mut next = 0;
     while next < vertices.len() {
+        if let Some(ahead) = vertices.get(next + PREFETCH_AHEAD) {
+            ahead.prefetch();
+        }
         starts.push(targets.len() as u32);
         let traced = vertices[next].trace(&mut |target| {
             let address = target.address();
-            match index.get(&address) {
-                Some(position) => targets.push(*position as u32),
+            match index.get(address) {
+                Some(position) => targets.push(position as u32),
                 None => match target {
                     Target::Entries(entries) => {
                         discovered.push((address, Vertex::Entries(Rc::clone(entries))));
@@ -484,8 +612,8 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
             }
         });
         for (address, vertex) in discovered.drain(..) {
-            let position = match index.get(&address) {
-                Some(position) => *position,
+            let position = match index.get(address) {
+                Some(position) => position,
                 None => {
                     vertices.push(vertex);
                     index.insert(address, vertices.len() - 1);
@@ -520,6 +648,9 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     };
     let mut pending: Vec<usize> = Vec::new();
     for (position, vertex) in vertices.iter().enumerate() {
+        if let Some(ahead) = vertices.get(position + PREFETCH_AHEAD) {
+            ahead.prefetch();
+        }
         if opaque[position] || vertex.strong().saturating_sub(1) > internal[position] as usize {
             live[position] = true;
             pending.push(position);
@@ -624,7 +755,7 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     if full {
         registry
             .full_at
-            .set((objects.len() + cells.len()) * 3 / 2 + THRESHOLD);
+            .set(next_full(objects.len() + cells.len(), scanned, freed));
     }
     Collected {
         scanned,
@@ -803,11 +934,7 @@ struct TableView {
 }
 
 #[cfg(feature = "dom")]
-fn wrapper_tables(
-    registry: &Registry,
-    vertices: &[Vertex],
-    index: &crate::table::HashMap<usize, usize>,
-) -> Vec<TableView> {
+fn wrapper_tables(registry: &Registry, vertices: &[Vertex], index: &VertexIndex) -> Vec<TableView> {
     let mut views = Vec::new();
     let mut tables = registry.tables.borrow_mut();
     tables.retain(|table| table.map.strong_count() > 0 && table.dom.strong_count() > 0);
@@ -822,7 +949,7 @@ fn wrapper_tables(
             continue;
         };
         let storage = collection.storage();
-        let Some(&storage_index) = index.get(&(Rc::as_ptr(storage) as *const u8 as usize)) else {
+        let Some(storage_index) = index.get(Rc::as_ptr(storage) as *const u8 as usize) else {
             continue;
         };
         let (Ok(data), Ok(dom)) = (storage.try_borrow(), dom.try_borrow()) else {
@@ -840,7 +967,7 @@ fn wrapper_tables(
             let Value::Object(object) = wrapper else {
                 continue;
             };
-            let Some(&member) = index.get(&(Rc::as_ptr(&object.0) as *const u8 as usize)) else {
+            let Some(member) = index.get(Rc::as_ptr(&object.0) as *const u8 as usize) else {
                 continue;
             };
             view.members.push((key.clone(), member));
@@ -875,11 +1002,7 @@ fn wrapper_tables(
 }
 
 #[cfg(not(feature = "dom"))]
-fn wrapper_tables(
-    _: &Registry,
-    _: &[Vertex],
-    _: &crate::table::HashMap<usize, usize>,
-) -> Vec<TableView> {
+fn wrapper_tables(_: &Registry, _: &[Vertex], _: &VertexIndex) -> Vec<TableView> {
     Vec::new()
 }
 

@@ -312,3 +312,30 @@ fn kind_reports_count_what_collections_keep_and_free() {
     );
     kept.data_mut().clear(&mut Vec::new());
 }
+
+#[test]
+fn the_vertex_index_finds_every_address_it_holds_as_it_grows() {
+    let mut index = VertexIndex::with_capacity(0);
+    assert_eq!(index.get(64), None);
+    for position in 0..1000 {
+        index.insert(16 * (position + 1), position);
+    }
+    for position in 0..1000 {
+        assert_eq!(index.get(16 * (position + 1)), Some(position));
+    }
+    assert_eq!(index.get(8), None);
+    assert_eq!(index.get(16 * 1001), None);
+    // A second insert of an address moves it.
+    index.insert(16, 7);
+    assert_eq!(index.get(16), Some(7));
+    assert_eq!(index.len, 1000);
+}
+
+#[test]
+fn full_collections_that_find_little_garbage_come_later() {
+    // A fifth or more garbage: half again as much as survived.
+    assert_eq!(next_full(1000, 1500, 500), 1000 + 500 + THRESHOLD);
+    // Less: twice as much, then two and a half times as much.
+    assert_eq!(next_full(1000, 1100, 100), 1000 + 1000 + THRESHOLD);
+    assert_eq!(next_full(1000, 1010, 10), 1000 + 1500 + THRESHOLD);
+}
