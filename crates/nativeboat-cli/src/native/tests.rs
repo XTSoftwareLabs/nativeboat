@@ -5200,6 +5200,83 @@ fn a_module_in_parts_spreads_over_chunks_that_name_each_other() {
     );
 }
 
+/// Chunks declare the string literals they define; each literal is defined
+/// once, under a symbol its text names, in the crates of shared strings.
+#[test]
+fn chunks_share_one_definition_of_each_string_literal() {
+    let mut strings = SharedStrings::default();
+    let first = strings.declare(
+        "static S0_0: StaticStr<2> = StaticStr::new(\"id\");\n\
+         static L0_0: LookupCache = LookupCache::new();\n\
+         pub static P0_1_S0: StaticStr<3> = StaticStr::from_units([55296, 97, 98]);\n\
+         static S0_1: StaticStr<2> = StaticStr::new(\"id\");",
+        "nbs_main_0_",
+    );
+    let lines = first.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 4);
+    let symbol = lines[0]
+        .strip_prefix("unsafe extern \"Rust\" { #[link_name = \"")
+        .and_then(|rest| rest.split_once('"'))
+        .map(|(symbol, _)| symbol.to_owned())
+        .unwrap();
+    assert!(symbol.starts_with("nbs_main_0_") && symbol.len() == "nbs_main_0_".len() + 32);
+    assert!(lines[0].ends_with("\"] safe static S0_0: StaticStr<2>; }"));
+    assert_eq!(lines[1], "static L0_0: LookupCache = LookupCache::new();");
+    assert!(lines[2].ends_with("] pub safe static P0_1_S0: StaticStr<3>; }"));
+    // The same literal, in this chunk or another, is the same symbol.
+    assert_eq!(lines[3], lines[0].replace("S0_0", "S0_1"));
+    let second = strings.declare(
+        "static S7_0: StaticStr<2> = StaticStr::new(\"id\");\n",
+        "nbs_main_0_",
+    );
+    assert_eq!(second, format!("{}\n", lines[0].replace("S0_0", "S7_0")));
+    assert_eq!(strings.definitions.len(), 2);
+    assert_eq!(
+        strings.definitions[&symbol],
+        "StaticStr<2> = StaticStr::new(\"id\")"
+    );
+    // Other lines stay as they are: other items, names that are not the
+    // compiler's, lengths that are not numbers, and a literal whose symbol
+    // another literal took.
+    for line in [
+        "fn m0() {}",
+        "static S0_2: StaticStr<2> = StaticStr::new(\"id\")",
+        "static X0_0: StaticStr<2> = StaticStr::new(\"id\");",
+        "static S0-0: StaticStr<2> = StaticStr::new(\"id\");",
+        "static S0_3: StaticStr<N> = StaticStr::new(\"id\");",
+        "static S0_4: StaticStr<2> = Other::new(\"id\");",
+    ] {
+        assert_eq!(strings.declare(line, "nbs_main_0_"), line);
+    }
+    strings
+        .definitions
+        .insert(symbol.clone(), "another".to_owned());
+    let kept = "static S9_0: StaticStr<2> = StaticStr::new(\"id\");";
+    assert_eq!(strings.declare(kept, "nbs_main_0_"), kept);
+    // Each definition is in one crate.
+    let crates = strings.crates("nativeboat_main_0_strings");
+    assert_eq!(crates.len(), 1);
+    assert_eq!(crates[0].0, "nativeboat_main_0_strings_0");
+    assert!(crates[0].1.starts_with("#![no_std]\n"));
+    assert_eq!(
+        crates[0]
+            .1
+            .matches("#[unsafe(export_name = \"nbs_main_0_")
+            .count(),
+        2
+    );
+    let defined = format!("#[unsafe(export_name = \"{symbol}\")]\npub static S");
+    let at = crates[0].1.find(&defined).unwrap() + defined.len();
+    assert!(
+        crates[0].1[at..]
+            .split_once('\n')
+            .unwrap()
+            .0
+            .ends_with(": another;")
+    );
+    assert!(SharedStrings::default().crates("none").is_empty());
+}
+
 #[test]
 fn generated_library_fingerprints_invalidate_source_toolchain_and_dependencies() {
     // The runtime's content is in the toolchain key; the folders libraries

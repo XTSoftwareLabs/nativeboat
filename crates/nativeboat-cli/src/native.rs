@@ -3726,6 +3726,7 @@ fn compile_split_context_library(
     let order = chunk_compile_order(&chunk_dependencies);
     let mut sources = vec![String::new(); chunks.len()];
     let mut keys = vec![0u64; chunks.len()];
+    let mut strings = SharedStrings::default();
     for &chunk_index in &order {
         let mut source = dynamic_graph_prelude();
         for unit in &chunks[chunk_index] {
@@ -3738,6 +3739,7 @@ fn compile_split_context_library(
             ));
             source.push('\n');
         }
+        let source = strings.declare(&source, &format!("nbs_{kind}_{graph}_"));
         let dependency_keys = chunk_dependencies[chunk_index]
             .iter()
             .map(|dependency| keys[*dependency])
@@ -3821,6 +3823,14 @@ fn compile_split_context_library(
         .into_iter()
         .map(|(path, identity)| (Some(path), Some(identity)))
         .unzip();
+    let string_libraries = compile_shared_strings(
+        rustc,
+        &cache,
+        staging,
+        &cache_inputs,
+        &linked,
+        &strings.crates(&format!("nativeboat_{kind}_{graph}_strings")),
+    )?;
 
     let mut generated_dependency_paths = cache_inputs
         .dependencies
@@ -3893,7 +3903,7 @@ fn compile_split_context_library(
             cache_inputs.toolchain_key,
             crate_name,
             &generated_dependency_paths,
-            &dispatcher,
+            (&dispatcher, string_libraries.as_slice()),
             &linked_entry_source(
                 module.entry_rust_source(),
                 &dispatcher.crate_name,
@@ -3981,12 +3991,23 @@ fn compile_graph_library(
     toolchain_key: u64,
     crate_name: String,
     dependencies: &[PathBuf],
-    dispatcher: &ForwarderLibrary,
+    (dispatcher, strings): (&ForwarderLibrary, &[StringLibrary]),
     entry_source: &str,
 ) -> Result<ContextLibrary, String> {
     let mut dispatcher_extern = OsString::from(format!("--extern={}=", dispatcher.crate_name));
     dispatcher_extern.push(&dispatcher.path);
+    let mut externs = vec![dispatcher_extern];
     let mut source = dynamic_graph_prelude();
+    let mut dependency_keys = vec![dispatcher.fingerprint];
+    // Nothing names the strings the chunks share, so the crates defining
+    // them are linked explicitly.
+    for library in strings {
+        let mut argument = OsString::from(format!("--extern={}=", library.crate_name));
+        argument.push(&library.path);
+        externs.push(argument);
+        source.push_str(&format!("extern crate {} as _;\n", library.crate_name));
+        dependency_keys.push(library.fingerprint);
+    }
     source.push_str(entry_source);
     let source_name = format!("{crate_name}.rs");
     let mut dependency_paths = dependencies.to_vec();
@@ -3997,13 +4018,8 @@ fn compile_graph_library(
         .iter()
         .map(PathBuf::as_path)
         .collect::<Vec<_>>();
-    let fingerprint = generated_rlib_fingerprint(
-        toolchain_key,
-        &crate_name,
-        &source,
-        &[dispatcher.fingerprint],
-    );
-    let externs = [dispatcher_extern];
+    let fingerprint =
+        generated_rlib_fingerprint(toolchain_key, &crate_name, &source, &dependency_keys);
     let (output, _) = compile_generated_rlib_cached(
         rustc,
         cache,
@@ -4596,6 +4612,157 @@ fn chunk_dependencies(
         }
     }
     chunks
+}
+
+/// The string literals of a graph's chunks, each defined once in crates of
+/// their own. Chunks declare the literals they use under names made from
+/// their text, so the modules using a literal share one string, which
+/// saves its memory and makes keys of it equal by address, and a chunk's
+/// source, with its cache key, changes only with its own literals.
+#[derive(Debug, Default)]
+struct SharedStrings {
+    /// Each literal's symbol and definition (`StaticStr<N> = StaticStr::...`).
+    definitions: std::collections::BTreeMap<String, String>,
+}
+
+/// About how many literals one crate of shared strings defines.
+const SHARED_STRINGS_PER_CRATE: usize = 16384;
+
+impl SharedStrings {
+    /// `source` with the static strings it defines (one item per line, as
+    /// the compiler emits them) declared instead, under symbols starting
+    /// with `prefix`, whose definitions are kept.
+    fn declare(&mut self, source: &str, prefix: &str) -> String {
+        let mut declared = String::with_capacity(source.len());
+        for line in source.split_inclusive('\n') {
+            let (text, end) = line
+                .strip_suffix('\n')
+                .map_or((line, ""), |text| (text, "\n"));
+            match self.declaration(text, prefix) {
+                Some(declaration) => {
+                    declared.push_str(&declaration);
+                    declared.push_str(end);
+                }
+                None => declared.push_str(line),
+            }
+        }
+        declared
+    }
+
+    /// The declaration of a static string item `line` defines, if it is one.
+    fn declaration(&mut self, line: &str, prefix: &str) -> Option<String> {
+        let (visibility, rest) = match line.strip_prefix("pub static ") {
+            Some(rest) => ("pub ", rest),
+            None => ("", line.strip_prefix("static ")?),
+        };
+        let (name, rest) = rest.split_once(": StaticStr<")?;
+        let (length, value) = rest.split_once("> = StaticStr::")?;
+        let value = value.strip_suffix(';')?;
+        let identifier = name.starts_with(['S', 'P'])
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+        if !identifier || length.parse::<usize>().is_err() {
+            return None;
+        }
+        let definition = format!("StaticStr<{length}> = StaticStr::{value}");
+        let symbol = format!(
+            "{prefix}{:016x}{:016x}",
+            fnv(0xcbf2_9ce4_8422_2325, definition.as_bytes()),
+            fnv(0x6c62_272e_07bb_0142, definition.as_bytes())
+        );
+        // Two literals with one symbol would be one string: such a literal
+        // keeps its own definition.
+        match self.definitions.entry(symbol.clone()) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(definition);
+            }
+            std::collections::btree_map::Entry::Occupied(slot) if *slot.get() == definition => {}
+            std::collections::btree_map::Entry::Occupied(_) => return None,
+        }
+        Some(format!(
+            "unsafe extern \"Rust\" {{ #[link_name = \"{symbol}\"] {visibility}safe static {name}: StaticStr<{length}>; }}"
+        ))
+    }
+
+    /// The names and sources of the crates defining the strings, named from
+    /// `prefix`: each symbol in the crate its hash picks.
+    fn crates(&self, prefix: &str) -> Vec<(String, String)> {
+        let count = self.definitions.len().div_ceil(SHARED_STRINGS_PER_CRATE);
+        let mut sources = (0..count)
+            .map(|index| {
+                (
+                    format!("{prefix}_{index}"),
+                    "#![no_std]\nextern crate nativeboat_native;\nuse ::nativeboat_native::string::StaticStr;\n"
+                        .to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (index, (symbol, definition)) in self.definitions.iter().enumerate() {
+            let shard = fnv(0xcbf2_9ce4_8422_2325, symbol.as_bytes()) as usize % count;
+            sources[shard].1.push_str(&format!(
+                "#[unsafe(export_name = \"{symbol}\")]\npub static S{index}: {definition};\n"
+            ));
+        }
+        sources
+    }
+}
+
+/// A crate defining shared strings.
+#[derive(Debug, Clone)]
+struct StringLibrary {
+    crate_name: String,
+    path: PathBuf,
+    fingerprint: u64,
+}
+
+/// Compiles the crates of a graph's shared strings, concurrently, into the
+/// folder of the graph's linked crates.
+fn compile_shared_strings(
+    rustc: &Toolchain,
+    cache: &Path,
+    staging: &Path,
+    cache_inputs: &GeneratedCacheInputs<'_>,
+    linked: &Path,
+    crates: &[(String, String)],
+) -> Result<Vec<StringLibrary>, String> {
+    let order = (0..crates.len()).collect::<Vec<_>>();
+    let independent = vec![std::collections::BTreeSet::new(); crates.len()];
+    run_dependency_jobs(
+        &order,
+        &independent,
+        generated_compile_jobs(),
+        false,
+        |index, _: &[Option<StringLibrary>]| {
+            let (crate_name, source) = &crates[index];
+            let fingerprint =
+                generated_rlib_fingerprint(cache_inputs.toolchain_key, crate_name, source, &[]);
+            let (path, cache_hit) = compile_generated_rlib_cached(
+                rustc,
+                cache,
+                staging,
+                cache_inputs.dependencies,
+                GeneratedRlib {
+                    externs: &[],
+                    crate_name,
+                    source_name: &format!("{crate_name}.rs"),
+                    source,
+                    fingerprint,
+                    application: false,
+                },
+            )?;
+            eprintln!(
+                "nativeboat: {crate_name} ({})",
+                if cache_hit { "cache hit" } else { "compiled" }
+            );
+            link_dependency(linked, &path)?;
+            Ok(StringLibrary {
+                crate_name: crate_name.clone(),
+                path,
+                fingerprint,
+            })
+        },
+    )
 }
 
 /// Qualifies a unit's references into units of other chunks (`m<id>(` and
