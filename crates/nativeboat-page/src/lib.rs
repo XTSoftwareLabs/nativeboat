@@ -73,8 +73,22 @@ struct Rendered {
     styles: Rc<Styles>,
     /// The layout viewport laid out in.
     viewport: (f32, f32),
-    layout: LayoutResult,
+    layout: Rc<LayoutResult>,
     scene: Rc<Scene>,
+}
+
+/// A document version laid out: the version, its styles, the viewport and
+/// the layout.
+type Layout = (u64, Rc<Styles>, (f32, f32), Rc<LayoutResult>);
+
+/// A layout of the document, which geometry that needs no scene, such as
+/// an element's client size, reads without painting it.
+struct LaidOut {
+    /// The document version laid out, as in [`Rendered`].
+    version: u64,
+    styles: Rc<Styles>,
+    viewport: (f32, f32),
+    layout: Rc<LayoutResult>,
 }
 
 /// The rules of the current style sheets indexed for their media, kept
@@ -202,6 +216,7 @@ pub struct DocumentPage {
     base: Cell<Option<nativeboat_css::Color>>,
     styled: RefCell<Option<Rc<Styled>>>,
     rendered: RefCell<Option<Rc<Rendered>>>,
+    laid_out: RefCell<Option<LaidOut>>,
     /// The last layout's tree, whose unchanged parts the next one reuses.
     layout_cache: RefCell<LayoutCache>,
     /// The content box size of each query container in the last layout,
@@ -325,6 +340,7 @@ impl DocumentPage {
             base: Cell::new(None),
             styled: RefCell::new(None),
             rendered: RefCell::new(None),
+            laid_out: RefCell::new(None),
             layout_cache: RefCell::default(),
             container_sizes: RefCell::new(BTreeMap::new()),
             containers_stale: Cell::new(false),
@@ -782,6 +798,7 @@ impl DocumentPage {
     pub fn set_document(&self, document: Rc<RefCell<Dom>>) {
         *self.document.borrow_mut() = Some(document);
         self.rendered.borrow_mut().take();
+        self.laid_out.borrow_mut().take();
         self.parsed.borrow_mut().take();
         self.inserted.borrow_mut().clear();
         self.view_version
@@ -1229,14 +1246,10 @@ impl DocumentPage {
     }
 
     fn used_box(&self, node: NodeId, style: &ComputedStyle) -> Option<UsedBox> {
-        let rendered = self.rendered()?;
+        let layout = self.laid_out()?;
         let document = self.document.borrow().clone()?;
         let dom = document.borrow();
-        rendered
-            .layout
-            .boxes
-            .get(&node)?
-            .used_box(&dom, node, style)
+        layout.boxes.get(&node)?.used_box(&dom, node, style)
     }
 
     /// The content box of a rendered `<iframe>` in window coordinates,
@@ -1266,56 +1279,56 @@ impl DocumentPage {
         self.in_own_document(|| self.rendered_here())
     }
 
-    fn rendered_here(&self) -> Option<Rc<Rendered>> {
+    /// The document's layout, styled and laid out as needed but without
+    /// painting the scene, which geometry such as client sizes needs not.
+    fn laid_out(&self) -> Option<Rc<LayoutResult>> {
+        self.in_own_document(|| self.laid_out_here())
+            .map(|(_, _, _, layout)| layout)
+    }
+
+    /// The document version, styles, viewport and layout, laid out again
+    /// only when one of the first three changed.
+    fn laid_out_here(&self) -> Option<Layout> {
         let (styled, styles) = self.presented()?;
         let document = self.document.borrow().clone()?;
-        let highlighted = {
-            let dom = document.borrow();
-            (dom.selection(), dom.focused(), self.spelling_version.get())
-        };
         let viewport = self.layout_viewport();
-        let current = self.rendered.borrow().as_ref().map(|rendered| {
-            (
-                rendered.version == styled.version
-                    && Rc::ptr_eq(&rendered.styles, &styles)
-                    && rendered.viewport == viewport,
-                rendered.highlighted == highlighted,
-            )
-        });
-        if current == Some((true, true)) {
-            return self.rendered.borrow().clone();
+        if let Some(laid_out) = self.laid_out.borrow().as_ref().filter(|laid_out| {
+            laid_out.version == styled.version
+                && Rc::ptr_eq(&laid_out.styles, &styles)
+                && laid_out.viewport == viewport
+        }) {
+            return Some((
+                laid_out.version,
+                laid_out.styles.clone(),
+                viewport,
+                laid_out.layout.clone(),
+            ));
         }
         let dom = document.borrow();
         let parsed = self.parsed.borrow();
-        let sheets = sheet_refs(&parsed.as_ref().expect("stylesheets were parsed").sheets);
-        let previous = self.rendered.borrow_mut().take();
-        let layout = match (current, previous) {
-            // Only the selection or the focus moved: the layout stands.
-            (Some((true, false)), Some(previous)) => Rc::unwrap_or_clone(previous).layout,
-            _ => {
-                let image_size = |url: &str| self.image_size_of(url);
-                let started = nativeboat_native::platform::now();
-                let mut cache = self.layout_cache.borrow_mut();
-                let layout = layout_cached(
-                    &dom,
-                    &styles,
-                    &LayoutOptions {
-                        viewport,
-                        measurer: self.measurer.as_ref(),
-                        image_size: &image_size,
-                    },
-                    &mut cache,
-                );
-                nativeboat_native::platform::trace_layout(|| {
-                    alloc::format!(
-                        "layout {:.2} ms, {} boxes, {} reused",
-                        nativeboat_native::platform::now() - started,
-                        layout.boxes.len(),
-                        cache.reused()
-                    )
-                });
-                layout
-            }
+        let layout = {
+            let image_size = |url: &str| self.image_size_of(url);
+            let started = nativeboat_native::platform::now();
+            let mut cache = self.layout_cache.borrow_mut();
+            let layout = layout_cached(
+                &dom,
+                &styles,
+                &LayoutOptions {
+                    viewport,
+                    measurer: self.measurer.as_ref(),
+                    image_size: &image_size,
+                },
+                &mut cache,
+            );
+            nativeboat_native::platform::trace_layout(|| {
+                alloc::format!(
+                    "layout {:.2} ms, {} boxes, {} reused",
+                    nativeboat_native::platform::now() - started,
+                    layout.boxes.len(),
+                    cache.reused()
+                )
+            });
+            Rc::new(layout)
         };
         // Container query units resolve against the containers' laid-out
         // sizes: when those moved, styles and layout run once more.
@@ -1336,13 +1349,42 @@ impl DocumentPage {
                     self.containers_stale.set(true);
                     drop(parsed);
                     drop(dom);
-                    let again = self.rendered();
+                    let again = self.laid_out_here();
                     self.container_retry.set(false);
                     return again;
                 }
             }
             self.container_retry.set(false);
         }
+        *self.laid_out.borrow_mut() = Some(LaidOut {
+            version: styled.version,
+            styles: styles.clone(),
+            viewport,
+            layout: layout.clone(),
+        });
+        Some((styled.version, styles, viewport, layout))
+    }
+
+    fn rendered_here(&self) -> Option<Rc<Rendered>> {
+        let (version, styles, viewport, layout) = self.laid_out_here()?;
+        let document = self.document.borrow().clone()?;
+        let highlighted = {
+            let dom = document.borrow();
+            (dom.selection(), dom.focused(), self.spelling_version.get())
+        };
+        let current = self.rendered.borrow().as_ref().is_some_and(|rendered| {
+            rendered.version == version
+                && Rc::ptr_eq(&rendered.styles, &styles)
+                && Rc::ptr_eq(&rendered.layout, &layout)
+                && rendered.viewport == viewport
+                && rendered.highlighted == highlighted
+        });
+        if current {
+            return self.rendered.borrow().clone();
+        }
+        let dom = document.borrow();
+        let parsed = self.parsed.borrow();
+        let sheets = sheet_refs(&parsed.as_ref().expect("stylesheets were parsed").sheets);
         let started = nativeboat_native::platform::now();
         // The selection and caret paint over the text they cover.
         let mut highlight = Highlight::new(&dom, &styles, &sheets, self.measurer.as_ref());
@@ -1360,7 +1402,7 @@ impl DocumentPage {
             )
         });
         let rendered = Rc::new(Rendered {
-            version: styled.version,
+            version,
             highlighted,
             styles,
             viewport,
@@ -2216,8 +2258,8 @@ impl Page for DocumentPage {
     }
     fn client(&self, node: NodeId) -> Option<Rect> {
         let document = self.document.borrow().clone()?;
-        let rendered = self.rendered()?;
-        let geometry = rendered.layout.boxes.get(&node)?;
+        let layout = self.laid_out()?;
+        let geometry = layout.boxes.get(&node)?;
         // The root element's client area is the layout viewport (CSSOM
         // View): the viewport less the window's scrollbars.
         let (width, height) = if document.borrow().document_element() == Some(node) {
@@ -2238,15 +2280,12 @@ impl Page for DocumentPage {
     }
     fn scroll_size(&self, node: NodeId) -> Option<(f32, f32)> {
         let document = self.document.borrow().clone()?;
-        let rendered = self.rendered()?;
+        let layout = self.laid_out()?;
         if document.borrow().document_element() == Some(node) {
             let (width, height) = self.layout_viewport();
-            return Some((
-                rendered.layout.width.max(width),
-                rendered.layout.height.max(height),
-            ));
+            return Some((layout.width.max(width), layout.height.max(height)));
         }
-        let geometry = rendered.layout.boxes.get(&node)?;
+        let geometry = layout.boxes.get(&node)?;
         Some((geometry.content_width, geometry.content_height))
     }
     fn computed_style(&self, node: NodeId) -> Vec<(String, String)> {
