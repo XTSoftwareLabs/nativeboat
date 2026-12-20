@@ -655,17 +655,9 @@ fn find_through(start: &Object, key: &Key) -> Found {
 }
 
 /// `base[name]` for a name compiled into the program that is not an array
-/// index: its key needs neither allocating nor interning.
-pub fn get_static(
-    realm: &mut Realm,
-    base: &Value,
-    name: &'static crate::string::StaticHeader,
-) -> Completion {
-    get_static_at(realm, base, name, name.lookup())
-}
-
-/// [`get_static`] at one place in the program, which remembers where it
-/// last found the property in `cache`.
+/// index, whose key needs neither allocating nor interning, at one place in
+/// the program, which remembers where it last found the property in
+/// `cache`.
 pub fn get_static_at(
     realm: &mut Realm,
     base: &Value,

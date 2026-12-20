@@ -124,17 +124,23 @@ fn parts(
 
 /// `GetMethod(handler, name)`: the trap, or `None` when it is undefined or
 /// null.
-/// A trap's name as a static string, whose lookups the handler's shape
-/// caches: proxies run a trap lookup on every property access.
+/// A trap's name as a static string, with a cache of where its lookups
+/// found it: proxies run a trap lookup on every property access.
 macro_rules! trap_name {
     ($text:literal) => {{
         static TEXT: crate::string::StaticStr<{ $text.len() }> =
             crate::string::StaticStr::new($text);
-        &TEXT.header
+        static CACHE: crate::string::LookupCache = crate::string::LookupCache::new();
+        (&TEXT.header, &CACHE)
     }};
 }
 
-fn trap_header(name: &str) -> Option<&'static crate::string::StaticHeader> {
+type TrapName = (
+    &'static crate::string::StaticHeader,
+    &'static crate::string::LookupCache,
+);
+
+fn trap_header(name: &str) -> Option<TrapName> {
     Some(match name {
         "get" => trap_name!("get"),
         "set" => trap_name!("set"),
@@ -154,7 +160,7 @@ fn trap_header(name: &str) -> Option<&'static crate::string::StaticHeader> {
 fn trap(realm: &mut Realm, handler: &Object, name: &str) -> Result<Option<Value>, Thrown> {
     let handler_value = Value::Object(handler.clone());
     let trap = match trap_header(name) {
-        Some(header) => ops::get_static(realm, &handler_value, header)?,
+        Some((header, cache)) => ops::get_static_at(realm, &handler_value, header, cache)?,
         None => ops::get(realm, &handler_value, &Key::name(name))?,
     };
     match trap {

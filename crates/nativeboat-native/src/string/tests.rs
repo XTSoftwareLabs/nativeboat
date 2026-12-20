@@ -85,6 +85,11 @@ fn static_strings_are_shared_without_counting() {
     assert_eq!(LONE.header.str().units(), [0xd800, 0x61]);
     assert_eq!(ASCII.header.key(), crate::Key::name("pos"));
     assert!(matches!(ASCII.header.value(), crate::Value::String(text) if text.len() == 3));
+    // A program has hundreds of thousands: each is its header and units.
+    assert_eq!(
+        core::mem::size_of::<StaticStr<20>>(),
+        core::mem::size_of::<StaticHeader>() + 40
+    );
     // Handles neither count nor free the static header.
     let handle = LONG.header.str();
     let copies: Vec<JsStr> = (0..3).map(|_| handle.clone()).collect();
