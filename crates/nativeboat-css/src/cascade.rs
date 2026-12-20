@@ -186,10 +186,17 @@ impl<'a> Buckets<'a> {
         list.push(position);
     }
 
-    /// The selectors an element may match, in cascade order.
+    /// The selectors an element may match, in cascade order: the lists of
+    /// its type, id and classes and of selectors without any, merged. Each
+    /// list is in cascade order already, as selectors are added in order.
     fn candidates<E: Element>(&self, element: &E) -> Vec<usize> {
-        let mut found = self.any.clone();
-        let mut add = |list: Option<&Vec<usize>>| found.extend(list.into_iter().flatten());
+        let mut lists: Vec<&[usize]> = Vec::new();
+        let mut add = |list: Option<&Vec<usize>>| {
+            if let Some(list) = list.filter(|list| !list.is_empty()) {
+                lists.push(list);
+            }
+        };
+        add(Some(&self.any));
         // Type selectors ignore case, as SVG's `clipPath` shows; most names
         // are lowercase already.
         let name = element.local_name();
@@ -209,9 +216,35 @@ impl<'a> Buckets<'a> {
         {
             add(self.classes.get(class));
         }
-        found.sort_unstable();
-        found.dedup();
-        found
+        match lists[..] {
+            [] => Vec::new(),
+            [list] => list.to_vec(),
+            _ => merge_sorted(&lists),
+        }
+    }
+}
+
+/// The union of ascending lists, ascending and without repeats: the lists
+/// are few, so each step takes the least of their heads.
+fn merge_sorted(lists: &[&[usize]]) -> Vec<usize> {
+    let mut merged = Vec::with_capacity(lists.iter().map(|list| list.len()).sum());
+    let mut heads = vec![0; lists.len()];
+    loop {
+        let least = lists
+            .iter()
+            .zip(&heads)
+            .filter_map(|(list, head)| list.get(*head))
+            .min()
+            .copied();
+        let Some(least) = least else {
+            return merged;
+        };
+        merged.push(least);
+        for (list, head) in lists.iter().zip(&mut heads) {
+            if list.get(*head) == Some(&least) {
+                *head += 1;
+            }
+        }
     }
 }
 
