@@ -349,12 +349,10 @@ impl Mix {
 fn element_state(dom: &Dom, node: NodeId) -> u64 {
     use nativeboat_css::selector::Element;
     let element = ElementRef::new(dom, node);
-    let hash = dom.attribute_list(node).iter().fold(
-        Mix::new()
-            .text(element.local_name())
-            .word(namespace_code(dom, node)),
-        |hash, (name, value)| hash.text(name).text(value),
-    );
+    let hash = Mix::new()
+        .text(element.local_name())
+        .word(namespace_code(dom, node))
+        .word(dom.attributes_hash(node));
     // A cell's padding hint comes from its table's attribute.
     let hash = match element.local_name() {
         "td" | "th" => hash.text(cell_padding(dom, node).unwrap_or("")),

@@ -6,6 +6,42 @@ fn by_id(dom: &Dom, id: &str) -> NodeId {
 }
 
 #[test]
+fn attribute_hashes_follow_the_attributes() {
+    let parse = |html: &str| Dom::from_document(&nativeboat_html::parse_document(html));
+    let html = "<p id=a class=x title=t></p><p id=b class=x title=t></p><p id=c data-long=valuevaluevalue></p>text";
+    let mut dom = parse(html);
+    let (a, b, c) = (by_id(&dom, "a"), by_id(&dom, "b"), by_id(&dom, "c"));
+    let first = dom.attributes_hash(a);
+    // Kept, and equal to a recomputation's.
+    assert_eq!(dom.attributes_hash(a), first);
+    assert_eq!(parse(html).attributes_hash(a), first);
+    assert_ne!(dom.attributes_hash(b), first);
+    dom.set_attribute(b, "id", "a").unwrap();
+    assert_eq!(dom.attributes_hash(b), first);
+    // Each change makes another.
+    dom.set_attribute(a, "title", "u").unwrap();
+    assert_ne!(dom.attributes_hash(a), first);
+    dom.set_attribute(a, "title", "t").unwrap();
+    assert_eq!(dom.attributes_hash(a), first);
+    dom.remove_attribute(a, "title");
+    assert_ne!(dom.attributes_hash(a), first);
+    // Names and values do not run together.
+    dom.set_attribute(c, "ab", "").unwrap();
+    let joined = dom.attributes_hash(c);
+    dom.remove_attribute(c, "ab");
+    dom.set_attribute(c, "a", "b").unwrap();
+    assert_ne!(dom.attributes_hash(c), joined);
+    // Text has none.
+    let text = dom.last_child(dom.html_child("body").unwrap()).unwrap();
+    assert_eq!(dom.attributes_hash(text), 0);
+    // Elements equal whatever their caches hold.
+    dom.set_attribute(c, "z", "1").unwrap();
+    let copy = dom.clone();
+    let _ = dom.attributes_hash(c);
+    assert_eq!(dom.kind(c), copy.kind(c));
+}
+
+#[test]
 fn namespaces() {
     for namespace in [Namespace::Html, Namespace::Svg, Namespace::MathMl] {
         assert_eq!(Namespace::from_uri(namespace.uri()), namespace);
