@@ -462,6 +462,71 @@ fn subject_relational_selectors_have_has_in_the_subject() {
     assert!(!subject(".row .item"));
 }
 
+/// Each feature compounds test of ancestors names the subject keys of the
+/// selectors that test it: the class, id, type or attribute their subjects
+/// require, or nothing.
+#[test]
+fn cares_name_the_subjects_whose_selectors_test_each_ancestor_feature() {
+    let mut relations = Relations::default();
+    for selector in [
+        ".dark .x.y",
+        "#main b",
+        "[dir] [data-k]",
+        ".menu:focus-within :is(.open .item)",
+        "p:lang(en)",
+        ".wide *",
+        ".host ::slotted(i)",
+        "*.lit > *",
+        "#a:empty #z",
+        ":not(.off) span",
+    ] {
+        for selector in SelectorList::parse(selector).unwrap().0 {
+            relations.add(&selector);
+        }
+    }
+    let cares = &relations.cares;
+    let keys = |found: Option<&alloc::collections::BTreeSet<u32>>| -> Vec<&str> {
+        found
+            .into_iter()
+            .flatten()
+            .map(|key| cares.keys[*key as usize].as_str())
+            .collect()
+    };
+    assert_eq!(keys(cares.classes.get("dark")), [".x"]);
+    assert_eq!(keys(Some(&cares.ids)), ["b", "#z"]);
+    assert_eq!(keys(cares.attributes.get("dir")), ["[data-k]"]);
+    assert_eq!(keys(cares.classes.get("open")), [""]);
+    assert_eq!(keys(cares.classes.get("menu")), [""]);
+    assert_eq!(keys(cares.states.get(&state::FOCUS_WITHIN)), [""]);
+    assert_eq!(keys(cares.attributes.get("lang")), ["p"]);
+    assert_eq!(keys(cares.attributes.get("xml:lang")), ["p"]);
+    assert_eq!(keys(cares.classes.get("wide")), [""]);
+    assert_eq!(keys(cares.classes.get("host")), [""]);
+    assert_eq!(keys(cares.classes.get("lit")), [""]);
+    assert_eq!(keys(Some(&cares.empty)), ["#z"]);
+    assert_eq!(keys(cares.classes.get("off")), ["span"]);
+    // Whether an element holds one of the keys.
+    let all = |names: &[&str]| -> alloc::collections::BTreeSet<u32> {
+        names
+            .iter()
+            .map(|name| cares.keys.iter().position(|key| key == name).unwrap() as u32)
+            .collect()
+    };
+    let none = |_: &str| false;
+    assert!(cares.holds(&all(&[".x"]), "div", None, &["x"], &none));
+    assert!(!cares.holds(&all(&[".x"]), "div", None, &["y"], &none));
+    assert!(cares.holds(&all(&["#z"]), "div", Some("z"), &[], &none));
+    assert!(cares.holds(&all(&["b"]), "B", None, &[], &none));
+    assert!(!cares.holds(&all(&["b", "#z"]), "i", Some("y"), &[], &none));
+    assert!(
+        cares.holds(&all(&["[data-k]"]), "i", None, &[], &|name| name
+            == "data-k")
+    );
+    assert!(cares.holds(&all(&[""]), "i", None, &[], &none));
+    assert!(cares.holds(&[99].into(), "i", None, &[], &none));
+    assert!(!cares.holds(&Default::default(), "i", None, &[], &none));
+}
+
 #[test]
 fn relations_name_what_compounds_left_of_combinators_test() {
     fn names(set: &alloc::collections::BTreeSet<String>) -> Vec<&str> {
