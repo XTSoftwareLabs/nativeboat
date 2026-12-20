@@ -280,7 +280,7 @@ pub struct Styles {
     stats: [u32; 4],
     /// A hash of each element's flat-tree subtree, as [`flat_subtree_states`]
     /// gives it.
-    flat_subtrees: HashMap<NodeId, u64>,
+    flat_subtrees: NodeMap<u64>,
     /// The elements that `<use>` elements show, with their ancestors.
     use_paths: HashSet<NodeId>,
     /// The elements whose styles were changed after they were computed,
@@ -348,8 +348,8 @@ fn element_state(dom: &Dom, node: NodeId) -> u64 {
 
 /// A hash of the selector inputs of each element's subtree: its own state
 /// and its child elements' subtrees, in order.
-fn subtree_states(dom: &Dom, root: NodeId) -> HashMap<NodeId, u64> {
-    let mut states = HashMap::new();
+fn subtree_states(dom: &Dom, root: NodeId, own: &SelectorState) -> NodeMap<u64> {
+    let mut states = NodeMap::default();
     // Parents come before their children, so the reverse order has every
     // child before its parent.
     let mut order = Vec::new();
@@ -365,7 +365,7 @@ fn subtree_states(dom: &Dom, root: NodeId) -> HashMap<NodeId, u64> {
         }
     }
     for node in order.into_iter().rev() {
-        let mut hash = Fnv::new().word(element_state(dom, node));
+        let mut hash = Fnv::new().word(own.of(dom, node));
         let mut child = dom.first_child(node);
         while let Some(current) = child {
             if let Some(state) = states.get(&current) {
@@ -442,7 +442,7 @@ fn copy_entry<V: Clone>(from: &NodeMap<V>, to: &mut NodeMap<V>, key: NodeId) {
 /// `:has()` tests: its own state and its child elements' subtrees, in
 /// order. An element with the same subtree, context and style as last time
 /// has descendants with the same styles.
-fn flat_subtree_states(dom: &Dom, root: NodeId) -> HashMap<NodeId, u64> {
+fn flat_subtree_states(dom: &Dom, root: NodeId, own: &SelectorState) -> NodeMap<u64> {
     let shadows = dom.has_shadow_roots();
     let children_of = |node: NodeId| {
         let mut children = dom.flat_child_elements(node);
@@ -455,8 +455,8 @@ fn flat_subtree_states(dom: &Dom, root: NodeId) -> HashMap<NodeId, u64> {
         }
         children
     };
-    let mut states: HashMap<NodeId, u64> = HashMap::new();
-    let mut children: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    let mut states: NodeMap<u64> = NodeMap::default();
+    let mut children: NodeMap<Vec<NodeId>> = NodeMap::default();
     // Children before their parents; a host's child is a slot's as well.
     let mut stack = vec![root];
     while let Some(&node) = stack.last() {
@@ -464,7 +464,10 @@ fn flat_subtree_states(dom: &Dom, root: NodeId) -> HashMap<NodeId, u64> {
             stack.pop();
             continue;
         }
-        let known = children.entry(node).or_insert_with(|| children_of(node));
+        if !children.contains_key(&node) {
+            children.insert(node, children_of(node));
+        }
+        let known = children.get(&node).expect("inserted above");
         let waiting: Vec<NodeId> = known
             .iter()
             .copied()
@@ -476,8 +479,9 @@ fn flat_subtree_states(dom: &Dom, root: NodeId) -> HashMap<NodeId, u64> {
         }
         let hash = known
             .iter()
-            .fold(Fnv::new().word(element_state(dom, node)), |hash, child| {
-                hash.word(u64::from(child.0)).word(states[child])
+            .fold(Fnv::new().word(own.of(dom, node)), |hash, child| {
+                hash.word(u64::from(child.0))
+                    .word(*states.get(child).expect("children come first"))
             });
         states.insert(node, hash.0);
         stack.pop();
@@ -712,7 +716,7 @@ fn places(dom: &Dom, children: &[NodeId], relations: &Relations) -> Vec<u64> {
 /// The selector inputs of the whole document and its shadow trees, with
 /// element order and parents, which sibling and relational selectors depend
 /// on.
-fn selector_state(dom: &Dom) -> u64 {
+fn selector_state(dom: &Dom) -> SelectorState {
     let elements = if dom.has_shadow_roots() {
         let mut nodes = dom.shadow_including_descendants(dom.document());
         nodes.retain(|node| dom.is_element(*node));
@@ -720,17 +724,42 @@ fn selector_state(dom: &Dom) -> u64 {
     } else {
         dom.get_elements_by_tag_name(dom.document(), "*")
     };
-    elements
+    let mut states = NodeMap::default();
+    let hash = elements
         .into_iter()
         .fold(Fnv::new(), |hash, node| {
+            let own = element_state(dom, node);
+            states.insert(node, own);
             hash.word(u64::from(node.0))
                 .word(
                     dom.parent_or_host(node)
                         .map_or(u64::MAX, |parent| u64::from(parent.0)),
                 )
-                .word(element_state(dom, node))
+                .word(own)
         })
-        .0
+        .0;
+    SelectorState {
+        hash,
+        elements: states,
+    }
+}
+
+/// What selectors read of a document, as [`Styles::selector_state_of`]
+/// gives it: a hash of its elements, their places and their states, and
+/// each element's own state, which a restyle reads of every element again.
+pub struct SelectorState {
+    hash: u64,
+    elements: NodeMap<u64>,
+}
+
+impl SelectorState {
+    /// An element's [`element_state`], as the document was hashed.
+    fn of(&self, dom: &Dom, node: NodeId) -> u64 {
+        self.elements
+            .get(&node)
+            .copied()
+            .unwrap_or_else(|| element_state(dom, node))
+    }
 }
 
 /// What selectors test of the place of each element a slot shows among
@@ -874,10 +903,15 @@ impl Styles {
     /// nothing a selector or style reads has changed since, as when only
     /// text changed. `state` is the document's selector state, as
     /// [`Styles::selector_state_of`] gives it.
-    pub fn reusable(&self, dom: &Dom, state: u64, environment: &StyleEnvironment) -> bool {
+    pub fn reusable(
+        &self,
+        dom: &Dom,
+        state: &SelectorState,
+        environment: &StyleEnvironment,
+    ) -> bool {
         self.source_environment == *environment
             && dom.document_element().is_some()
-            && self.selector_state == Some(state)
+            && self.selector_state == Some(state.hash)
     }
 
     /// These styles for the rules of `rules`, which follow from the rules
@@ -948,7 +982,7 @@ impl Styles {
     /// A hash of what selectors read of a document: the elements, their
     /// places and their states. A caller that restyles after asking
     /// whether styles still hold computes it once for both.
-    pub fn selector_state_of(dom: &Dom) -> u64 {
+    pub fn selector_state_of(dom: &Dom) -> SelectorState {
         selector_state(dom)
     }
 
@@ -960,7 +994,7 @@ impl Styles {
         rules: &RuleMap<'_>,
         environment: &StyleEnvironment,
         previous: Option<&Styles>,
-        state: Option<u64>,
+        state: Option<&SelectorState>,
     ) -> Styles {
         Self::compute_from(dom, &[], Some(rules), environment, previous, None, state)
     }
@@ -975,7 +1009,7 @@ impl Styles {
         environment: &StyleEnvironment,
         previous: Option<&Styles>,
         containers: &dyn Fn(NodeId) -> Option<(f32, f32)>,
-        state: Option<u64>,
+        state: Option<&SelectorState>,
     ) -> Styles {
         Self::compute_from(
             dom,
@@ -995,7 +1029,7 @@ impl Styles {
         environment: &StyleEnvironment,
         previous: Option<&Styles>,
         containers: Option<&dyn Fn(NodeId) -> Option<(f32, f32)>>,
-        state: Option<u64>,
+        state: Option<&SelectorState>,
     ) -> Styles {
         let mut styles = Styles {
             environment: *environment,
@@ -1005,7 +1039,15 @@ impl Styles {
         let Some(root) = dom.document_element() else {
             return styles;
         };
-        let state = state.unwrap_or_else(|| selector_state(dom));
+        let computed;
+        let selected = match state {
+            Some(state) => state,
+            None => {
+                computed = selector_state(dom);
+                &computed
+            }
+        };
+        let state = selected.hash;
         // Previous results hold for the same sheets, which the caller
         // checks, and the same environment.
         let previous = previous.filter(|previous| previous.source_environment == *environment);
@@ -1031,7 +1073,7 @@ impl Styles {
         }
         let containers = containers.unwrap_or(&|_| None);
         styles.selector_state = Some(state);
-        styles.flat_subtrees = flat_subtree_states(dom, root);
+        styles.flat_subtrees = flat_subtree_states(dom, root, selected);
         let built;
         let rules = match indexed {
             Some(rules) => rules,
@@ -1056,9 +1098,9 @@ impl Styles {
         // whose context and parent subtree are unchanged matches the same of
         // those rules.
         let subtrees = if relational {
-            subtree_states(dom, root)
+            subtree_states(dom, root, selected)
         } else {
-            HashMap::new()
+            NodeMap::default()
         };
         let (targets, paths) = shown_by_use(dom);
         let mut environment = *environment;
@@ -1086,7 +1128,7 @@ impl Styles {
             false,
             Fnv::new()
                 .word(u64::from(root.0))
-                .word(element_state(dom, root))
+                .word(selected.of(dom, root))
                 .0,
             Fnv::new().word(u64::from(root.0)).word(root_related).0,
             false,
@@ -1094,7 +1136,7 @@ impl Styles {
             Keyed {
                 context: Fnv::new()
                     .word(u64::from(root.0))
-                    .word(element_state(dom, root))
+                    .word(selected.of(dom, root))
                     .0,
                 lineage: Fnv::new().word(u64::from(root.0)).0,
                 related: root_related,
@@ -1556,7 +1598,7 @@ impl Styles {
                 let within = within.word(u64::from(child.0)).word(place);
                 let keyed_within = keyed_within.word(u64::from(child.0)).word(place);
                 if rendered || paths.contains(&child) {
-                    let own = element_state(dom, child);
+                    let own = selected.of(dom, child);
                     let related = related_state(dom, child, &relations.ancestors);
                     let context = within.word(own).0;
                     let lineage = within.word(related).0;

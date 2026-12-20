@@ -33,7 +33,7 @@ pub mod text;
 pub mod tree;
 
 pub use paint::{Caret, Highlight, Scene, Span, TextQuery, scene, scene_over, scene_with};
-pub use styles::Styles;
+pub use styles::{SelectorState, Styles};
 pub use text::{FontMetrics, TextMeasurer};
 pub use tree::{
     BoxGeometry, LayoutCache, LayoutOptions, LayoutResult, TextRun, VIDEO_FRAME, layout,
