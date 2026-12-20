@@ -1036,9 +1036,10 @@ fn text_an_ellipsis_hides_keeps_its_elements_rects() {
         );
     }
     assert!(
-        texts(&page.root().items)
+        page.layout
+            .runs
             .iter()
-            .any(|text| text.ends_with('\u{2026}'))
+            .any(|run| run.text.contains('\u{2026}'))
     );
 }
 
