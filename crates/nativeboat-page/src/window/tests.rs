@@ -28,7 +28,8 @@ struct Fixture {
     host: nativeboat_native::Object,
 }
 
-const METHODS: [&str; 11] = [
+const METHODS: [&str; 12] = [
+    "animation",
     "pointer",
     "wheel",
     "key",
@@ -736,4 +737,26 @@ fn pages_see_the_window_controls_overlay_before_their_first_frame() {
     let area = nativeboat_native::web::Page::titlebar_area(page.as_ref());
     assert_eq!(area.map(|area| area[3]), Some(34.0));
     drop(window);
+}
+
+#[test]
+fn animation_events_of_frames_rendered_while_the_page_runs_wait_for_it() {
+    let fixture = Fixture::new();
+    fixture.window.page().extend_stylesheets(vec![
+        "@keyframes fade { to { opacity: 0.5 } } main { animation: fade 0s }".to_string(),
+    ]);
+    let kinds = |calls: Vec<String>| -> Vec<String> {
+        calls
+            .into_iter()
+            .filter(|call| call.starts_with("animation "))
+            .map(|call| call.split(' ').nth(2).unwrap_or_default().to_string())
+            .collect()
+    };
+    // As in a nested message loop that renders while a script runs.
+    fixture.window.enter();
+    fixture.window.render();
+    fixture.window.leave();
+    assert!(kinds(fixture.take()).is_empty());
+    fixture.window.render();
+    assert_eq!(kinds(fixture.take()), ["animationstart", "animationend"]);
 }
