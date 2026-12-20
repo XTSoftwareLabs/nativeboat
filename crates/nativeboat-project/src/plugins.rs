@@ -91,6 +91,21 @@ fn relative_paths(value: &serde_json::Value, found: &mut Vec<String>) {
 
 /// The folders below `root` that `patterns` match, in order.
 fn folders(root: &Path, patterns: &[String]) -> Vec<PathBuf> {
+    matched(root, patterns).0
+}
+
+/// The folders below `root` that an including pattern matches and an
+/// excluding one leaves out, in order: packages the application is built
+/// without, as VS Code's product build leaves `extensions/copilot` out.
+/// Their files stay behind too, so the application does not find a
+/// package whose code was not built.
+pub fn excluded(root: &Path, patterns: &[String]) -> Vec<PathBuf> {
+    matched(root, patterns).1
+}
+
+/// The folders an including pattern matches, those no excluding pattern
+/// matches and those one does.
+fn matched(root: &Path, patterns: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let (exclude, include): (Vec<&String>, Vec<&String>) = patterns
         .iter()
         .partition(|pattern| pattern.starts_with('!'));
@@ -107,12 +122,14 @@ fn folders(root: &Path, patterns: &[String]) -> Vec<PathBuf> {
         include
             .iter()
             .any(|pattern| crate::glob::matches(pattern, &segments))
-            && !exclude
-                .iter()
-                .any(|pattern| crate::glob::matches(pattern, &segments))
     });
     folders.sort();
-    folders
+    folders.into_iter().partition(|folder| {
+        let segments = crate::glob::path_segments(folder.strip_prefix(root).unwrap_or(folder));
+        !exclude
+            .iter()
+            .any(|pattern| crate::glob::matches(pattern, &segments))
+    })
 }
 
 /// The entries of the plugin packages `patterns` name under `root`, and a

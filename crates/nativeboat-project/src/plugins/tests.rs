@@ -160,6 +160,36 @@ fn plugin_settings_are_lists_of_globs() {
     assert_eq!(patterns(&serde_json::json!(["a", 1])), None);
 }
 
+/// The packages an excluding pattern leaves out are neither plugins nor,
+/// as `excluded` gives them, files the application ships.
+#[test]
+fn excluded_plugin_folders_are_left_out() {
+    let fixture = Fixture::new(&[
+        ("plugins/git/package.json", r#"{"name": "git"}"#),
+        ("plugins/chat/package.json", r#"{"name": "chat"}"#),
+        ("plugins/tests/package.json", r#"{"name": "tests"}"#),
+        ("other/package.json", r#"{"name": "other"}"#),
+    ]);
+    let root = fixture.root();
+    let patterns = [
+        "plugins/*".to_owned(),
+        "!plugins/chat".to_owned(),
+        "!plugins/t*".to_owned(),
+    ];
+    let named = |folders: Vec<PathBuf>| -> Vec<String> {
+        folders
+            .iter()
+            .map(|folder| crate::relative(root, folder))
+            .collect()
+    };
+    assert_eq!(named(packages(root, &patterns)), ["plugins/git"]);
+    assert_eq!(
+        named(excluded(root, &patterns)),
+        ["plugins/chat", "plugins/tests"]
+    );
+    assert!(excluded(root, &["plugins/*".to_owned()]).is_empty());
+}
+
 #[test]
 fn forked_modules_are_found_by_the_paths_programs_start_them_by() {
     let fixture = Fixture::new(&[
