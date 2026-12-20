@@ -14,7 +14,7 @@ use crate::prelude::*;
 use crate::inline::Symbol;
 use crate::styles::Styles;
 use crate::text::font_of;
-use crate::tree::{BoxGeometry, InlineBoxRect, LayoutResult, TextRun, button_caption};
+use crate::tree::{BoxGeometry, CutText, InlineBoxRect, LayoutResult, TextRun, button_caption};
 use nativeboat_css::types::{
     BackfaceVisibility, BackgroundBox, BackgroundImage, BorderStyle, ClipPath, ColorStop, Display,
     Isolation, LengthPercentageAuto, Overflow, PointerEvents, PositionKind, Px, Radius, Resize,
@@ -1051,6 +1051,8 @@ struct Painter<'a> {
     pseudo_runs: HashMap<NodeId, Vec<(usize, &'a TextRun)>>,
     /// The line parts of inline boxes by container.
     inline_boxes: HashMap<NodeId, Vec<&'a InlineBoxRect>>,
+    /// Text ellipses hide, by container.
+    cut: HashMap<NodeId, Vec<&'a CutText>>,
     /// The element whose background paints the whole canvas.
     canvas: Option<NodeId>,
     canvas_color: Color,
@@ -2417,6 +2419,9 @@ impl Painter<'_> {
         for (index, run) in self.runs.remove(&node).unwrap_or_default() {
             self.text(index, run, node, frame, surface);
         }
+        for text in self.cut.remove(&node).unwrap_or_default() {
+            self.cut_text(text, node, frame);
+        }
         if let Some((_, rect, color)) = self.caret.filter(|(container, ..)| *container == node) {
             surface.items.push(DisplayItem::Caret {
                 rect: frame.local(rect),
@@ -2508,6 +2513,24 @@ impl Painter<'_> {
         .filter(|style| style.display != Display::Contents)
         .map(|style| style.opacity.clamp(0.0, 1.0))
         .product()
+    }
+
+    /// Text an ellipsis hides: the client rects of the elements without
+    /// boxes of their own that hold it reach over it.
+    fn cut_text(&mut self, text: &CutText, container: NodeId, frame: Frame) {
+        let content = frame.region(frame.local(text.rect)).bounds();
+        let boxless = core::iter::successors(Some(text.element), |element| {
+            self.dom.parent_element(*element)
+        })
+        .take_while(|element| *element != container && !self.layout.boxes.contains_key(element));
+        for element in boxless {
+            let rect = self
+                .scene
+                .rects
+                .get(&element)
+                .map_or(content, |rect| union(*rect, content));
+            self.scene.rects.insert(element, rect);
+        }
     }
 
     fn text(
@@ -3564,6 +3587,10 @@ pub fn scene_over(
     for part in &layout.inline_boxes {
         inline_boxes.entry(part.container).or_default().push(part);
     }
+    let mut cut: HashMap<NodeId, Vec<&CutText>> = HashMap::new();
+    for text in &layout.cut {
+        cut.entry(text.container).or_default().push(text);
+    }
     let (bounds, caret) = highlight.map_or_else(Default::default, |highlight| {
         highlight.place(dom, styles, layout)
     });
@@ -3575,6 +3602,7 @@ pub fn scene_over(
         runs,
         pseudo_runs,
         inline_boxes,
+        cut,
         canvas,
         canvas_color,
         viewport_overflow,

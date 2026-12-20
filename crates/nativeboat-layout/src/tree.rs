@@ -216,6 +216,19 @@ pub struct InlineBoxRect {
     pub end: bool,
 }
 
+/// Text an ellipsis hides: it shows no glyphs, but its element's client
+/// rects reach over it, as Chromium lays lines out whole and cuts them
+/// only when painting.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CutText {
+    /// The block container whose inline content holds the text.
+    pub container: NodeId,
+    /// The element the text is in.
+    pub element: NodeId,
+    /// The text's content area, in document coordinates.
+    pub rect: Rect,
+}
+
 /// The laid-out document.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LayoutResult {
@@ -228,6 +241,8 @@ pub struct LayoutResult {
     pub generated: HashMap<NodeId, Vec<GeneratedBox>>,
     /// Text runs in paint order.
     pub runs: Vec<TextRun>,
+    /// The whole text of lines that end in an ellipsis.
+    pub cut: Vec<CutText>,
     /// Width of the document content.
     pub width: f32,
     /// Height of the document content.
@@ -3359,6 +3374,30 @@ fn collect_results(
                 Some((kept, mark)) => (kept.as_slice(), mark.as_ref()),
                 None => (line.fragments.as_slice(), None),
             };
+            if ellipsized.is_some() {
+                for fragment in line
+                    .fragments
+                    .iter()
+                    .filter(|fragment| !fragment.text.is_empty())
+                {
+                    let segment = &content.segments[fragment.segment];
+                    if segment.font.size <= 0.0 {
+                        continue;
+                    }
+                    let metrics = tree.measurer.metrics(&segment.font);
+                    let height = metrics.ascent + metrics.descent;
+                    let above =
+                        crate::text::half_leading(tree.measurer, segment.line_height, height);
+                    let top = y + line.top + line.baseline
+                        - segment.shift
+                        - above_baseline(tree.measurer, &segment.font, segment.line_height);
+                    result.cut.push(CutText {
+                        container,
+                        element: segment.element,
+                        rect: Rect::new(x + fragment.x, top + above, fragment.width, height),
+                    });
+                }
+            }
             inline_boxes(
                 tree,
                 content,
