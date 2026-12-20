@@ -533,10 +533,10 @@ fn descendants_keep_their_matches_unless_an_ancestor_selector_tests_the_change()
     assert!(Rc::ptr_eq(&matched(&first, q), &matched(&second, q)));
     assert!(Rc::ptr_eq(&matched(&first, t), &matched(&second, t)));
     assert!(!Rc::ptr_eq(&matched(&first, s), &matched(&second, s)));
-    // What changed: the class and the focus, not the other paragraph.
+    // What changed: the class and the focus within every element from the
+    // root to the span, one run of five, not the other paragraph.
     let roots = second.context_changes(&dom, &first);
-    assert_eq!(roots[0].0, d, "{roots:?}");
-    assert!(roots.iter().all(|(node, _)| *node != q && *node != t));
+    assert_eq!(roots, [(dom.document_element().unwrap(), 5)]);
     // `dark` is.
     dom.set_attribute(d, "class", "on dark").unwrap();
     let third = Styles::compute_reusing(&dom, &sheets, &environment, Some(&second));
