@@ -419,7 +419,7 @@ fn candidate_forms_follow_caret_scroll_dpi_and_surface_client_coordinates() {
         window.scale = 2.0;
         window.ime.active = true;
         let surface = window.surfaces.get_mut(&0).unwrap();
-        surface.caret = Some(Some(Rect::new(10.0, 20.0, 1.0, 15.0)));
+        surface.input = Some(Rect::new(10.0, 20.0, 1.0, 15.0));
         surface.scroll = (2.0, 3.0);
     });
     mock!(

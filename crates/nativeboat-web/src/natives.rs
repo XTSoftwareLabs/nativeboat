@@ -674,6 +674,22 @@ pub(crate) const DOM: &[(&str, DomOp)] = &[
             None => dom.borrow().focused(),
         }))
     }),
+    ("inputBounds", |dom, args, context| {
+        let bounds = match optional_node(dom, args, 0)? {
+            Some(target) => Some((
+                target,
+                [
+                    number(args, 1, context)? as f32,
+                    number(args, 2, context)? as f32,
+                    number(args, 3, context)? as f32,
+                    number(args, 4, context)? as f32,
+                ],
+            )),
+            None => None,
+        };
+        dom.borrow_mut().set_input_bounds(bounds);
+        Ok(JsValue::undefined())
+    }),
     ("hover", |dom, args, _| {
         let target = optional_node(dom, args, 0)?;
         dom.borrow_mut().set_hovered(target);

@@ -45,7 +45,12 @@ pub use window::{
 /// The document's selection and focused element, which the scene paints,
 /// and how many times the word at the caret was spell checked after typing
 /// paused.
-pub type Highlighted = (Option<[(NodeId, u32); 2]>, Option<NodeId>, u64);
+pub type Highlighted = (
+    Option<[(NodeId, u32); 2]>,
+    Option<NodeId>,
+    u64,
+    Option<(NodeId, [f32; 4])>,
+);
 
 /// What a rendering of a page shows: the page's revision and highlights.
 pub type RenderState = ((u64, u64), Highlighted);
@@ -810,14 +815,14 @@ impl DocumentPage {
     /// and focus it highlights.
     pub fn render_state(&self) -> RenderState {
         let spelling = self.spelling_version.get();
-        let highlighted = self
-            .document
-            .borrow()
-            .as_ref()
-            .map_or((None, None, spelling), |dom| {
-                let dom = dom.borrow();
-                (dom.selection(), dom.focused(), spelling)
-            });
+        let highlighted =
+            self.document
+                .borrow()
+                .as_ref()
+                .map_or((None, None, spelling, None), |dom| {
+                    let dom = dom.borrow();
+                    (dom.selection(), dom.focused(), spelling, dom.input_bounds())
+                });
         (self.revision(), highlighted)
     }
 
@@ -1370,7 +1375,12 @@ impl DocumentPage {
         let document = self.document.borrow().clone()?;
         let highlighted = {
             let dom = document.borrow();
-            (dom.selection(), dom.focused(), self.spelling_version.get())
+            (
+                dom.selection(),
+                dom.focused(),
+                self.spelling_version.get(),
+                dom.input_bounds(),
+            )
         };
         let current = self.rendered.borrow().as_ref().is_some_and(|rendered| {
             rendered.version == version

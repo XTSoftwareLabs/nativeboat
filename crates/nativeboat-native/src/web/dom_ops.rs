@@ -634,6 +634,24 @@ pub(super) const OPERATIONS: &[(&str, DomOp)] = &[
             None => dom.borrow().focused(),
         }))
     }),
+    // Where an element that paints its own text takes text input: the
+    // element and a rectangle from its border box's corner, or nowhere.
+    ("inputBounds", |dom, realm, args| {
+        let bounds = match optional_node(realm, dom, args, 0)? {
+            Some(target) => Some((
+                target,
+                [
+                    number(realm, args, 1)? as f32,
+                    number(realm, args, 2)? as f32,
+                    number(realm, args, 3)? as f32,
+                    number(realm, args, 4)? as f32,
+                ],
+            )),
+            None => None,
+        };
+        dom.borrow_mut().set_input_bounds(bounds);
+        unit()
+    }),
     // Moves the hover to the element now under a still pointer, or off the
     // page.
     ("hover", |dom, realm, args| {

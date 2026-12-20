@@ -47,6 +47,9 @@ pub struct Highlight<'a> {
     pub spans: HashMap<NodeId, Span>,
     /// The caret, while one shows.
     pub caret: Option<Caret>,
+    /// Where the focused element takes text input when it paints its own
+    /// text: the element and a rectangle from its border box's corner.
+    pub input: Option<(NodeId, [f32; 4])>,
     /// The misspelled parts of text nodes, ascending, marked with a wavy
     /// underline.
     pub misspellings: HashMap<NodeId, Vec<(u32, u32)>>,
@@ -75,6 +78,9 @@ impl<'a> Highlight<'a> {
             measurer,
             spans: HashMap::new(),
             caret: None,
+            input: dom
+                .input_bounds()
+                .filter(|(node, _)| dom.focused() == Some(*node)),
             misspellings: HashMap::new(),
         };
         let Some([start, end]) = dom.selection() else {
@@ -186,6 +192,17 @@ impl<'a> Highlight<'a> {
                 .or_else(|| self.empty_line(dom, styles, layout, caret.node))?;
             Some((container, rect, caret.color))
         });
+        // An element that paints its own text shows no caret, but takes
+        // text input where it says.
+        let caret = caret.or_else(|| {
+            let (node, [x, y, width, height]) = self.input?;
+            let rect = layout.boxes.get(&node)?.rect;
+            Some((
+                node,
+                Rect::new(rect.x + x, rect.y + y, width.max(1.0), height),
+                Color::TRANSPARENT,
+            ))
+        });
         (bounds, caret)
     }
 
@@ -261,11 +278,12 @@ fn caret(dom: &Dom, styles: &Styles, (node, offset): (NodeId, u32)) -> Option<Ca
         dom.parent_element(node)?
     };
     let style = styles.get(element)?;
-    let color = style.caret_color.0.unwrap_or(style.color);
-    (!color.is_transparent()).then_some(Caret {
+    // A transparent caret shows nothing but still marks where text input
+    // goes.
+    Some(Caret {
         node,
         offset,
-        color,
+        color: style.caret_color.0.unwrap_or(style.color),
     })
 }
 

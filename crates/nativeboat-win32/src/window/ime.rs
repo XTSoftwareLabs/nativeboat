@@ -144,8 +144,8 @@ pub(super) fn position(window: WindowId) {
         let surface = data
             .surfaces
             .values()
-            .find(|surface| surface.caret.flatten().is_some())?;
-        let rect = surface.caret.flatten()?;
+            .find(|surface| surface.input.is_some())?;
+        let rect = surface.input?;
         Some((data.hwnd, surface.hwnd, data.scale, rect, surface.scroll))
     });
     let Some((root, surface, scale, rect, (x, y))) = geometry else {

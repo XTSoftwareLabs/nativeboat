@@ -76,3 +76,49 @@ fn edit_contexts_take_typing_deleting_and_compositions() {
       eq(typeof TextFormat,'function','TextFormat');eq(new TextFormat().underlineStyle,'none','format defaults');
     "#);
 }
+
+/// The focused element's context tells the page where text input goes, from
+/// the element's corner, so an IME shows its candidates there.
+#[test]
+fn edit_contexts_place_text_input_at_their_selection_bounds() {
+    let mut page = fixture("<div id=e tabindex=0></div><div id=o tabindex=0></div>");
+    // Bounds from the corner of an element's border box.
+    let from = |page: &mut Fixture, id: &str, [x, y, width, height]: [f32; 4]| {
+        let corner = |page: &mut Fixture, side: &str| -> f32 {
+            let script = format!("document.querySelector('#{id}').getBoundingClientRect().{side}");
+            page.eval(&script).parse().unwrap()
+        };
+        let node = page.dom.borrow().focused().unwrap();
+        Some((
+            node,
+            [x - corner(page, "x"), y - corner(page, "y"), width, height],
+        ))
+    };
+    page.check(
+        r#"
+      const e=ids('#e'),context=new EditContext();e.editContext=context;
+      context.updateSelectionBounds(new DOMRect(1,2,3,4));
+    "#,
+    );
+    assert_eq!(page.dom.borrow().input_bounds(), None);
+    page.check(
+        "ids('#e').focus();ids('#e').editContext.updateSelectionBounds(new DOMRect(50,60,0,9));",
+    );
+    let expected = from(&mut page, "e", [50.0, 60.0, 0.0, 9.0]);
+    assert_eq!(page.dom.borrow().input_bounds(), expected);
+    page.check("ids('#e').editContext=null;");
+    assert_eq!(page.dom.borrow().input_bounds(), None);
+    // Attaching to the focused element, and starting a composition, show
+    // the bounds the context has.
+    page.check(
+        r#"
+      const o=ids('#o'),context=new EditContext();context.updateSelectionBounds(new DOMRect(70,80,1,2));
+      o.focus();o.editContext=context;
+    "#,
+    );
+    let expected = from(&mut page, "o", [70.0, 80.0, 1.0, 2.0]);
+    assert_eq!(page.dom.borrow().input_bounds(), expected);
+    page.dom.borrow_mut().set_input_bounds(None);
+    page.check("web.composition('start');web.composition('end','');");
+    assert_eq!(page.dom.borrow().input_bounds(), expected);
+}

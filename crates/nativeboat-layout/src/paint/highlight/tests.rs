@@ -261,14 +261,51 @@ fn carets_show_in_the_focused_editing_host() {
         page.caret(),
         Some("caret 10 0 1 10 rgb(255, 0, 0)".to_owned())
     );
+    // A transparent one shows nothing but marks where input goes.
     page.css.push_str(" div { caret-color: transparent }");
-    assert_eq!(page.caret(), None);
+    assert_eq!(
+        page.caret(),
+        Some("caret 10 0 1 10 rgba(0, 0, 0, 0)".to_owned())
+    );
     // Not outside the host.
     page.css.push_str(" div { caret-color: auto }");
     let plain = page.text("p");
     page.select((plain, 1), (plain, 1));
     assert_eq!(page.caret(), None);
     // Nor without a selection.
+    page.dom.set_selection(None);
+    assert_eq!(page.caret(), None);
+}
+
+#[test]
+fn elements_that_paint_their_own_text_take_input_where_they_say() {
+    let mut page = Page::new(
+        "<div id=e tabindex=0 style='margin: 4px 0 0 20px'>text</div>",
+        "",
+    );
+    let element = page.id("e");
+    page.dom
+        .set_input_bounds(Some((element, [5.0, 2.0, 0.0, 8.0])));
+    // Not before the element has the focus.
+    assert_eq!(page.caret(), None);
+    page.focus("e");
+    assert_eq!(
+        page.caret(),
+        Some("caret 25 6 1 8 rgba(0, 0, 0, 0)".to_owned())
+    );
+    assert_eq!(page.dom.input_bounds().map(|(node, _)| node), Some(element));
+    // Not when the element has no box.
+    page.css.push_str(" div { display: none }");
+    assert_eq!(page.caret(), None);
+    page.css.push_str(" div { display: block }");
+    // A caret in the element's text comes first.
+    page.dom
+        .set_attribute(element, "contenteditable", "")
+        .unwrap();
+    let text = page.text("e");
+    page.select((text, 1), (text, 1));
+    assert_eq!(page.caret(), Some(format!("caret 25 4 1 10 {BLACK}")));
+    page.dom.set_input_bounds(None);
     page.dom.set_selection(None);
     assert_eq!(page.caret(), None);
 }
