@@ -1063,14 +1063,8 @@ pub mod state {
 /// has fails without walking them, as Chromium's selector filter does.
 /// Deep trees of elements with several classes each, as editors' are, set
 /// a hundred features or more: 1024 bits keep few false positives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AncestorFilter([u64; 16]);
-
-impl Default for AncestorFilter {
-    fn default() -> Self {
-        AncestorFilter([0; 16])
-    }
-}
 
 /// The two bits of the filter a feature's hash sets.
 fn filter_bits(hash: u32) -> [u32; 2] {
