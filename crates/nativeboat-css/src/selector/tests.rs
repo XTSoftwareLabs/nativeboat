@@ -486,6 +486,7 @@ fn relations_name_what_compounds_left_of_combinators_test() {
         siblings,
         ancestors,
         structure,
+        ..
     } = &relations;
     assert_eq!(
         *structure,
@@ -534,6 +535,40 @@ fn relations_name_what_compounds_left_of_combinators_test() {
         super::structure_of(&PseudoClass::NthChild(Nth { a: 0, b: 1 })),
         INDEX
     );
+    // Each element's place matters only to the compounds it can match,
+    // nested ones included.
+    let no_attributes = |_: &str| false;
+    let of = |relations: &Relations, tag: &str, classes: &[&str]| {
+        relations.structure_of(tag, None, classes, &no_attributes)
+    };
+    assert_eq!(of(&places, "li", &[]), FIRST | LAST);
+    assert_eq!(of(&places, "p", &[]), INDEX_FROM_LAST);
+    assert_eq!(of(&places, "b", &[]), INDEX_OF_TYPE);
+    assert_eq!(of(&places, "i", &[]), FIRST_OF_TYPE | LAST_OF_TYPE);
+    assert_eq!(of(&places, "q", &[]), INDEX_OF_TYPE_FROM_LAST);
+    assert_eq!(of(&places, "div", &["x"]), 0);
+    // Compounds right of `+` and `~` test the siblings before them, nested
+    // ones too.
+    assert_eq!(of(&relations, "li", &[]), FIRST | PRECEDING);
+    assert_eq!(of(&relations, "label", &[]), PRECEDING);
+    assert_eq!(of(&relations, "span", &["q"]), PRECEDING);
+    assert_eq!(of(&relations, "div", &["a"]), 0);
+    assert_eq!(
+        relations.structure_of("div", None, &[], &|name| name == "data-y"),
+        PRECEDING
+    );
+    // A compound with nothing else to require tests every element's place.
+    let mut any = Relations::default();
+    for selector in
+        SelectorList::parse(".row:nth-child(odd), :not(:last-child), .n:nth-child(1 of .m)")
+            .unwrap()
+            .0
+    {
+        any.add(&selector);
+    }
+    assert_eq!(of(&any, "div", &[]), LAST);
+    assert_eq!(of(&any, "div", &["row"]), LAST | INDEX);
+    assert_eq!(of(&any, "div", &["n"]), LAST | INDEX | PRECEDING);
 }
 
 /// `:nth-child(An+B of S)` and `:nth-last-child(An+B of S)` count only the

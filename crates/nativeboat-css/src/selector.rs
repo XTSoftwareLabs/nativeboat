@@ -388,6 +388,12 @@ impl RelatedFeatures {
                 _ => 0,
             })
             .fold(0, |all, flags| all | flags);
+        self.guard(compound, states);
+    }
+
+    /// Records flags a compound tests with what else it requires of an
+    /// element.
+    fn guard(&mut self, compound: &Compound, states: u32) {
         if states == 0 {
             return;
         }
@@ -480,6 +486,10 @@ pub struct Relations {
     /// The [`structure`] flags: what any compound tests of an element's
     /// place among its siblings.
     pub structure: u16,
+    /// The compounds that test an element's place, as guards whose
+    /// `states` are [`structure`] flags: an element that cannot match the
+    /// rest of any of them has a place no selector tests.
+    pub positions: RelatedFeatures,
 }
 
 /// What selectors test of an element's place among its siblings.
@@ -544,6 +554,77 @@ impl Relations {
             Role::Subject
         };
         self.add_selector(selector, role);
+        self.add_positions(selector);
+    }
+
+    /// The [`structure`] flags compounds test of an element with these
+    /// features, as far as its type, id, classes and attributes tell.
+    pub fn structure_of(
+        &self,
+        tag: &str,
+        id: Option<&str>,
+        classes: &[&str],
+        has_attribute: &dyn Fn(&str) -> bool,
+    ) -> u16 {
+        // Guards hold structure flags, which fit in their low bits.
+        let flags = self.positions.states_of(tag, id, classes, has_attribute);
+        u16::try_from(flags).unwrap_or(u16::MAX) & self.structure
+    }
+
+    /// Records what each compound tests of an element's place, with what
+    /// else the compound requires of it, in the selector and the lists the
+    /// compounds hold, as [`Relations::add_selector`] walks them.
+    fn add_positions(&mut self, selector: &Selector) {
+        for (index, compound) in selector.compounds.iter().enumerate() {
+            // A compound right of `+` or `~` tests the siblings before its
+            // element, as `:nth-child(of S)` counts them.
+            let after_sibling = index
+                .checked_sub(1)
+                .and_then(|before| selector.combinators.get(before))
+                .is_some_and(|combinator| {
+                    matches!(
+                        combinator,
+                        Combinator::NextSibling | Combinator::SubsequentSibling
+                    )
+                });
+            let flags = compound
+                .simple
+                .iter()
+                .map(|simple| match simple {
+                    SimpleSelector::PseudoClass(
+                        pseudo @ (PseudoClass::NthChildOf(..) | PseudoClass::NthLastChildOf(..)),
+                    )
+                    | SimpleSelector::PartState(
+                        pseudo @ (PseudoClass::NthChildOf(..) | PseudoClass::NthLastChildOf(..)),
+                    ) => structure_of(pseudo) | structure::PRECEDING,
+                    SimpleSelector::PseudoClass(pseudo) | SimpleSelector::PartState(pseudo) => {
+                        structure_of(pseudo)
+                    }
+                    _ => 0,
+                })
+                .fold(0, |all, flags| all | flags)
+                | if after_sibling {
+                    structure::PRECEDING
+                } else {
+                    0
+                };
+            self.positions.guard(compound, u32::from(flags));
+            self.positions.states |= u32::from(flags);
+            for simple in &compound.simple {
+                if let SimpleSelector::PseudoClass(pseudo) | SimpleSelector::PartState(pseudo) =
+                    simple
+                    && let PseudoClass::Not(list)
+                    | PseudoClass::Is(list)
+                    | PseudoClass::Where(list)
+                    | PseudoClass::NthChildOf(_, list)
+                    | PseudoClass::NthLastChildOf(_, list)
+                    | PseudoClass::Host(Some(list))
+                    | PseudoClass::HostContext(list) = pseudo
+                {
+                    list.0.iter().for_each(|nested| self.add_positions(nested));
+                }
+            }
+        }
     }
 
     fn add_selector(&mut self, selector: &Selector, subject: Role) {
