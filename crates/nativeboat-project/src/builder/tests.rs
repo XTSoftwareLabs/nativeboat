@@ -494,6 +494,48 @@ fn application_files_follow_the_files_patterns_without_compiled_sources() {
 }
 
 #[test]
+fn source_folders_files_are_copied_into_their_output_folders() {
+    let fixture = Fixture::new(&[
+        ("src/media/icon.png", "png"),
+        ("src/main.ts", ""),
+        ("out/media/icon.png", "built"),
+        ("src/sounds/done.mp3", "mp3"),
+        ("assets/logo.png", "logo"),
+    ]);
+    let file = |path: &str, destination: &str| ExtraFile {
+        source: fixture.path(path),
+        destination: destination.to_owned(),
+    };
+    let files = vec![
+        file("assets/logo.png", "assets/logo.png"),
+        file("out/media/icon.png", "out/media/icon.png"),
+        file("src/media/icon.png", "src/media/icon.png"),
+        file("src/sounds/done.mp3", "src/sounds/done.mp3"),
+        // A file placed elsewhere by the `files` patterns stays only there.
+        file("src/media/icon.png", "pictures/icon.png"),
+    ];
+    let emits = [Emit {
+        root_dir: "src".to_owned(),
+        out_dir: "out".to_owned(),
+    }];
+    let files = with_output_copies(fixture.root(), files, &emits);
+    assert_eq!(
+        destinations(&files),
+        [
+            "assets/logo.png",
+            "out/media/icon.png",
+            "out/sounds/done.mp3",
+            "pictures/icon.png",
+            "src/media/icon.png",
+            "src/sounds/done.mp3",
+        ]
+    );
+    // The application's own file at a copy's place wins.
+    assert_eq!(files[1].source, fixture.path("out/media/icon.png"));
+    assert_eq!(files[2].source, fixture.path("src/sounds/done.mp3"));
+}
+
+#[test]
 fn installed_dependencies_ship_their_files_beside_the_executable() {
     // The packages the application and its nested packages depend on when
     // they run, found as Node finds them, ship the files they read, at their

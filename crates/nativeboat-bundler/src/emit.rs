@@ -101,6 +101,31 @@ impl Emit {
         Some(join(&self.out_dir, &format!("{stem}.{extension}")))
     }
 
+    /// Where a build that compiles a source folder into its own output
+    /// folder copies one of the folder's other files, both relative to the
+    /// project root: `None` for scripts, files outside the source root, and
+    /// layouts whose source root is the project or holds the output.
+    pub fn copy(&self, source: &str) -> Option<String> {
+        if self.root_dir.is_empty()
+            || within(&self.out_dir, &self.root_dir).is_some()
+            || within(&self.root_dir, &self.out_dir).is_some()
+        {
+            return None;
+        }
+        let rest = within(source, &self.root_dir).filter(|rest| !rest.is_empty())?;
+        let extension = rest
+            .rsplit('/')
+            .next()?
+            .rsplit_once('.')
+            .map(|(_, extension)| extension);
+        if extension.is_some_and(|extension| {
+            emitted_extension(extension).is_some() || matches!(extension, "mts" | "cts")
+        }) {
+            return None;
+        }
+        Some(join(&self.out_dir, rest))
+    }
+
     /// The files an emitted file may come from, most likely first: a script
     /// comes from a TypeScript or JavaScript source, any other file is copied
     /// from the same place under the source root.

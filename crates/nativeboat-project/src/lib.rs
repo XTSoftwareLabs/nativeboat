@@ -943,7 +943,11 @@ fn load_package(
             .map(|patterns| plugins::excluded(root, patterns))
             .unwrap_or_default(),
     );
-    let application_files = builder::application_files(root, &build, &skipped);
+    let application_files = builder::with_output_copies(
+        root,
+        builder::application_files(root, &build, &skipped),
+        &emits,
+    );
     Ok(Project {
         root: root.to_path_buf(),
         metadata,

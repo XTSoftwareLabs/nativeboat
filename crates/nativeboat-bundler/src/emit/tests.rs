@@ -57,6 +57,42 @@ fn sources_map_to_emitted_files() {
 }
 
 #[test]
+fn other_files_of_a_source_folder_are_copied_into_its_output_folder() {
+    let layout = emit("src", "out");
+    assert_eq!(
+        layout.copy("src/vs/media/icon.png").as_deref(),
+        Some("out/vs/media/icon.png")
+    );
+    assert_eq!(
+        layout.copy("src/scripts/setup.ps1").as_deref(),
+        Some("out/scripts/setup.ps1")
+    );
+    assert_eq!(layout.copy("src/LICENSE").as_deref(), Some("out/LICENSE"));
+    for script in [
+        "src/a.ts",
+        "src/a.tsx",
+        "src/a.js",
+        "src/a.mts",
+        "src/a.cjs",
+        "src/a.d.ts",
+    ] {
+        assert_eq!(layout.copy(script), None, "{script}");
+    }
+    assert_eq!(layout.copy("srcx/a.png"), None);
+    assert_eq!(layout.copy("src"), None);
+    // Nothing is copied from the project root, or beside or within itself.
+    for layout in [
+        emit("", "dist"),
+        emit("src", "src"),
+        emit("src", "src/out"),
+        emit("app", ""),
+    ] {
+        assert_eq!(layout.copy("src/a.png"), None);
+        assert_eq!(layout.copy("app/a.png"), None);
+    }
+}
+
+#[test]
 fn emitted_files_map_to_sources() {
     let layout = emit("", "dist");
     assert_eq!(
