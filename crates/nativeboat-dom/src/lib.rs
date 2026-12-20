@@ -196,6 +196,10 @@ pub struct Dom {
     /// part, of scroll containers whose scrollbars the page paints.
     pub(crate) scrollbar_parts: ScrollbarParts,
     pub(crate) focus_visible: bool,
+    /// Where an element that paints its own text takes text input, as an
+    /// EditContext's selection bounds give it: the element, and a rectangle
+    /// from its border box's corner.
+    pub(crate) input_bounds: Option<(NodeId, [f32; 4])>,
     pub(crate) version: u64,
     pub(crate) details_toggles: Vec<(NodeId, bool, bool)>,
     pub(crate) scrolled: Vec<NodeId>,
@@ -272,6 +276,7 @@ impl Dom {
             active: None,
             scrollbar_parts: (None, None),
             focus_visible: false,
+            input_bounds: None,
             version: 0,
             details_toggles: Vec::new(),
             scrolled: Vec::new(),
@@ -983,6 +988,19 @@ impl Dom {
     /// The focused element.
     pub fn focused(&self) -> Option<NodeId> {
         self.focused
+    }
+
+    /// Where an element that paints its own text takes text input: the
+    /// element, and a rectangle from its border box's corner.
+    pub fn input_bounds(&self) -> Option<(NodeId, [f32; 4])> {
+        self.input_bounds
+    }
+
+    /// Sets where an element that paints its own text takes text input,
+    /// as an EditContext's selection bounds give it; native text input
+    /// such as an IME's candidates shows there while it has the focus.
+    pub fn set_input_bounds(&mut self, bounds: Option<(NodeId, [f32; 4])>) {
+        self.input_bounds = bounds;
     }
 
     /// The element under the pointer.

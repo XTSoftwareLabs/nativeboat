@@ -104,6 +104,9 @@ pub(crate) struct SurfaceData {
     /// coordinates, or `Some(None)` when a transform moves it, so that the
     /// whole surface repaints as it blinks.
     pub caret: Option<Option<Rect>>,
+    /// Where text input goes, in content coordinates: the area of a caret
+    /// a transform does not move, visible or not.
+    pub input: Option<Rect>,
 }
 
 pub(crate) struct WindowData {
@@ -454,6 +457,7 @@ fn register(hwnd: HWND, min_size: Option<(f32, f32)>, max_size: Option<(f32, f32
         items: Vec::new(),
         scrollbar: scrollbar::State::default(),
         caret: None,
+        input: None,
     };
     let id = STATE.with_borrow_mut(|state| {
         state.next_id += 1;
@@ -1253,6 +1257,7 @@ fn add_surface(window: WindowId, id: u64, parent: u64) {
                     items: Vec::new(),
                     scrollbar: scrollbar::State::default(),
                     caret: None,
+                    input: None,
                 },
             );
         }
@@ -1511,19 +1516,23 @@ fn remove_surface(window: WindowId, id: u64) {
 /// The timer that blinks the caret of a top-level window.
 const CARET_TIMER: usize = 0xCA7E;
 
-/// Where the caret of a display list is: its rectangle, or `Some(None)`
-/// when a transform moves it.
-fn caret_area(items: &[DisplayItem]) -> Option<Option<Rect>> {
+/// Where the caret of a display list is: the area of a visible one that
+/// blinks, or `Some(None)` when a transform moves it; and where text input
+/// goes, visible or not.
+fn caret_area(items: &[DisplayItem]) -> (Option<Option<Rect>>, Option<Rect>) {
     let mut transforms = 0usize;
     for item in items {
         match item {
             DisplayItem::PushTransform(_) => transforms += 1,
             DisplayItem::PopTransform => transforms = transforms.saturating_sub(1),
-            DisplayItem::Caret { rect, .. } => return Some((transforms == 0).then_some(*rect)),
+            DisplayItem::Caret { rect, color } => {
+                let area = (transforms == 0).then_some(*rect);
+                return ((!color.is_transparent()).then_some(area), area);
+            }
             _ => {}
         }
     }
-    None
+    (None, None)
 }
 
 /// Restarts the caret's blink, or stops it when no caret blinks.
@@ -1602,7 +1611,7 @@ pub(crate) fn image_changed(url: &str) {
 }
 
 fn paint_surface(window: WindowId, id: u64, items: Vec<DisplayItem>) {
-    let caret = caret_area(&items);
+    let (caret, input) = caret_area(&items);
     let found = STATE.with_borrow_mut(|state| {
         let data = state.windows.get_mut(&window)?;
         let scale = data.scale;
@@ -1629,6 +1638,7 @@ fn paint_surface(window: WindowId, id: u64, items: Vec<DisplayItem>) {
         surface.items = items;
         let moved = surface.caret != caret;
         surface.caret = caret;
+        surface.input = input;
         let hwnd = surface.hwnd;
         // A caret that moves shows at once and blinks afresh.
         data.caret_on |= moved;

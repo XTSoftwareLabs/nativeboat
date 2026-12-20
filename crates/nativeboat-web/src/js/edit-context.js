@@ -13,6 +13,16 @@ const editContextHosts = new Set([
   'header', 'main', 'nav', 'p', 'section', 'span', 'canvas',
 ]);
 
+// Tells the page where the focused element's context takes text input, so
+// an IME shows its candidates there: the selection bounds, from the corner of
+// the element's border box so that they scroll with it.
+const showInputBounds = (context) => {
+  const { element, selectionBounds: bounds } = context[EDIT_CONTEXT];
+  if (!element || native.focused() !== element[ID]) return;
+  const box = element.getBoundingClientRect();
+  native.inputBounds(element[ID], bounds.x - box.x, bounds.y - box.y, bounds.width, bounds.height);
+};
+
 const offsetIn = (value, length) => Math.min(Math.max(0, Math.trunc(Number(value)) || 0), length);
 const requireRect = (rect, method) => {
   if (!(rect instanceof DOMRectReadOnly)) {
@@ -97,6 +107,7 @@ class EditContext extends EventTarget {
 
   updateSelectionBounds(selectionBounds) {
     this[EDIT_CONTEXT].selectionBounds = requireRect(selectionBounds, 'updateSelectionBounds');
+    showInputBounds(this);
   }
 
   updateCharacterBounds(rangeStart, characterBounds) {
@@ -147,6 +158,7 @@ Object.defineProperty(HTMLElement.prototype, 'editContext', {
       const previous = editContexts.get(this);
       if (previous) previous[EDIT_CONTEXT].element = null;
       editContexts.delete(this);
+      native.inputBounds(null);
       return;
     }
     if (!(context instanceof EditContext)) {
@@ -165,6 +177,7 @@ Object.defineProperty(HTMLElement.prototype, 'editContext', {
     if (previous) previous[EDIT_CONTEXT].element = null;
     state.element = this;
     editContexts.set(this, context);
+    showInputBounds(context);
   },
   configurable: true,
   enumerable: true,
@@ -251,6 +264,7 @@ const editContextComposition = (kind, data, cursor) => {
     if (!context) return null;
     const [start, end] = editContextSelection(context);
     editComposition = { context, start, end, data: '' };
+    showInputBounds(context);
     fire(context, CompositionEvent, 'compositionstart', { data: context.text.slice(start, end) });
     return false;
   }

@@ -1244,6 +1244,24 @@ fn carets_blink_while_the_page_has_the_focus() {
     assert_eq!(take(&timers), vec![root_timer(false)]);
     send(root, WM_TIMER, CARET_TIMER, 0);
     assert_eq!(take(&timers), vec![root_timer(false)]);
+    // A transparent caret does not blink, but marks where input goes.
+    let input = Rect::new(6.0, 2.0, 1.0, 10.0);
+    apply(
+        id,
+        &[Change::Paint {
+            surface: 0,
+            items: vec![DisplayItem::Caret {
+                rect: input,
+                color: Color::TRANSPARENT,
+            }],
+        }],
+    );
+    assert!(take(&timers).is_empty());
+    let marked = STATE.with_borrow(|state| {
+        let surface = &state.windows[&id].surfaces[&0];
+        (surface.caret, surface.input)
+    });
+    assert_eq!(marked, (None, Some(input)));
     caret_phase(u64::MAX, None);
     session.restore();
     // Painting skips an empty update area.
