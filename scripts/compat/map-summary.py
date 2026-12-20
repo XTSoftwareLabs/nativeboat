@@ -1,17 +1,24 @@
 """Summarizes an lld-link /MAP file: each section's size, and in the
 writable data sections (.data, .bss) the bytes of each kind of item the
 compiler emits for a JavaScript module: static strings (S), property
-lookup caches (L) and the rest, by symbol prefix.
+lookup caches (L) and the rest, by symbol prefix. Given the executable
+too (MAP=EXE), reads the static strings' units from it and reports how
+often modules repeat the same strings.
 
-Usage: map-summary.py MAP [MAP...]
+Usage: map-summary.py MAP[=EXE] [MAP[=EXE]...]
 """
 
 import collections
 import re
+import struct
 import sys
 
 SECTION = re.compile(r"^\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8})\s+([0-9a-fA-F]{8})H\s+(\S+)\s+(\S+)")
 SYMBOL = re.compile(r"^\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8})\s+(\S+)\s+([0-9a-fA-F]{16})")
+
+# A static string: its lookup cache (24 bytes), then the header (count,
+# length, capacity, hash; 8 bytes each), then its UTF-16 units.
+UNITS_AT = 56
 
 
 def kind(symbol):
@@ -26,9 +33,70 @@ def kind(symbol):
     return "::".join(piece for piece in pieces[:3]) or symbol[:60]
 
 
-def summarize(path):
+def image(path):
+    """The executable's bytes and a function from addresses to file offsets."""
+    data = open(path, "rb").read()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    count = struct.unpack_from("<H", data, pe + 6)[0]
+    optional = struct.unpack_from("<H", data, pe + 20)[0]
+    base = struct.unpack_from("<Q", data, pe + 24 + 24)[0]
+    table = []
+    for index in range(count):
+        at = pe + 24 + optional + 40 * index
+        size, address, raw_size, raw = struct.unpack_from("<IIII", data, at + 8)
+        table.append((address, min(size, raw_size), raw))
+
+    def offset(va):
+        rva = va - base
+        for address, size, raw in table:
+            if address <= rva < address + size:
+                return raw + rva - address
+        return None
+
+    return data, offset
+
+
+def strings(found, exe):
+    data, offset = image(exe)
+    contents = collections.Counter()
+    sizes = {}
+    skipped = 0
+    for va, size in found:
+        at = offset(va)
+        if at is None:
+            skipped += 1
+            continue
+        count, length = struct.unpack_from("<QQ", data, at + 24)
+        if count != 0 or UNITS_AT + 2 * length > size:
+            skipped += 1
+            continue
+        units = data[at + UNITS_AT:at + UNITS_AT + 2 * length]
+        contents[units] += 1
+        sizes[units] = size
+    total = sum(contents.values())
+    total_bytes = sum(sizes[units] * n for units, n in contents.items())
+    distinct_bytes = sum(sizes.values())
+    print(f"  static strings read: {total} (skipped {skipped}), distinct {len(contents)}; "
+          f"{total_bytes / 1048576:.1f} MB, the distinct ones {distinct_bytes / 1048576:.1f} MB")
+    ranked = sorted(contents.items(), key=lambda item: -(item[1] - 1) * sizes[item[0]])
+    for top in (100, 1000, 4000, 16000, 64000):
+        chosen = ranked[:top]
+        saved = sum((n - 1) * sizes[units] for units, n in chosen)
+        covered = sum(n for _, n in chosen)
+        print(f"    sharing the {top:6} most repeated: {covered:8} uses, saves {saved / 1048576:6.1f} MB")
+    lengths = collections.Counter()
+    for units, n in contents.items():
+        lengths[min(len(units) // 2, 64) // 8 * 8] += n
+    print("    uses by length (units): " + ", ".join(f"{k}+: {v}" for k, v in sorted(lengths.items())))
+    shown = ", ".join(f"{units.decode('utf-16-le', 'replace')!r}x{n}" for units, n in ranked[:40])
+    print(f"    most repeated: {shown}")
+
+
+def summarize(argument):
+    path, _, exe = argument.partition("=")
     sections = {}
     symbols = collections.defaultdict(list)
+    virtual = {}
     with open(path, encoding="utf-8", errors="replace") as lines:
         for line in lines:
             match = SECTION.match(line)
@@ -40,7 +108,9 @@ def summarize(path):
                 continue
             match = SYMBOL.match(line)
             if match:
-                symbols[int(match.group(1), 16)].append((int(match.group(2), 16), match.group(3)))
+                index, address = int(match.group(1), 16), int(match.group(2), 16)
+                symbols[index].append((address, match.group(3)))
+                virtual[(index, address)] = int(match.group(4), 16)
     print(f"== {path}")
     totals = collections.Counter()
     for index, parts in sections.items():
@@ -56,16 +126,21 @@ def summarize(path):
         listed = sorted(symbols.get(index, []))
         kinds = collections.Counter()
         counts = collections.Counter()
+        found = []
         for (address, symbol), following in zip(listed, listed[1:] + [(end, "")]):
             size = following[0] - address
             if size <= 0 or size > 64 * 1048576:
                 continue
             item = kind(symbol)
+            if item == "static strings":
+                found.append((virtual[(index, address)], size))
             kinds[item] += size
             counts[item] += 1
         print(f"  section {index:04x} ({', '.join(sorted({part[0] for part in writable}))}): {sum(kinds.values()) / 1048576:.1f} MB in symbols")
         for item, size in kinds.most_common(25):
             print(f"    {size / 1048576:9.2f} MB {counts[item]:9d}  {item}")
+        if exe and found:
+            strings(found, exe)
 
 
 for argument in sys.argv[1:]:

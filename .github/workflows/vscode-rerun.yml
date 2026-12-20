@@ -182,7 +182,7 @@ jobs:
             # MAP_SUMMARY=1 sums the native executables' sections and what
             # fills their writable data, from the link maps.
             if ($pair -eq 'MAP_SUMMARY=1' -and $env:APP -ne 'electron') {
-              python scripts/compat/map-summary.py "$env:ROOT\out\native.map" "$env:ROOT\out\native-child.map" |
+              python scripts/compat/map-summary.py "$env:ROOT\out\native.map=$env:ROOT\out\code-oss-dev.exe" "$env:ROOT\out\native-child.map=$env:ROOT\out\code-oss-dev-node.exe" |
                 Out-File "$env:ROOT\result\map-summary.txt"
             }
           }
