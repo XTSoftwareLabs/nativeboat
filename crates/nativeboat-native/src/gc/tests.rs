@@ -253,6 +253,49 @@ fn wrapper_tables_keep_only_reachable_wrappers() {
     drop((map, set, realm));
 }
 
+/// Detached trees none of whose nodes has a wrapper in a table are
+/// emptied; one with a wrapper keeps its nodes.
+#[cfg(feature = "dom")]
+#[test]
+fn trees_without_wrappers_are_emptied() {
+    use nativeboat_dom::{Dom, node_type};
+    let mut realm = Realm::new();
+    let dom = Rc::new(RefCell::new(Dom::new()));
+    let (kept, lost) = {
+        let mut tree = dom.borrow_mut();
+        (
+            tree.create_element("div").unwrap(),
+            tree.create_element("span").unwrap(),
+        )
+    };
+    // Without a table, nothing is known to be unreachable.
+    assert_eq!(release_unreachable_nodes(), 0);
+    let global = Value::Object(realm.global_object());
+    let constructor = ops::get_named(&mut realm, &global, "Map").unwrap();
+    let map = ops::construct(&mut realm, &constructor, &[]).unwrap();
+    register_wrapper_table(map.as_object().unwrap(), &dom);
+    let set = ops::get_named(&mut realm, &map, "set").unwrap();
+    let wrapper = Value::Object(object());
+    ops::call(
+        &mut realm,
+        &set,
+        map.clone(),
+        &[Value::Number(f64::from(kept.0)), wrapper],
+    )
+    .unwrap();
+    assert_eq!(release_unreachable_nodes(), 1);
+    assert_eq!(dom.borrow().node_type(lost), node_type::COMMENT);
+    assert_eq!(dom.borrow().node_type(kept), node_type::ELEMENT);
+    // A tree in use keeps its nodes until it is not.
+    let another = dom.borrow_mut().create_element("p").unwrap();
+    let borrowed = dom.borrow_mut();
+    assert_eq!(release_unreachable_nodes(), 0);
+    drop(borrowed);
+    assert_eq!(release_unreachable_nodes(), 1);
+    assert_eq!(dom.borrow().node_type(another), node_type::COMMENT);
+    drop((map, set, realm));
+}
+
 /// A collection of only the new objects frees their cycles and keeps what
 /// older objects hold; a full one frees the old cycles too.
 #[test]

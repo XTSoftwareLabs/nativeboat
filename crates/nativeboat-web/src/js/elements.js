@@ -171,7 +171,8 @@ const computedStyle = (element, pseudo = '') => {
   // Computed declarations are live: each read queries the current style,
   // of the element or of the pseudo-element its second argument names.
   const id = isNode(element) && element.nodeType === 1 ? element[ID] : null;
-  const values = () => id === null ? [] : pseudo ? page.computedPseudoStyle(id, pseudo) : page.computedStyle(id);
+  // The declaration keeps its element, whose node its id names.
+  const values = () => id === null || !element ? [] : pseudo ? page.computedPseudoStyle(id, pseudo) : page.computedStyle(id);
   const value = (name) => pseudo ? page.computedPseudoStyleValue(id, pseudo, name) : page.computedStyleValue(id, name);
   return declaration({
     text: () => values().map(([name, value]) => `${name}: ${value};`).join(' '),
@@ -1303,10 +1304,11 @@ class HTMLFormElement extends HTMLElement {
 
   get elements() {
     // Boa loses `this` in arrows nested in arrows, so the id is captured.
-    const id = this[ID];
+    // The collection keeps its form.
+    const form = this;
     return htmlCollection(() =>
       [...document.querySelectorAll(listed)].filter(
-        (control) => (control.localName !== 'input' || control.type !== 'image') && native.formOwner(control[ID]) === id,
+        (control) => (control.localName !== 'input' || control.type !== 'image') && native.formOwner(control[ID]) === form[ID],
       ),
     );
   }

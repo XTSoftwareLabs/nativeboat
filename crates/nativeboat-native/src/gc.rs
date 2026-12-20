@@ -397,6 +397,67 @@ pub fn register_wrapper_table(map: &crate::object::Object, dom: &Rc<RefCell<nati
     });
 }
 
+#[cfg(feature = "dom")]
+type SharedDom = Rc<RefCell<nativeboat_dom::Dom>>;
+
+/// Empties the document nodes no script can reach any more, as
+/// [`nativeboat_dom::Dom::release_unreachable`] does, given the nodes with
+/// wrappers in the wrapper tables; returns how many it emptied. Run it only
+/// between tasks: a running script may hold ids it has not wrapped yet.
+#[cfg(feature = "dom")]
+pub fn release_unreachable_nodes() -> usize {
+    with_registry(|registry| {
+        let tables = registry.tables.borrow();
+        // The wrapped nodes of each tree; `None` where a table could not be
+        // read, whose tree then keeps all its nodes.
+        let mut trees: Vec<(SharedDom, Option<Vec<bool>>)> = Vec::new();
+        for table in tables.iter() {
+            let (Some(map), Some(dom)) = (table.map.upgrade(), table.dom.upgrade()) else {
+                continue;
+            };
+            let position = match trees.iter().position(|(known, _)| Rc::ptr_eq(known, &dom)) {
+                Some(position) => position,
+                None => {
+                    let count = dom.try_borrow().map(|dom| dom.node_count()).ok();
+                    trees.push((dom, count.map(|count| alloc::vec![false; count])));
+                    trees.len() - 1
+                }
+            };
+            let wrapped = &mut trees[position].1;
+            let read = map.try_borrow().ok().and_then(|map| {
+                let crate::object::Kind::Collection(collection) = &map.kind else {
+                    return None;
+                };
+                let storage = collection.storage().try_borrow().ok()?;
+                let nodes = wrapped.as_mut()?;
+                for (key, _) in storage.pairs() {
+                    if let Value::Number(id) = key
+                        && *id >= 0.0
+                        && let Some(slot) = nodes.get_mut(*id as usize)
+                    {
+                        *slot = true;
+                    }
+                }
+                Some(())
+            });
+            if read.is_none() {
+                *wrapped = None;
+            }
+        }
+        drop(tables);
+        let mut released = 0;
+        for (dom, wrapped) in trees {
+            if let (Some(wrapped), Ok(mut dom)) = (wrapped, dom.try_borrow_mut()) {
+                released += dom.release_unreachable(|node| {
+                    wrapped.get(node.0 as usize).copied().unwrap_or(true)
+                });
+            }
+        }
+        released
+    })
+    .unwrap_or_default()
+}
+
 /// Records a new captured variable's cell.
 pub(crate) fn register_cell(cell: &Rc<CellData>) {
     with_registry(|registry| {
