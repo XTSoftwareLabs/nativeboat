@@ -175,6 +175,15 @@ impl<V> NodeMap<V> {
     }
 }
 
+#[cfg(test)]
+impl<V> core::ops::Index<&NodeId> for NodeMap<V> {
+    type Output = V;
+
+    fn index(&self, node: &NodeId) -> &V {
+        self.get(node).expect("the map holds the node")
+    }
+}
+
 impl<'a, V> IntoIterator for &'a NodeMap<V> {
     type Item = (&'a NodeId, &'a V);
     type IntoIter = alloc::boxed::Box<dyn Iterator<Item = (&'a NodeId, &'a V)> + 'a>;
