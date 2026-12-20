@@ -397,6 +397,9 @@ pub fn register_wrapper_table(map: &crate::object::Object, dom: &Rc<RefCell<nati
     });
 }
 
+#[cfg(feature = "dom")]
+type SharedDom = Rc<RefCell<nativeboat_dom::Dom>>;
+
 /// Empties the document nodes no script can reach any more, as
 /// [`nativeboat_dom::Dom::release_unreachable`] does, given the nodes with
 /// wrappers in the wrapper tables; returns how many it emptied. Run it only
@@ -407,7 +410,7 @@ pub fn release_unreachable_nodes() -> usize {
         let tables = registry.tables.borrow();
         // The wrapped nodes of each tree; `None` where a table could not be
         // read, whose tree then keeps all its nodes.
-        let mut trees: Vec<(Rc<RefCell<nativeboat_dom::Dom>>, Option<Vec<bool>>)> = Vec::new();
+        let mut trees: Vec<(SharedDom, Option<Vec<bool>>)> = Vec::new();
         for table in tables.iter() {
             let (Some(map), Some(dom)) = (table.map.upgrade(), table.dom.upgrade()) else {
                 continue;
