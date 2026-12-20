@@ -28,7 +28,8 @@ const scriptFocusVisible = (options) =>
   options?.focusVisible !== undefined ? !!options.focusVisible : !lastFocusFromMouse || hadKeyboardEvent;
 const focusNode = (element, options = {}, visible = scriptFocusVisible(options)) => {
   const target = element ? element[ID] : null;
-  if (compositionSession && compositionSession.host !== element) interruptComposition();
+  if ((compositionSession && compositionSession.host !== element) ||
+      (editComposition && editComposition.context[EDIT_CONTEXT].element !== element)) interruptComposition();
   const changed = native.setFocus(target, visible);
   if (changed === null) return;
   // Tracing names the script that moved the focus.
@@ -1940,7 +1941,9 @@ const editingCommands = {
     try {
       if (!allowed) return true;
       const text = clipboardData.getData('text/plain');
+      const context = focusedEditContext();
       if (isEditable(target)) replaceSelection(target, text, 'insertFromPaste');
+      else if (context) editContextInsert(context, text, 'insertFromPaste');
       else hostCommand('insertFromPaste', null, insertPlan(text), clipboardData);
       return true;
     } finally {
@@ -2741,7 +2744,8 @@ const keyboardScroll = (focused, axis, sign, granularity) => {
 // Whether a key's default belongs to the focused element rather than to
 // scrolling: form controls keep their keys, buttons Space.
 const keepsKeys = (element, space) =>
-  element.nodeType === 1 && (['input', 'textarea', 'select'].includes(element.localName) || (space && isButton(element)));
+  element.nodeType === 1 && (['input', 'textarea', 'select'].includes(element.localName) || editContexts.has(element) ||
+    (space && isButton(element)));
 
 const focusTargetOf = (element) => {
   for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
@@ -3161,7 +3165,7 @@ const web = {
   key(down, init = {}, control = false) {
     if (down && init.key === 'Escape' && drag) { finishDrag(init, false); return true; }
     const target = wrap(native.focused()) || document.body || document;
-    const composing = !!compositionSession;
+    const composing = !!compositionSession || !!editComposition;
     const options = { view: global, ...init, ...legacyKey(init), isComposing: composing, bubbles: true, cancelable: true, composed: true };
     if (composing && down) options.keyCode = options.which = 229;
     const painted = !control && target.nodeType === 1;
@@ -3187,6 +3191,11 @@ const web = {
       if (asUser(() => editingCommands[command]())) return true;
     }
     if (allowed && control && isEditable(target)) nativeEditBefore.set(target, historySnapshot(target));
+    const editContext = allowed && painted && !init.altKey && !init.metaKey && focusedEditContext();
+    if (editContext && (init.key === 'Backspace' || init.key === 'Delete')) {
+      asUser(() => editContextDelete(editContext, init.key === 'Delete', !!init.ctrlKey));
+      return true;
+    }
     if (allowed && painted && editingKey(init)) return true;
     if (allowed && painted && isDropDown(target) && !target.disabled && selectKey(target, init)) return true;
     if (allowed && init.key === 'Enter' && painted && (isButton(target) || isLink(target))) {
@@ -3202,6 +3211,10 @@ const web = {
       allowed = fire(target, KeyboardEvent, 'keypress', { ...options, charCode, keyCode: charCode, which: charCode }).allowed;
       if (allowed && painted && init.key === ' ' && !init.ctrlKey && !init.altKey && !init.metaKey &&
           !editingSelection() && !keepsKeys(target, true) && keyboardScroll(target, 1, init.shiftKey ? -1 : 1, 'page')) return true;
+    }
+    if (allowed && editContext && init.key === 'Enter' && !init.ctrlKey) {
+      asUser(() => editContextBreak(editContext, !!init.shiftKey));
+      return true;
     }
     if (allowed && painted && init.key === 'Enter' && !init.ctrlKey && !init.altKey && !init.metaKey && editingSelection()) {
       asUser(() => editingCommands[init.shiftKey ? 'insertlinebreak' : 'insertparagraph']());
@@ -3233,6 +3246,11 @@ const web = {
   // Text the user typed while the keyboard focus is on painted content;
   // returns whether an editing host took it.
   text(data) {
+    const context = focusedEditContext();
+    if (context) {
+      if (!editComposition) asUser(() => editContextInsert(context, String(data)));
+      return true;
+    }
     if (compositionSession) return true;
     if (!editingSelection()) return false;
     asUser(() => editHost('insertText', String(data), insertPlan(String(data))));
@@ -3240,6 +3258,8 @@ const web = {
   },
 
   composition(kind, data = '', cursor = String(data).length) {
+    const contextual = editContextComposition(kind, String(data), cursor);
+    if (contextual !== null) return contextual;
     if (kind === 'start') return beginComposition();
     if (kind === 'update') return updateComposition(String(data), cursor);
     if (kind === 'end') return finishComposition(String(data));

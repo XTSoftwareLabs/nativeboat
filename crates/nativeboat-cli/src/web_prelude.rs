@@ -25,6 +25,7 @@ const PARTS: &[crate::Text] = &[
     nativeboat_conceal::text!("../../nativeboat-web/src/js/frames.js"),
     nativeboat_conceal::text!("../../nativeboat-web/src/js/editing.js"),
     nativeboat_conceal::text!("../../nativeboat-web/src/js/composition.js"),
+    nativeboat_conceal::text!("../../nativeboat-web/src/js/edit-context.js"),
     nativeboat_conceal::text!("../../nativeboat-web/src/js/editing-history.js"),
 ];
 
