@@ -85,6 +85,12 @@ pub trait Page {
     fn text_rects(&self, node: NodeId, start: u32, end: u32) -> Vec<Rect>;
     /// Whether a media query matches.
     fn match_media(&self, query: &str) -> bool;
+    /// The part of the title bar the window's caption buttons leave the
+    /// page, as `x`, `y`, width and height, while a window controls overlay
+    /// shows.
+    fn titlebar_area(&self) -> Option<[f32; 4]> {
+        None
+    }
     /// The misspelled word of a text node around an offset, as painted
     /// spelling marks show it: its start and end.
     fn misspelling(&self, _node: NodeId, _offset: u32) -> Option<(u32, u32)> {
@@ -479,6 +485,11 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
     ("matchMedia", |page, realm, args| {
         let query = text(realm, args, 0)?;
         Ok(Value::Boolean(page.match_media(&query)))
+    }),
+    ("titlebarArea", |page, realm, _| {
+        Ok(page
+            .titlebar_area()
+            .map_or(Value::Null, |area| numbers(realm, &area)))
     }),
     ("completeComposition", |page, _, _| {
         Ok(optional_string(page.complete_composition().as_deref()))

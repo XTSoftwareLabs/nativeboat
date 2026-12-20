@@ -254,6 +254,14 @@ pub(super) fn enabled(window: Hwnd) -> bool {
     caption(window).is_some_and(|caption| caption.child.load(Ordering::Acquire) != 0)
 }
 
+/// The width and height in dip of the caption buttons a window shows, when
+/// it shows them.
+pub(super) fn buttons(window: Hwnd) -> Option<(f64, f64)> {
+    let caption = caption(window)?;
+    (caption.child.load(Ordering::Acquire) != 0 && !caption.hidden.load(Ordering::Acquire))
+        .then(|| (WIDTHS.iter().sum(), caption.height()))
+}
+
 /// Hides the buttons in full screen and shows them again after.
 pub(super) fn set_full_screen(window: Hwnd, full: bool) {
     if let Some(caption) = caption(window) {

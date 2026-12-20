@@ -15,6 +15,8 @@ struct FakePage {
     /// Saved IndexedDB database files, by key.
     databases: RefCell<std::collections::HashMap<String, String>>,
     dark: Cell<bool>,
+    /// The title bar area a window controls overlay leaves the page.
+    titlebar: Cell<Option<[f32; 4]>>,
     /// Selections of elements shown as text controls, by node id.
     selections: RefCell<std::collections::HashMap<u32, (u32, u32)>>,
     /// The clipboard text; `None` when the clipboard is unavailable.
@@ -101,6 +103,10 @@ impl Page for FakePage {
 
     fn match_media(&self, query: &str) -> bool {
         query.contains("dark") && self.dark.get()
+    }
+
+    fn titlebar_area(&self) -> Option<[f32; 4]> {
+        self.titlebar.get()
     }
 
     fn focus(&self, node: Option<NodeId>) {

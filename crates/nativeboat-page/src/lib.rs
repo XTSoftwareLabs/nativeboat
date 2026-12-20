@@ -814,6 +814,15 @@ impl DocumentPage {
         self.set_environment(environment);
     }
 
+    /// Sets the part of the title bar the window's caption buttons leave the
+    /// page, while a window controls overlay shows: the `titlebar-area-*`
+    /// environment variables and `navigator.windowControlsOverlay`.
+    pub fn set_titlebar_area(&self, area: Option<[f32; 4]>) {
+        let mut environment = self.environment.get();
+        environment.media.titlebar_area = area;
+        self.set_environment(environment);
+    }
+
     /// Sets the room the window's scrollbars take from the layout viewport.
     pub fn set_scrollbar_room(&self, room: (f32, f32)) {
         if self.scrollbar_room.get() != room {
@@ -2209,6 +2218,9 @@ impl Page for DocumentPage {
             .iter()
             .copied()
             .find(|(start, end)| *start <= offset && offset <= *end)
+    }
+    fn titlebar_area(&self) -> Option<[f32; 4]> {
+        self.environment.get().media.titlebar_area
     }
     fn match_media(&self, query: &str) -> bool {
         let tokens = nativeboat_css::tokenizer::tokenize(query)

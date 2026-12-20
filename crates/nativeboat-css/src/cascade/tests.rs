@@ -201,6 +201,56 @@ fn conditional_rules() {
 }
 
 #[test]
+fn environment_variables() {
+    // As in Chromium on desktops: no safe area insets, and the title bar
+    // area only while a window controls overlay shows; other names take
+    // their fallbacks.
+    let css = "#root { padding-left: calc(10px + env(safe-area-inset-left)); \
+               width: env(titlebar-area-width, 5px); height: env(titlebar-area-height); \
+               min-width: env(nope, 7px); margin-top: env(safe-area-inset-middle, 3px); \
+               --x: env(titlebar-area-x, 9px); margin-left: var(--x) } \
+               @supports (top: env(safe-area-inset-top)) { #root { min-height: 4px } }";
+    let style = style_with(css, "root", &StyleEnvironment::default());
+    assert_eq!(style.padding.left, LengthPercentage::Px(10.0));
+    assert_eq!(style.width, px(5.0));
+    assert_eq!(style.height, Size::Auto);
+    assert_eq!(style.min_width, px(7.0));
+    assert_eq!(style.min_height, px(4.0));
+    let length = |value| crate::types::LengthPercentageAuto::Length(LengthPercentage::Px(value));
+    assert_eq!(style.margin.top, length(3.0));
+    assert_eq!(style.margin.left, length(9.0));
+    let overlay = StyleEnvironment {
+        media: MediaEnvironment {
+            titlebar_area: Some([0.0, 0.0, 887.0, 34.0]),
+            ..MediaEnvironment::default()
+        },
+        ..StyleEnvironment::default()
+    };
+    let style = style_with(css, "root", &overlay);
+    assert_eq!(style.width, px(887.0));
+    assert_eq!(style.height, px(34.0));
+    assert_eq!(style.margin.left, length(0.0));
+    let map = BTreeMap::new();
+    assert_eq!(
+        substitute_in(
+            "env(titlebar-area-x) env(titlebar-area-y)",
+            &map,
+            &overlay.media
+        )
+        .as_deref(),
+        Some("0px 0px")
+    );
+    assert_eq!(
+        substitute_in("env(--x, 1px)", &map, &overlay.media).as_deref(),
+        None
+    );
+    assert_eq!(
+        substitute_in("env(safe-area-max-inset-top)", &map, &overlay.media).as_deref(),
+        Some("0px")
+    );
+}
+
+#[test]
 fn container_names_and_the_container_shorthand() {
     let style = style_with(
         "#root { container: sidebar main / size }",

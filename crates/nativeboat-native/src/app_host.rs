@@ -906,6 +906,15 @@ pub fn set_title_bar_overlay(window: Window, overlay: &TitleBarOverlay) -> bool 
     true
 }
 
+/// The part of the title bar a window's caption buttons leave its page, as
+/// `x`, `y`, width and height in dip, while it shows them over the page:
+/// the window controls overlay's title bar area.
+pub fn titlebar_area(window: Window) -> Option<[f32; 4]> {
+    let (buttons, height) = caption::buttons(window.0 as Hwnd)?;
+    let (width, _) = client_size(window)?;
+    Some([0.0, 0.0, (width - buttons as f32).max(0.0), height as f32])
+}
+
 /// Asks a window to close, as its close button does: the application's
 /// window event handler may refuse. The request is handled by the message
 /// loop, after the current script returns.

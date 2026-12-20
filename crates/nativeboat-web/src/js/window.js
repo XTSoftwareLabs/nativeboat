@@ -1975,6 +1975,47 @@ class VisualViewport extends EventTarget {
 defineHandlers(VisualViewport.prototype, ['resize', 'scroll', 'scrollend']);
 const visualViewport = new VisualViewport();
 
+// The window controls overlay: a window whose caption buttons Electron's
+// titleBarOverlay draws over the page leaves it the rest of the title bar.
+const titlebarAreaRect = () => {
+  const area = page.titlebarArea();
+  return area === null ? new DOMRect(0, 0, 0, 0) : new DOMRect(area[0], area[1], area[2], area[3]);
+};
+
+class WindowControlsOverlay extends EventTarget {
+  get visible() {
+    return page.titlebarArea() !== null;
+  }
+
+  getTitlebarAreaRect() {
+    return titlebarAreaRect();
+  }
+}
+defineHandlers(WindowControlsOverlay.prototype, ['geometrychange']);
+
+class WindowControlsOverlayGeometryChangeEvent extends Event {
+  constructor(type, init) {
+    if (arguments.length < 2) throw new TypeError("Failed to construct 'WindowControlsOverlayGeometryChangeEvent': 2 arguments required");
+    super(type, init);
+    if (!(init.titlebarAreaRect instanceof DOMRect)) throw new TypeError('titlebarAreaRect must be a DOMRect');
+    hidden(this, '_titlebarAreaRect', init.titlebarAreaRect);
+    hidden(this, '_visible', Boolean(init.visible));
+  }
+
+  get titlebarAreaRect() {
+    return this._titlebarAreaRect;
+  }
+
+  get visible() {
+    return this._visible;
+  }
+}
+
+const windowControlsOverlay = new WindowControlsOverlay();
+Object.defineProperty(navigator, 'windowControlsOverlay', { value: windowControlsOverlay, configurable: true, enumerable: true });
+// The area the page last learned of, which `geometrychange` tells it of.
+let knownTitlebarArea = JSON.stringify(page.titlebarArea());
+
 // Notifications, which Electron grants pages and shows as the system's: the
 // application's main realm shows them and sends their events back.
 const notifications = new Map();
@@ -2314,6 +2355,8 @@ const globals = {
   StyleSheet,
   MediaQueryList,
   VisualViewport,
+  WindowControlsOverlay,
+  WindowControlsOverlayGeometryChangeEvent,
   Location,
   History,
   Navigator,
@@ -3237,6 +3280,14 @@ const web = {
     const view = currentWindow();
     if (view === global) fire(visualViewport, Event, 'resize');
     fire(view, Event, 'resize');
+    const area = JSON.stringify(page.titlebarArea());
+    if (view === global && area !== knownTitlebarArea) {
+      knownTitlebarArea = area;
+      fire(windowControlsOverlay, WindowControlsOverlayGeometryChangeEvent, 'geometrychange', {
+        titlebarAreaRect: titlebarAreaRect(),
+        visible: windowControlsOverlay.visible,
+      });
+    }
     for (const list of keptMediaLists()) {
       const matches = list.matches;
       if (matches !== list._last) {

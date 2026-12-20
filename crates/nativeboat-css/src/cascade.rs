@@ -260,6 +260,8 @@ pub struct RuleMap<'a> {
     registered: BTreeMap<String, (bool, Option<String>)>,
     /// The highest layer precedence, which rules outside any layer have.
     unlayered: u32,
+    /// The media environment, whose environment variables `env()` reads.
+    media: MediaEnvironment,
     /// The selectors with `::slotted()`, which match the elements assigned
     /// to the slots their compounds match.
     slotted: Vec<usize>,
@@ -334,6 +336,7 @@ impl<'a> RuleMap<'a> {
             relative_keys: alloc::collections::BTreeSet::new(),
             registered: BTreeMap::new(),
             unlayered: 0,
+            media: *media,
             slotted: Vec::new(),
         };
         let mut declarations = 0;
@@ -901,9 +904,10 @@ impl<'a> RuleMap<'a> {
     }
 }
 
-/// Whether a value refers to custom properties.
+/// Whether a value refers to custom properties or environment variables.
 fn uses_variables(value: &str) -> bool {
-    value.to_ascii_lowercase().contains("var(")
+    let value = value.to_ascii_lowercase();
+    value.contains("var(") || value.contains("env(")
 }
 
 /// The properties a declaration sets: its own, its longhands, or every
@@ -1016,7 +1020,7 @@ pub fn keyframe_style(
             continue;
         };
         let text = if uses_variables(&declaration.value) {
-            match substitute(&declaration.value, &style.custom) {
+            match substitute_in(&declaration.value, &style.custom, &environment.media) {
                 Some(text) => text,
                 None => continue,
             }
@@ -1150,12 +1154,41 @@ fn css_wide_keyword(value: &str) -> Option<Specified> {
 
 /// Substitutes `var()` references; `None` means a reference could not be resolved.
 pub fn substitute(value: &str, custom: &BTreeMap<String, String>) -> Option<String> {
-    substitute_depth(value, custom, 0)
+    substitute_in(value, custom, &MediaEnvironment::default())
+}
+
+/// Substitutes `var()` and `env()` references, the environment variables
+/// from `media`; `None` means a reference could not be resolved.
+pub fn substitute_in(
+    value: &str,
+    custom: &BTreeMap<String, String>,
+    media: &MediaEnvironment,
+) -> Option<String> {
+    substitute_depth(value, custom, media, 0)
+}
+
+/// An environment variable's value, as Chromium defines them on desktops:
+/// no safe area insets, and the title bar area while a window controls
+/// overlay shows.
+fn environment_variable(name: &str, media: &MediaEnvironment) -> Option<String> {
+    if let Some(side) = name
+        .strip_prefix("safe-area-inset-")
+        .or_else(|| name.strip_prefix("safe-area-max-inset-"))
+    {
+        return matches!(side, "top" | "right" | "bottom" | "left").then(|| String::from("0px"));
+    }
+    let index = ["x", "y", "width", "height"]
+        .iter()
+        .position(|part| name.strip_prefix("titlebar-area-") == Some(*part))?;
+    media
+        .titlebar_area
+        .map(|area| alloc::format!("{}px", area[index]))
 }
 
 fn substitute_depth(
     value: &str,
     custom: &BTreeMap<String, String>,
+    media: &MediaEnvironment,
     depth: usize,
 ) -> Option<String> {
     if depth > 32 {
@@ -1171,7 +1204,8 @@ fn substitute_depth(
             output.push_str(&token.to_css());
             continue;
         };
-        if !name.eq_ignore_ascii_case("var") {
+        let environment = name.eq_ignore_ascii_case("env");
+        if !environment && !name.eq_ignore_ascii_case("var") {
             output.push_str(&token.to_css());
             continue;
         }
@@ -1191,14 +1225,20 @@ fn substitute_depth(
         let comma = arguments.iter().position(|token| *token == Token::Comma);
         let name_tokens = &arguments[..comma.unwrap_or(arguments.len())];
         let name = name_tokens.iter().find_map(|token| match token {
-            Token::Ident(name) if name.starts_with("--") => Some(name.clone()),
+            Token::Ident(name) if name.starts_with("--") != environment => Some(name.clone()),
             _ => None,
         })?;
-        let replacement = match (custom.get(&name), comma) {
-            (Some(value), _) => substitute_depth(value, custom, depth + 1)?,
+        let value = if environment {
+            environment_variable(&name, media)
+        } else {
+            custom.get(&name).cloned()
+        };
+        let replacement = match (value, comma) {
+            (Some(value), _) => substitute_depth(&value, custom, media, depth + 1)?,
             (None, Some(comma)) => substitute_depth(
                 &serialize_tokens(&arguments[comma + 1..]),
                 custom,
+                media,
                 depth + 1,
             )?,
             (None, None) => return None,
@@ -1312,11 +1352,14 @@ fn declaration_supported(name: &str, value: &[ComponentValue]) -> bool {
     longhands_of(name).is_some() && expand(name, value).is_some()
 }
 
-/// Whether component values reference a custom property with `var()`.
+/// Whether component values reference a custom property with `var()` or
+/// an environment variable with `env()`.
 fn references_variables(values: &[ComponentValue]) -> bool {
     values.iter().any(|value| match value {
         ComponentValue::Function(name, arguments) => {
-            name.eq_ignore_ascii_case("var") || references_variables(arguments)
+            name.eq_ignore_ascii_case("var")
+                || name.eq_ignore_ascii_case("env")
+                || references_variables(arguments)
         }
         ComponentValue::Parens(inner) | ComponentValue::Brackets(inner) => {
             references_variables(inner)
@@ -1465,7 +1508,7 @@ fn cascade_state<E: Element>(
         };
         let has_var = uses_variables(&declaration.value);
         let text = if has_var {
-            match substitute(&declaration.value, &custom) {
+            match substitute_in(&declaration.value, &custom, &map.media) {
                 Some(text) => text,
                 None => {
                     assign(&mut values, &ids, &Specified::Unset);
