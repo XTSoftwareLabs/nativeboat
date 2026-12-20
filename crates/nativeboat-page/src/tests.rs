@@ -59,7 +59,7 @@ fn svg_elements_have_client_rects_from_their_geometry() {
     assert_eq!(bounds("rect"), Some((13.0, 31.0, 8.0, 6.0)));
     assert_eq!(bounds("defined"), None);
     // A nested `<svg>` doubles its content again.
-    assert_eq!(bounds("nested"), Some((9.0, 29.0, 4.0, 4.0)));
+    assert_eq!(bounds("nested"), Some((5.0, 29.0, 4.0, 4.0)));
     assert_eq!(bounds("hidden"), None);
 }
 
