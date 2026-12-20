@@ -263,6 +263,9 @@ struct Registry {
     /// Whether a collection runs: what it frees may lead to calls, which
     /// must not start another.
     collecting: Cell<bool>,
+    /// How far into an object's allocation its data is from the cell that
+    /// holds it, as a dropped object finds its own registry entry with.
+    data_offset: Cell<usize>,
 }
 
 impl Registry {
@@ -276,6 +279,7 @@ impl Registry {
             old: Cell::new((0, 0)),
             full_at: Cell::new(FIRST_FULL),
             collecting: Cell::new(false),
+            data_offset: Cell::new(0),
         }
     }
 }
@@ -293,7 +297,9 @@ std::thread_local! {
 
 #[cfg(test)]
 fn with_registry<R>(work: impl FnOnce(&Registry) -> R) -> Option<R> {
-    Some(REGISTRY.with(work))
+    // Objects that thread-locals hold drop as the thread ends, perhaps
+    // after the registry.
+    REGISTRY.try_with(work).ok()
 }
 
 #[cfg(not(test))]
@@ -337,8 +343,45 @@ fn with_registry<R>(work: impl FnOnce(&Registry) -> R) -> Option<R> {
 /// Records a new object.
 pub(crate) fn register_object(object: &Rc<RefCell<ObjectData>>) {
     with_registry(|registry| {
-        registry.objects.borrow_mut().push(Rc::downgrade(object));
+        let mut objects = registry.objects.borrow_mut();
+        place(object, objects.len());
+        objects.push(Rc::downgrade(object));
         registry.made.set(registry.made.get() + 1);
+        registry
+            .data_offset
+            .set(object.as_ptr() as usize - Rc::as_ptr(object) as usize);
+    });
+}
+
+/// Records where in the registry `object` is.
+fn place(object: &Rc<RefCell<ObjectData>>, position: usize) {
+    // A collection runs while nothing borrows an object for writing; an
+    // object that is borrowed keeps its old position, which its drop
+    // finds to be another's.
+    if let Ok(mut data) = object.try_borrow_mut() {
+        data.registered = u32::try_from(position).unwrap_or(u32::MAX);
+    }
+}
+
+/// Takes a dropped object out of the registry, at `position` if it is
+/// still there: its memory is freed now instead of at the next
+/// collection, which then does not look at it.
+pub(crate) fn unregister_object(data: &ObjectData, position: u32) {
+    let address = core::ptr::from_ref(data) as usize;
+    with_registry(|registry| {
+        // A collection that drops objects as it walks the registry leaves
+        // their entries for the next.
+        let Ok(mut objects) = registry.objects.try_borrow_mut() else {
+            return;
+        };
+        let offset = registry.data_offset.get();
+        if let Some(entry) = objects.get_mut(position as usize)
+            && (entry.as_ptr() as usize).wrapping_add(offset) == address
+        {
+            // The object is being dropped and its memory stays until this
+            // last weak handle goes, after the drop.
+            *entry = Weak::new();
+        }
     });
 }
 
@@ -449,7 +492,7 @@ fn prefetch<T>(pointer: *const T) {
     }
 }
 
-fn retain_from<T>(list: &mut Vec<Weak<T>>, first: usize, mut keep: impl FnMut(Rc<T>)) {
+fn retain_from<T>(list: &mut Vec<Weak<T>>, first: usize, mut keep: impl FnMut(Rc<T>, usize)) {
     let mut kept = first;
     for position in first..list.len() {
         // A weak handle's count is in the allocation, next to the value.
@@ -457,7 +500,7 @@ fn retain_from<T>(list: &mut Vec<Weak<T>>, first: usize, mut keep: impl FnMut(Rc
             prefetch(ahead.as_ptr());
         }
         if let Some(strong) = list[position].upgrade() {
-            keep(strong);
+            keep(strong, kept);
             list.swap(kept, position);
             kept += 1;
         }
@@ -572,12 +615,15 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     {
         let mut objects = registry.objects.borrow_mut();
         let first = old_objects.min(objects.len());
-        retain_from(&mut objects, first, |object| {
-            vertices.push(Vertex::Object(object))
+        retain_from(&mut objects, first, |object, position| {
+            place(&object, position);
+            vertices.push(Vertex::Object(object));
         });
         let mut cells = registry.cells.borrow_mut();
         let first = old_cells.min(cells.len());
-        retain_from(&mut cells, first, |cell| vertices.push(Vertex::Cell(cell)));
+        retain_from(&mut cells, first, |cell, _| {
+            vertices.push(Vertex::Cell(cell));
+        });
     }
     let mut index = VertexIndex::with_capacity(vertices.len());
     for (position, vertex) in vertices.iter().enumerate() {
@@ -747,10 +793,12 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     // What is left is old now.
     let mut objects = registry.objects.borrow_mut();
     let first = old_objects.min(objects.len());
-    retain_from(&mut objects, first, drop);
+    retain_from(&mut objects, first, |object, position| {
+        place(&object, position)
+    });
     let mut cells = registry.cells.borrow_mut();
     let first = old_cells.min(cells.len());
-    retain_from(&mut cells, first, drop);
+    retain_from(&mut cells, first, |_, _| {});
     registry.old.set((objects.len(), cells.len()));
     if full {
         registry

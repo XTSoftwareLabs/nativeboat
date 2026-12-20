@@ -775,6 +775,9 @@ pub struct ObjectData {
     rare: Option<alloc::boxed::Box<Rare>>,
     /// What a compiled function's closure captured, for the cycle collector.
     captured: Option<alloc::boxed::Box<[crate::gc::Edge]>>,
+    /// Where the collector's registry lists the object, which it leaves
+    /// when it is dropped; `u32::MAX` for objects of other threads.
+    pub(crate) registered: u32,
 }
 
 /// What few objects have.
@@ -798,6 +801,9 @@ pub fn live_objects() -> usize {
 impl Drop for ObjectData {
     fn drop(&mut self) {
         LIVE_OBJECTS.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+        if self.registered != u32::MAX {
+            crate::gc::unregister_object(self, self.registered);
+        }
     }
 }
 
@@ -1358,6 +1364,7 @@ impl Object {
             properties: Properties::with_capacity(properties),
             rare: None,
             captured: None,
+            registered: u32::MAX,
         }));
         crate::gc::register_object(&object);
         Object(object)

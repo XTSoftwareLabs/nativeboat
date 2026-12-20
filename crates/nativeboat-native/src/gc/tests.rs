@@ -339,3 +339,50 @@ fn full_collections_that_find_little_garbage_come_later() {
     assert_eq!(next_full(1000, 1100, 100), 1000 + 1000 + THRESHOLD);
     assert_eq!(next_full(1000, 1010, 10), 1000 + 1500 + THRESHOLD);
 }
+
+#[test]
+fn dropped_objects_leave_the_registry_at_once() {
+    let empty = || {
+        with_registry(|registry| {
+            registry
+                .objects
+                .borrow()
+                .iter()
+                .filter(|entry| entry.ptr_eq(&Weak::new()))
+                .count()
+        })
+        .unwrap()
+    };
+    let registered = || with_registry(|registry| registry.objects.borrow().len()).unwrap();
+    collect();
+    let gone: Vec<Object> = (0..10).map(|_| object()).collect();
+    drop(gone);
+    assert_eq!(empty(), 10);
+    // A collection drops the empty entries and moves the others, which
+    // still find theirs.
+    let first = object();
+    let moved = object();
+    drop(first);
+    collect();
+    assert_eq!(empty(), 0);
+    let count = registered();
+    drop(moved);
+    assert_eq!((empty(), registered()), (1, count));
+    // An object borrowed while the collector moves it keeps its old
+    // position, which is then another's: its drop leaves that entry.
+    collect();
+    let early = object();
+    let late = object();
+    let later = object();
+    drop(early);
+    let guard = late.data_mut();
+    collect();
+    drop(guard);
+    let later_weak = later.downgrade();
+    drop(late);
+    assert_eq!(empty(), 0);
+    assert!(later_weak.alive());
+    collect();
+    drop(later);
+    assert_eq!(empty(), 1);
+}
