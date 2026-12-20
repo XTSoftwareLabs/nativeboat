@@ -1303,7 +1303,45 @@ fn wrapped_text(kind: &Kind) -> Option<&JsStr> {
     }
 }
 
+/// The shape of an object's properties, for objects made alike to start
+/// with: theirs then are as if the same keys were defined, with the same
+/// attributes, in the same order.
+#[derive(Debug, Clone)]
+pub(crate) struct StartShape(Rc<Shape>);
+
 impl Object {
+    /// The shape of this object's properties, if every one is a data
+    /// property, for [`Object::with_shape`].
+    pub(crate) fn start_shape(&self) -> Option<StartShape> {
+        let data = self.data();
+        let properties = &data.properties;
+        let shape = properties.shape.as_ref()?;
+        let plain = shape.keys.iter().all(|entry| entry.key.is_some())
+            && properties
+                .slots
+                .iter()
+                .all(|slot| matches!(slot, Stored::Data(_)));
+        plain.then(|| StartShape(shape.clone()))
+    }
+
+    /// A new object whose properties are `shape`'s keys holding `values`,
+    /// one for each: as an object [`Object::start_shape`] gave the shape of
+    /// with those values.
+    pub(crate) fn with_shape(
+        prototype: Option<Object>,
+        kind: Kind,
+        shape: &StartShape,
+        values: Vec<Value>,
+    ) -> Object {
+        debug_assert_eq!(shape.0.keys.len(), values.len());
+        let object = Object::new(prototype, kind);
+        object.data_mut().properties = Properties {
+            shape: Some(shape.0.clone()),
+            slots: values.into_iter().map(Stored::Data).collect(),
+        };
+        object
+    }
+
     /// A new object.
     pub fn new(prototype: Option<Object>, kind: Kind) -> Object {
         Object::with_capacity(prototype, kind, 0)

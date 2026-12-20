@@ -202,6 +202,9 @@ pub struct Realm {
     pub(crate) next_notify_id: u32,
     /// Main-process IPC registry shared with engine-free preload contexts.
     electron_ipc_registry: RefCell<Option<crate::electron_ipc::StateHandle>>,
+    /// The shape of a function's own `length` and `name`, which the first
+    /// function made gives the others to start with.
+    function_shape: RefCell<Option<crate::object::StartShape>>,
     /// Preload paths attached to native Electron windows created by this realm.
     electron_window_preloads: Vec<(usize, String)>,
     /// Each window's preload, which runs again for each page it loads.
@@ -1014,6 +1017,7 @@ impl Realm {
             notify_targets: alloc::collections::BTreeMap::new(),
             next_notify_id: 0,
             electron_ipc_registry: RefCell::new(None),
+            function_shape: RefCell::new(None),
             electron_window_preloads: Vec::new(),
             electron_window_preload_paths: Vec::new(),
             electron_loaded_windows: Vec::new(),
@@ -1221,27 +1225,39 @@ impl Realm {
         constructor: bool,
         code: NativeCode,
     ) -> Object {
-        let function = Object::new(
-            Some(self.function_prototype.clone()),
-            Kind::Function {
-                code,
-                constructor,
-                realm: self.id,
-            },
-        );
-        let fixed = |value| Property {
-            slot: Slot::Data {
-                value,
-                writable: false,
-            },
-            enumerable: false,
-            configurable: true,
+        let kind = Kind::Function {
+            code,
+            constructor,
+            realm: self.id,
         };
-        function.define(
-            crate::string::static_key!("length"),
-            fixed(Value::Number(f64::from(length))),
-        );
-        function.define(crate::string::static_key!("name"), fixed(Value::str(name)));
+        let length = Value::Number(f64::from(length));
+        let name = Value::str(name);
+        // Every function starts with the same two keys: after the first,
+        // the others take its shape instead of defining them.
+        let shape = self.function_shape.borrow().clone();
+        let function = match shape {
+            Some(shape) => Object::with_shape(
+                Some(self.function_prototype.clone()),
+                kind,
+                &shape,
+                alloc::vec![length, name],
+            ),
+            None => {
+                let function = Object::new(Some(self.function_prototype.clone()), kind);
+                let fixed = |value| Property {
+                    slot: Slot::Data {
+                        value,
+                        writable: false,
+                    },
+                    enumerable: false,
+                    configurable: true,
+                };
+                function.define(crate::string::static_key!("length"), fixed(length));
+                function.define(crate::string::static_key!("name"), fixed(name));
+                *self.function_shape.borrow_mut() = function.start_shape();
+                function
+            }
+        };
         if constructor {
             let prototype = self.object();
             prototype.define(
