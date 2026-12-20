@@ -423,34 +423,74 @@ const screen = {
 };
 
 const timeOrigin = Date.now() - (host.now() - started);
+// The marks and measures in the order they were made, and by name: pages
+// that mark each keystroke and clear those marks by name, as VS Code's input
+// latency does, cost only their own entries.
 const marks = [];
+const entriesByName = new Map();
+const addEntry = (entry) => {
+  marks.push(entry);
+  let named = entriesByName.get(entry.name);
+  if (!named) entriesByName.set(entry.name, (named = []));
+  named.push(entry);
+  observeEntry(entry);
+  return entry;
+};
+const clearEntries = (type, name) => {
+  if (name === undefined) {
+    let kept = 0;
+    for (const entry of marks) if (entry.entryType !== type) marks[kept++] = entry;
+    marks.length = kept;
+    for (const [key, named] of [...entriesByName]) {
+      const rest = named.filter((entry) => entry.entryType !== type);
+      if (rest.length) entriesByName.set(key, rest);
+      else entriesByName.delete(key);
+    }
+    return;
+  }
+  const key = String(name);
+  const named = entriesByName.get(key);
+  if (!named) return;
+  const rest = [];
+  for (const entry of named) {
+    if (entry.entryType !== type) {
+      rest.push(entry);
+      continue;
+    }
+    // Recent entries are near the end.
+    const index = marks.lastIndexOf(entry);
+    if (index >= 0) marks.splice(index, 1);
+  }
+  if (rest.length) entriesByName.set(key, rest);
+  else entriesByName.delete(key);
+};
 const performance = {
   timeOrigin,
   now: () => host.now() - started,
   mark(name, options = {}) {
-    const entry = { name, entryType: 'mark', startTime: options.startTime ?? performance.now(), duration: 0, detail: options.detail ?? null };
-    marks.push(entry);
-    observeEntry(entry);
-    return entry;
+    const entry = { name: String(name), entryType: 'mark', startTime: options.startTime ?? performance.now(), duration: 0, detail: options.detail ?? null };
+    return addEntry(entry);
   },
   measure(name, start, end) {
-    const time = (mark) => (typeof mark === 'string' ? (marks.find((entry) => entry.name === mark) || { startTime: 0 }).startTime : performance.now());
+    // A mark's name stands for its most recent time.
+    const time = (mark) => {
+      if (typeof mark !== 'string') return performance.now();
+      const named = entriesByName.get(mark) || [];
+      for (let index = named.length - 1; index >= 0; index--) if (named[index].entryType === 'mark') return named[index].startTime;
+      return 0;
+    };
     const startTime = start === undefined ? 0 : time(start);
-    const entry = { name, entryType: 'measure', startTime, duration: (end === undefined ? performance.now() : time(end)) - startTime, detail: null };
-    marks.push(entry);
-    observeEntry(entry);
-    return entry;
+    const entry = { name: String(name), entryType: 'measure', startTime, duration: (end === undefined ? performance.now() : time(end)) - startTime, detail: null };
+    return addEntry(entry);
   },
   getEntries: () => marks.slice(),
-  getEntriesByName: (name, type) => marks.filter((entry) => entry.name === name && (!type || entry.entryType === type)),
+  getEntriesByName: (name, type) => (entriesByName.get(String(name)) || []).filter((entry) => !type || entry.entryType === type),
   getEntriesByType: (type) => marks.filter((entry) => entry.entryType === type),
   clearMarks(name) {
-    const kept = marks.filter((entry) => entry.entryType !== 'mark' || (name !== undefined && entry.name !== name));
-    marks.splice(0, marks.length, ...kept);
+    clearEntries('mark', name);
   },
   clearMeasures(name) {
-    const kept = marks.filter((entry) => entry.entryType !== 'measure' || (name !== undefined && entry.name !== name));
-    marks.splice(0, marks.length, ...kept);
+    clearEntries('measure', name);
   },
   toJSON: () => ({ timeOrigin }),
 };
