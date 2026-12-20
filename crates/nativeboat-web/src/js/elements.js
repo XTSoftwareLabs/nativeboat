@@ -167,15 +167,17 @@ const inlineStyle = (element) => {
 const readOnly = () => {
   throw new DOMException('The style declaration is read-only.', 'NoModificationAllowedError');
 };
-const computedStyle = (element) => {
-  // Computed declarations are live: each read queries the current style.
+const computedStyle = (element, pseudo = '') => {
+  // Computed declarations are live: each read queries the current style,
+  // of the element or of the pseudo-element its second argument names.
   const id = isNode(element) && element.nodeType === 1 ? element[ID] : null;
-  const values = () => id === null ? [] : page.computedStyle(id);
+  const values = () => id === null ? [] : pseudo ? page.computedPseudoStyle(id, pseudo) : page.computedStyle(id);
+  const value = (name) => pseudo ? page.computedPseudoStyleValue(id, pseudo, name) : page.computedStyleValue(id, name);
   return declaration({
     text: () => values().map(([name, value]) => `${name}: ${value};`).join(' '),
     setText: readOnly,
     names: () => values().map(([name]) => name),
-    get: (name) => id === null ? '' : page.computedStyleValue(id, name),
+    get: (name) => id === null ? '' : value(name),
     priority: () => '',
     set: readOnly,
     remove: readOnly,

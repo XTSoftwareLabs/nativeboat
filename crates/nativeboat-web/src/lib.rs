@@ -85,6 +85,17 @@ pub trait Page {
     fn text_rects(&self, node: NodeId, start: u32, end: u32) -> Vec<Rect>;
     /// Whether a media query matches.
     fn match_media(&self, query: &str) -> bool;
+    /// The computed style of an element's pseudo-element, as
+    /// `getComputedStyle(element, pseudo)` gives it; nothing for names that
+    /// style nothing.
+    fn computed_pseudo_style(&self, _node: NodeId, _pseudo: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// One value of a pseudo-element's computed style; empty for names
+    /// that style nothing.
+    fn computed_pseudo_style_value(&self, _node: NodeId, _pseudo: &str, _name: &str) -> String {
+        String::new()
+    }
     /// The focused element changed.
     fn focus(&self, node: Option<NodeId>);
     /// Completes the native IME before a DOM focus or caret change, returning

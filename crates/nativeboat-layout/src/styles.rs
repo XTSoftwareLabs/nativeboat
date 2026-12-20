@@ -1551,6 +1551,28 @@ impl Styles {
         }
     }
 
+    /// A pseudo-element's style as `getComputedStyle` gives it: the style of
+    /// one that generates a box, or one computed from the rules, which
+    /// styles even pseudo-elements without content.
+    pub fn script_pseudo(
+        &self,
+        dom: &Dom,
+        rules: &RuleMap<'_>,
+        node: NodeId,
+        pseudo: &PseudoElement,
+    ) -> Option<Rc<ComputedStyle>> {
+        if let Some(style) = self.pseudo(node, pseudo) {
+            return Some(style.clone());
+        }
+        let element = self.get(node)?;
+        Some(Rc::new(rules.resolve_pseudo_style(
+            &ElementRef::new(dom, node),
+            pseudo,
+            element,
+            &self.environment,
+        )))
+    }
+
     /// The computed style of a `::before`, `::after` or `::placeholder` pseudo-element.
     pub fn pseudo(&self, node: NodeId, pseudo: &PseudoElement) -> Option<&Rc<ComputedStyle>> {
         self.pseudo.get(&(node, pseudo_key(pseudo)))

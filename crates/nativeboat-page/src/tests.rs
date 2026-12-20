@@ -139,6 +139,35 @@ fn viewport_and_cssom_changes_invalidate_cached_geometry() {
 }
 
 #[test]
+fn pseudo_elements_have_computed_styles_with_or_without_content() {
+    // As Chromium gives them to getComputedStyle: VS Code measures its
+    // connected tab's shoulders from `::after` and `::before` widths.
+    let (page, dom) = page(
+        "<style>#fill { width: 130px } #fill::after { content: ''; width: 7px } #fill::before { width: 6px }</style><div id='fill'></div>",
+    );
+    let fill = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "fill")
+        .unwrap();
+    let value = |pseudo: &str, name: &str| page.computed_pseudo_style_value(fill, pseudo, name);
+    assert_eq!(value("::after", "width"), "7px");
+    assert_eq!(value("::after", "content"), "\"\"");
+    assert_eq!(value("::before", "width"), "6px");
+    assert_eq!(value("::before", "content"), "none");
+    assert_eq!(value(":before", "width"), "6px");
+    assert_eq!(value("after", "width"), "7px");
+    // Nothing styles `::marker` here: it inherits from the element.
+    assert_eq!(value("::marker", "width"), "auto");
+    assert_eq!(value("::nope", "width"), "");
+    assert!(page.computed_pseudo_style(fill, "::nope").is_empty());
+    assert!(
+        page.computed_pseudo_style(fill, "::after")
+            .contains(&("width".to_string(), "7px".to_string()))
+    );
+    assert_eq!(page.computed_style_value(fill, "width"), "130px");
+}
+
+#[test]
 fn reduced_motion_restyles_the_page() {
     let (page, dom) = page(
         "<style>body { margin: 0 } #box { height: 10px } @media (prefers-reduced-motion: reduce) { #box { height: 20px } }</style><div id='box'></div>",
