@@ -464,14 +464,6 @@ impl Properties {
         self.shape.as_ref()?.position(key)
     }
 
-    /// Whether most keys the object lacks are refused by its bloom: the
-    /// bit of `fingerprint` is unset.
-    fn lacks(&self, fingerprint: u64) -> bool {
-        self.shape
-            .as_ref()
-            .is_none_or(|shape| shape.bloom & bloom_bit(fingerprint) == 0)
-    }
-
     /// The property at a position [`Properties::position`] gave.
     fn property_at(&self, position: usize) -> Property {
         let entry = &self.shape.as_ref().expect("a position has a shape").keys[position];
@@ -1507,36 +1499,10 @@ impl Object {
                 .then(|| properties.property_at(slot))
         };
         let places = cache.get();
-        // Where the cache says.
-        let mut current = self.clone();
-        for depth in 0..CACHED_DEPTH {
-            let next = {
-                let data = current.data();
-                if !ordinary(&data) {
-                    break;
-                }
-                let address = Rc::as_ptr(&current.0) as usize;
-                let mut here = false;
-                for (holder, slot) in places {
-                    if holder == address || (holder == 0 && depth == 0) {
-                        if let Some(property) = at(&data, slot) {
-                            return Cached::Found(property);
-                        }
-                        here = true;
-                    }
-                }
-                // The key may be on this object, where the cache missed it.
-                if here || !data.properties.lacks(fingerprint) {
-                    break;
-                }
-                data.prototype.clone()
-            };
-            match next {
-                Some(next) => current = next,
-                None => break,
-            }
-        }
-        // Looked up and remembered.
+        // Along the chain: where the cache says, else looked up and
+        // remembered. Most objects the key is not on refuse it by their
+        // bloom; the others are searched where they are, so a key the
+        // cache missed is not looked for from the start again.
         let mut current = self.clone();
         for depth in 0..CACHED_DEPTH {
             let next = {
@@ -1544,12 +1510,16 @@ impl Object {
                 if !ordinary(&data) {
                     return Cached::Unknown;
                 }
+                let address = Rc::as_ptr(&current.0) as usize;
+                for (holder, slot) in places {
+                    if (holder == address || (holder == 0 && depth == 0))
+                        && let Some(property) = at(&data, slot)
+                    {
+                        return Cached::Found(property);
+                    }
+                }
                 if let Some(position) = data.properties.position(key) {
-                    let holder = if depth == 0 {
-                        0
-                    } else {
-                        Rc::as_ptr(&current.0) as usize
-                    };
+                    let holder = if depth == 0 { 0 } else { address };
                     cache.set(holder, position);
                     return Cached::Found(data.properties.property_at(position));
                 }

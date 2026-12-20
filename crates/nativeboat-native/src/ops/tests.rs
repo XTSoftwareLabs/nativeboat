@@ -1169,6 +1169,25 @@ fn site_caches_remember_two_places() {
     // An own property shadows a remembered prototype's.
     a.define(Key::name("name"), Property::data(Value::str("own")));
     assert_eq!(read(&mut realm, &a), "own");
+    // Between the reader and a remembered holder, objects with many keys,
+    // whose bloom refuses few, are searched where they are, and one given
+    // the key later shadows the holder.
+    let middle = Object::new(Some(left.clone()), Kind::Ordinary);
+    for index in 0..80 {
+        middle.define(
+            Key::name(&format!("key{index}")),
+            Property::data(Value::Number(f64::from(index))),
+        );
+    }
+    let below = Object::new(Some(middle.clone()), Kind::Ordinary);
+    for _ in 0..2 {
+        assert_eq!(read(&mut realm, &below), "left");
+    }
+    middle.define(Key::name("name"), Property::data(Value::str("middle")));
+    assert_eq!(read(&mut realm, &below), "middle");
+    // A key removed from its holder is found further along.
+    assert!(middle.delete(&Key::name("name")));
+    assert_eq!(read(&mut realm, &below), "left");
 }
 
 #[test]
