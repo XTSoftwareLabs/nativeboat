@@ -1595,6 +1595,34 @@ impl Styles {
         self.stats
     }
 
+    /// The elements whose selector context changed since `previous` while
+    /// their parent's did not, each with how many elements in the unbroken
+    /// run of changes below it changed, itself included, most first: what
+    /// made a computation match elements again. New elements count as
+    /// changed.
+    pub fn context_changes(&self, dom: &Dom, previous: &Styles) -> Vec<(NodeId, usize)> {
+        let changed: HashSet<NodeId> = self
+            .contexts
+            .iter()
+            .filter(|(node, context)| previous.contexts.get(node) != Some(*context))
+            .map(|(node, _)| *node)
+            .collect();
+        let mut counts: HashMap<NodeId, usize> = HashMap::new();
+        for node in &changed {
+            let mut top = *node;
+            while let Some(parent) = dom
+                .flat_parent_element(top)
+                .filter(|parent| changed.contains(parent))
+            {
+                top = parent;
+            }
+            *counts.entry(top).or_default() += 1;
+        }
+        let mut roots: Vec<(NodeId, usize)> = counts.into_iter().collect();
+        roots.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        roots
+    }
+
     /// Whether an element names itself an anchor or is placed against one.
     pub fn uses_anchors(&self) -> bool {
         self.anchoring

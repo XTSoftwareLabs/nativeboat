@@ -124,6 +124,25 @@ struct ParsedSheets {
     container_units: bool,
 }
 
+/// An element as a selector names it, for traces: its name, id and
+/// classes.
+fn element_label(dom: &nativeboat_dom::Dom, node: NodeId) -> String {
+    let mut label = String::from(dom.local_name(node).unwrap_or("?"));
+    if let Some(id) = dom.get_attribute(node, "id") {
+        label.push('#');
+        label.push_str(id);
+    }
+    for class in dom
+        .get_attribute(node, "class")
+        .unwrap_or("")
+        .split_ascii_whitespace()
+    {
+        label.push('.');
+        label.push_str(class);
+    }
+    label
+}
+
 /// Whether CSS text uses container queries or their units, which depend
 /// on the sizes elements are laid out at.
 fn uses_container_units(source: &str) -> bool {
@@ -1160,8 +1179,21 @@ impl DocumentPage {
                     renumbering.removed()
                 ),
             };
+            // The elements whose changes made others match again.
+            let roots: Vec<String> = previous
+                .map(|previous| styles.context_changes(&dom, &previous.styles))
+                .unwrap_or_default()
+                .iter()
+                .take(3)
+                .map(|(node, count)| alloc::format!("{} {count}", element_label(&dom, *node)))
+                .collect();
+            let roots = if roots.is_empty() {
+                String::new()
+            } else {
+                alloc::format!("; changed under {}", roots.join(", "))
+            };
             alloc::format!(
-                "style {:.2} ms{change}, {styled} elements, {matched} matches and {kept} styles reused, {copied} kept with unchanged subtrees",
+                "style {:.2} ms{change}, {styled} elements, {matched} matches and {kept} styles reused, {copied} kept with unchanged subtrees{roots}",
                 nativeboat_native::platform::now() - started,
             )
         });
