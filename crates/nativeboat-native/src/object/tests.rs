@@ -694,6 +694,34 @@ fn objects_stay_small() {
     );
 }
 
+/// Objects used as maps lead from the root shape to a shape for each first
+/// key: objects with the same first key still share theirs, and the
+/// transitions of objects gone are dropped.
+#[test]
+fn many_first_keys_keep_their_shapes_shared() {
+    let made = |name: &str| {
+        let object = Object::new(None, Kind::Ordinary);
+        object.define(Key::name(name), data(1.0));
+        object
+    };
+    let shape = |object: &Object| object.data().properties.shape.clone().unwrap();
+    let maps: Vec<Object> = (0..500)
+        .map(|index| made(&alloc::format!("key{index}")))
+        .collect();
+    let again = made("key250");
+    assert!(Rc::ptr_eq(&shape(&maps[250]), &shape(&again)));
+    assert_eq!(number(again.own_property(&Key::name("key250"))), Some(1.0));
+    let root = root_shape().unwrap();
+    let count = || root.shared.as_ref().unwrap().transitions.borrow().len();
+    assert!(count() >= 500);
+    drop(maps);
+    drop(again);
+    for index in 0..600 {
+        drop(made(&alloc::format!("gone{index}")));
+    }
+    assert!(count() < 100, "{}", count());
+}
+
 /// Objects whose properties were made in the same order with the same
 /// attributes share one shape; one that removes a key or changes one's
 /// attributes gets its own, leaving the others as they were.
