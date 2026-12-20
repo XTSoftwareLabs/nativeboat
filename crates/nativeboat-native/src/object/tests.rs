@@ -854,3 +854,49 @@ fn functions_after_the_first_start_with_its_shape() {
     assert!(first.own_property(&Key::name("extra")).is_none());
     assert_eq!(number(third.own_property(&Key::name("extra"))), Some(1.0));
 }
+
+#[test]
+fn arguments_objects_hold_their_values_length_callee_and_iterator() {
+    let realm = crate::Realm::new();
+    let values = [Value::Number(1.0), Value::str("two"), Value::Undefined];
+    let arguments = realm.arguments(&values);
+    let iterator = Key::Symbol(realm.symbols.iterator.clone());
+    assert_eq!(
+        arguments.own_keys(),
+        [
+            Key::Index(0),
+            Key::Index(1),
+            Key::Index(2),
+            Key::name("length"),
+            Key::name("callee"),
+            iterator.clone(),
+        ]
+    );
+    assert_eq!(number(arguments.own_property(&Key::Index(0))), Some(1.0));
+    let element = arguments.own_property(&Key::Index(1)).unwrap();
+    assert!(element.enumerable && element.configurable);
+    let length = arguments.own_property(&Key::name("length")).unwrap();
+    assert!(!length.enumerable && length.configurable);
+    assert_eq!(number(Some(length)), Some(3.0));
+    let callee = arguments.own_property(&Key::name("callee")).unwrap();
+    assert!(!callee.enumerable && !callee.configurable);
+    assert!(matches!(
+        callee.slot,
+        Slot::Accessor {
+            get: Some(_),
+            set: Some(_)
+        }
+    ));
+    assert!(arguments.own_property(&iterator).is_some());
+    // The object changes as any other: keys added and replaced.
+    arguments.define(Key::Index(5), data(6.0));
+    arguments.define(Key::Index(0), data(7.0));
+    assert_eq!(number(arguments.own_property(&Key::Index(5))), Some(6.0));
+    assert_eq!(number(arguments.own_property(&Key::Index(0))), Some(7.0));
+    // Without values, the same keys but the indices.
+    let empty = realm.arguments(&[]);
+    assert_eq!(
+        empty.own_keys(),
+        [Key::name("length"), Key::name("callee"), iterator]
+    );
+}

@@ -1370,6 +1370,46 @@ impl Object {
         Object(object)
     }
 
+    /// A new object with `properties`, whose keys are distinct and include
+    /// an index, as defining them in order on an ordinary object gives it:
+    /// a shape of its own, which an index key gives an object, built at
+    /// once instead of key by key.
+    pub(crate) fn with_own_properties(
+        prototype: Option<Object>,
+        kind: Kind,
+        properties: Vec<(Key, Property)>,
+    ) -> Object {
+        debug_assert!(
+            properties
+                .iter()
+                .any(|(key, _)| matches!(key, Key::Index(_)))
+        );
+        let object = Object::with_capacity(prototype, kind, properties.len());
+        {
+            let mut data = object.data_mut();
+            let mut shape = Shape::empty(false);
+            shape.keys.reserve_exact(properties.len());
+            for (key, property) in properties {
+                let Property {
+                    slot,
+                    enumerable,
+                    configurable,
+                } = property;
+                let (stored, writable) = Stored::of(slot);
+                data.properties.slots.push(stored);
+                shape.push(ShapeKey {
+                    fingerprint: key_fingerprint(&key),
+                    key: Some(key),
+                    enumerable,
+                    configurable,
+                    writable,
+                });
+            }
+            data.properties.shape = Some(Rc::new(shape));
+        }
+        object
+    }
+
     /// A handle that does not keep the object alive.
     pub fn downgrade(&self) -> WeakObject {
         WeakObject(Rc::downgrade(&self.0))
