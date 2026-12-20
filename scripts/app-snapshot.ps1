@@ -46,31 +46,51 @@ public static class Snapshot {
         public IntPtr RegionSize; public uint State, Protect, Type;
     }
 
+    [DllImport("kernel32.dll", EntryPoint = "K32QueryWorkingSetEx")] static extern bool QueryWorkingSetEx(IntPtr process, [In, Out] IntPtr[] info, int size);
+
     // A process's committed memory by kind, in MB: private (heaps, stacks),
     // image pages it may write (data sections, copied on write), other
-    // image pages, and mapped files; with the largest private regions.
+    // image pages, and mapped files; with, for each, the pages resident and
+    // not shared with other processes, which Task Manager counts.
     public static string Regions(int id) {
         IntPtr process = OpenProcess(0x0410, false, id);
         if (process == IntPtr.Zero) return "regions unavailable";
-        long priv = 0, imageWritable = 0, image = 0, mapped = 0; var large = new System.Collections.Generic.List<long>();
+        var committed = new long[4]; var resident = new long[4];
+        var large = new System.Collections.Generic.List<long>();
+        var pages = new System.Collections.Generic.List<long>(); var kinds = new System.Collections.Generic.List<byte>();
         IntPtr address = IntPtr.Zero; MEMORY_BASIC_INFORMATION info;
         while (VirtualQueryEx(process, address, out info, (IntPtr)Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION))) != IntPtr.Zero) {
             long size = info.RegionSize.ToInt64();
             if (info.State == 0x1000) {
                 bool writable = (info.Protect & 0xCC) != 0;
-                if (info.Type == 0x20000) { priv += size; large.Add(size); }
-                else if (info.Type == 0x1000000) { if (writable) imageWritable += size; else image += size; }
-                else mapped += size;
+                int kind = info.Type == 0x20000 ? 0 : info.Type == 0x1000000 ? (writable ? 1 : 2) : 3;
+                committed[kind] += size;
+                if (kind == 0) large.Add(size);
+                for (long page = 0; page < size; page += 4096) { pages.Add(info.BaseAddress.ToInt64() + page); kinds.Add((byte)kind); }
             }
             long next = info.BaseAddress.ToInt64() + size;
             if (next <= address.ToInt64()) break;
             address = (IntPtr)next;
         }
+        // Each entry is the page's address, then its attributes: bit 0
+        // valid (resident), bit 15 shared.
+        const int batch = 65536;
+        var entries = new IntPtr[2 * batch];
+        for (int first = 0; first < pages.Count; first += batch) {
+            int n = Math.Min(batch, pages.Count - first);
+            for (int i = 0; i < n; i++) { entries[2 * i] = (IntPtr)pages[first + i]; entries[2 * i + 1] = IntPtr.Zero; }
+            if (!QueryWorkingSetEx(process, entries, n * 2 * IntPtr.Size)) continue;
+            for (int i = 0; i < n; i++) {
+                long attributes = entries[2 * i + 1].ToInt64();
+                if ((attributes & 1) != 0 && (attributes & 0x8000) == 0) resident[kinds[first + i]] += 4096;
+            }
+        }
         CloseHandle(process);
         large.Sort(); large.Reverse();
         var top = string.Join(" ", large.GetRange(0, Math.Min(5, large.Count)).ConvertAll(x => (x / 1048576.0).ToString("0.0")));
-        return string.Format("committed private {0} MB (largest {1}), image writable {2} MB, image other {3} MB, mapped {4} MB",
-            priv / 1048576, top, imageWritable / 1048576, image / 1048576, mapped / 1048576);
+        return string.Format("committed (private resident) MB: private {0} ({1}; largest {2}), image writable {3} ({4}), image other {5} ({6}), mapped {7} ({8})",
+            committed[0] / 1048576, resident[0] / 1048576, top, committed[1] / 1048576, resident[1] / 1048576,
+            committed[2] / 1048576, resident[2] / 1048576, committed[3] / 1048576, resident[3] / 1048576);
     }
     [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
         public int Size, Flags;
