@@ -169,8 +169,15 @@ fn buffer(realm: &mut Realm, value: &Value) -> Result<(Bytes, usize, usize), Thr
 
 /// A copy of a view's bytes.
 fn contents(range: &(Bytes, usize, usize)) -> Vec<u8> {
+    view(range, <[u8]>::to_vec)
+}
+
+/// `read` of a view's bytes in place, so that reading a part of a large
+/// buffer costs that part only. Callers convert their arguments first: no
+/// script runs while the bytes are borrowed.
+fn view<T>(range: &(Bytes, usize, usize), read: impl FnOnce(&[u8]) -> T) -> T {
     let (bytes, offset, length) = range;
-    bytes.borrow()[*offset..*offset + *length].to_vec()
+    read(&bytes.borrow()[*offset..*offset + *length])
 }
 
 fn string(realm: &mut Realm, value: &Value) -> Result<JsStr, Thrown> {
@@ -245,27 +252,27 @@ fn ordering(left: &[u8], right: &[u8], left_length: usize, right_length: usize) 
 }
 
 fn compare(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
-    let left = contents(&buffer(realm, &arg(args, 0))?);
-    let right = contents(&buffer(realm, &arg(args, 1))?);
-    let length = left.len().min(right.len());
-    Ok(ordering(
-        &left[..length],
-        &right[..length],
-        left.len(),
-        right.len(),
-    ))
+    let left = buffer(realm, &arg(args, 0))?;
+    let right = buffer(realm, &arg(args, 1))?;
+    Ok(view(&left, |left| {
+        view(&right, |right| {
+            let length = left.len().min(right.len());
+            ordering(&left[..length], &right[..length], left.len(), right.len())
+        })
+    }))
 }
 
 fn compare_offset(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
-    let source = contents(&buffer(realm, &arg(args, 0))?);
-    let target = contents(&buffer(realm, &arg(args, 1))?);
+    let source_view = buffer(realm, &arg(args, 0))?;
+    let target_view = buffer(realm, &arg(args, 1))?;
+    let (source_size, target_size) = (source_view.2, target_view.2);
     let target_start = index(realm, &arg(args, 2), 0)?;
     let source_start = index(realm, &arg(args, 3), 0)?;
-    let target_end = index(realm, &arg(args, 4), target.len())?;
-    let source_end = index(realm, &arg(args, 5), source.len())?;
+    let target_end = index(realm, &arg(args, 4), target_size)?;
+    let source_end = index(realm, &arg(args, 5), source_size)?;
     for (start, length, name) in [
-        (source_start, source.len(), "sourceStart"),
-        (target_start, target.len(), "targetStart"),
+        (source_start, source_size, "sourceStart"),
+        (target_start, target_size, "targetStart"),
     ] {
         if start > length {
             let message = format!("The value of \"{name}\" is out of range.");
@@ -281,14 +288,18 @@ fn compare_offset(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
     let target_length = target_end.saturating_sub(target_start);
     let length = source_length
         .min(target_length)
-        .min(source.len() - source_start)
-        .min(target.len() - target_start);
-    Ok(ordering(
-        &source[source_start..source_start + length],
-        &target[target_start..target_start + length],
-        source_length,
-        target_length,
-    ))
+        .min(source_size - source_start)
+        .min(target_size - target_start);
+    Ok(view(&source_view, |source| {
+        view(&target_view, |target| {
+            ordering(
+                &source[source_start..source_start + length],
+                &target[target_start..target_start + length],
+                source_length,
+                target_length,
+            )
+        })
+    }))
 }
 
 fn copy(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
@@ -432,48 +443,44 @@ fn find(haystack: &[u8], needle: &[u8], offset: i64, forward: bool, width: usize
 }
 
 fn index_of_buffer(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
-    let haystack = contents(&buffer(realm, &arg(args, 0))?);
-    let needle = contents(&buffer(realm, &arg(args, 1))?);
+    let haystack = buffer(realm, &arg(args, 0))?;
+    let needle = buffer(realm, &arg(args, 1))?;
     let width = if integer(&arg(args, 3)) == 3 { 2 } else { 1 };
     let forward = ops::to_boolean(&arg(args, 4));
-    Ok(find(
-        &haystack,
-        &needle,
-        integer(&arg(args, 2)),
-        forward,
-        width,
-    ))
+    let offset = integer(&arg(args, 2));
+    Ok(view(&haystack, |haystack| {
+        view(&needle, |needle| {
+            find(haystack, needle, offset, forward, width)
+        })
+    }))
 }
 
 fn index_of_number(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
-    let haystack = contents(&buffer(realm, &arg(args, 0))?);
+    let haystack = buffer(realm, &arg(args, 0))?;
     let needle = [ops::to_uint32(realm, &arg(args, 1))? as u8];
     let forward = ops::to_boolean(&arg(args, 3));
-    Ok(find(&haystack, &needle, integer(&arg(args, 2)), forward, 1))
+    let offset = integer(&arg(args, 2));
+    Ok(view(&haystack, |haystack| {
+        find(haystack, &needle, offset, forward, 1)
+    }))
 }
 
 fn index_of_string(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
-    let mut haystack = contents(&buffer(realm, &arg(args, 0))?);
+    let haystack = buffer(realm, &arg(args, 0))?;
     let needle = string(realm, &arg(args, 1))?;
     let selected = encoding::numbered(integer(&arg(args, 3)) as i32).unwrap_or(Encoding::Utf8);
-    let width = if selected == Encoding::Utf16Le {
-        haystack.truncate(haystack.len() & !1);
-        2
-    } else {
-        1
-    };
+    // UTF-16 searches whole units: an odd last byte is left out.
+    let width = if selected == Encoding::Utf16Le { 2 } else { 1 };
     let needle = match selected {
         Encoding::Utf16Le | Encoding::Latin1 => encoding::encode(needle.units(), selected),
         _ => encoding::encode(needle.units(), Encoding::Utf8),
     };
     let forward = ops::to_boolean(&arg(args, 4));
-    Ok(find(
-        &haystack,
-        &needle,
-        integer(&arg(args, 2)),
-        forward,
-        width,
-    ))
+    let offset = integer(&arg(args, 2));
+    Ok(view(&haystack, |haystack| {
+        let whole = haystack.len() - haystack.len() % width;
+        find(&haystack[..whole], &needle, offset, forward, width)
+    }))
 }
 
 fn swap(realm: &mut Realm, args: &[Value], width: usize) -> Completion {
@@ -508,16 +515,19 @@ fn btoa(realm: &mut Realm, _: Value, args: &[Value]) -> Completion {
 
 /// `buffer.<encoding>Slice(start, end)`.
 fn slice(realm: &mut Realm, this: &Value, args: &[Value], selected: Encoding) -> Completion {
-    let bytes = contents(&buffer(realm, this)?);
-    if bytes.is_empty() {
+    let bytes = buffer(realm, this)?;
+    let size = bytes.2;
+    if size == 0 {
         return Ok(Value::str(""));
     }
     let start = index(realm, &arg(args, 0), 0)?;
-    let end = index(realm, &arg(args, 1), bytes.len())?.max(start);
-    if end > bytes.len() {
+    let end = index(realm, &arg(args, 1), size)?.max(start);
+    if end > size {
         return Err(out_of_range(realm));
     }
-    let units = encoding::decode(&bytes[start..end], selected);
+    let units = view(&bytes, |bytes| {
+        encoding::decode(&bytes[start..end], selected)
+    });
     Ok(Value::String(JsStr::from_units(&units)))
 }
 
