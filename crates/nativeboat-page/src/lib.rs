@@ -2409,7 +2409,7 @@ impl Page for DocumentPage {
     fn sheet_rules(&self, owner: NodeId, rules: &str) {
         self.inserted
             .borrow_mut()
-            .insert(owner, vec![String::from(rules)]);
+            .insert(owner, Vec::from([String::from(rules)]));
         self.sheet_version
             .set(self.sheet_version.get().wrapping_add(1));
         self.view_version
