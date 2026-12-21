@@ -281,12 +281,44 @@ fn render(values: &[nativeboat_css::values::ComponentValue]) -> String {
     text.trim().to_owned()
 }
 
+/// A hash of an element's attributes, kept until they change. It is a
+/// cache, so elements equal whatever their caches hold.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AttributesHash(core::cell::Cell<Option<u64>>);
+
+impl PartialEq for AttributesHash {
+    fn eq(&self, _: &AttributesHash) -> bool {
+        true
+    }
+}
+
+/// Hashes text a word at a time, after its length.
+fn hash_text(hash: u64, text: &str) -> u64 {
+    let mix = |hash: u64, word: u64| {
+        (hash ^ word)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .rotate_left(29)
+    };
+    let mut hash = mix(hash, text.len() as u64);
+    let mut chunks = text.as_bytes().chunks_exact(8);
+    for chunk in &mut chunks {
+        let mut word = [0; 8];
+        word.copy_from_slice(chunk);
+        hash = mix(hash, u64::from_le_bytes(word));
+    }
+    let rest = chunks.remainder();
+    let mut last = [0; 8];
+    last[..rest.len()].copy_from_slice(rest);
+    mix(hash, u64::from_le_bytes(last))
+}
+
 /// Element data.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElementData {
     pub(crate) namespace: Namespace,
     pub(crate) name: String,
     pub(crate) attributes: Vec<(String, String)>,
+    attributes_hash: AttributesHash,
     pub(crate) style: InlineStyle,
     pub(crate) value: Option<String>,
     pub(crate) checked: Option<bool>,
@@ -301,6 +333,7 @@ impl ElementData {
             namespace,
             name,
             attributes: Vec::new(),
+            attributes_hash: AttributesHash::default(),
             style: InlineStyle::default(),
             value: None,
             checked: None,
@@ -404,6 +437,26 @@ impl Dom {
             .map_or(&[], |element| element.attributes.as_slice())
     }
 
+    /// A hash of an element's attributes, their names and values in order,
+    /// kept until they change: styling hashes what selectors read of every
+    /// element on every restyle. Nodes that are not elements hash to 0.
+    pub fn attributes_hash(&self, id: NodeId) -> u64 {
+        let Some(element) = self.element(id) else {
+            return 0;
+        };
+        if let Some(hash) = element.attributes_hash.0.get() {
+            return hash;
+        }
+        let hash = element
+            .attributes
+            .iter()
+            .fold(0x243F_6A88_85A3_08D3, |hash, (name, value)| {
+                hash_text(hash_text(hash, name), value)
+            });
+        element.attributes_hash.0.set(Some(hash));
+        hash
+    }
+
     /// The attributes in order.
     pub fn attributes(&self, id: NodeId) -> Vec<(String, String)> {
         self.element(id)
@@ -440,6 +493,7 @@ impl Dom {
             Some(entry) => entry.1 = value.to_owned(),
             None => element.attributes.push((key.clone(), value.to_owned())),
         }
+        element.attributes_hash = AttributesHash::default();
         if key == "style" {
             element.style = InlineStyle::parse(value);
         }
@@ -469,6 +523,7 @@ impl Dom {
             return;
         };
         let (_, old) = element.attributes.remove(position);
+        element.attributes_hash = AttributesHash::default();
         if key == "style" {
             element.style = InlineStyle::default();
         }
