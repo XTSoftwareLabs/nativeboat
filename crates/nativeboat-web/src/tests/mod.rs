@@ -29,6 +29,8 @@ struct FakePage {
     composition: RefCell<Option<String>>,
     /// Computed values an element has besides the fixed ones, by node id.
     styles: RefCell<std::collections::HashMap<u32, Vec<(String, String)>>>,
+    /// The rules inserted into style sheets, by owner.
+    rules: RefCell<std::collections::HashMap<u32, Vec<String>>>,
 }
 
 impl Page for FakePage {
@@ -174,9 +176,35 @@ impl Page for FakePage {
     }
 
     fn sheet_rules(&self, owner: NodeId, rules: &str) {
+        let count = rules.lines().count();
+        self.rules
+            .borrow_mut()
+            .insert(owner.0, rules.lines().map(str::to_owned).collect());
         self.calls
             .borrow_mut()
-            .push(format!("rules {} {}", owner.0, rules.lines().count()));
+            .push(format!("rules {} {count}", owner.0));
+    }
+
+    fn sheet_rule_inserted(&self, owner: NodeId, index: u32, rule: &str) {
+        let mut all = self.rules.borrow_mut();
+        let rules = all.entry(owner.0).or_default();
+        rules.insert((index as usize).min(rules.len()), rule.to_owned());
+        let count = rules.len();
+        self.calls
+            .borrow_mut()
+            .push(format!("rules {} {count}", owner.0));
+    }
+
+    fn sheet_rule_deleted(&self, owner: NodeId, index: u32) {
+        let mut all = self.rules.borrow_mut();
+        let rules = all.entry(owner.0).or_default();
+        if (index as usize) < rules.len() {
+            rules.remove(index as usize);
+        }
+        let count = rules.len();
+        self.calls
+            .borrow_mut()
+            .push(format!("rules {} {count}", owner.0));
     }
 
     fn text_selection(&self, node: NodeId) -> Option<(u32, u32)> {

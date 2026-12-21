@@ -132,6 +132,18 @@ fn viewport_and_cssom_changes_invalidate_cached_geometry() {
     assert!(page.match_media("(max-width: 500px)"));
     page.sheet_rules(theme, "#editor { width: 120px }");
     assert_eq!(page.rect(editor).unwrap().width, 120.0);
+    // Rules inserted after it win; a deleted one no longer applies, and
+    // indexes past the end insert last or delete nothing.
+    page.sheet_rule_inserted(theme, 5, "#editor { width: 140px }");
+    assert_eq!(page.rect(editor).unwrap().width, 140.0);
+    page.sheet_rule_inserted(theme, 0, "#editor { width: 90px }");
+    assert_eq!(page.rect(editor).unwrap().width, 140.0);
+    page.sheet_rule_deleted(theme, 2);
+    page.sheet_rule_deleted(theme, 9);
+    assert_eq!(page.rect(editor).unwrap().width, 120.0);
+    page.sheet_rules(theme, "");
+    page.sheet_rule_deleted(theme, 0);
+    assert_eq!(page.rect(editor).unwrap().width, 200.0);
     let mut environment = page.environment.get();
     environment.media.dark = true;
     page.set_environment(environment);

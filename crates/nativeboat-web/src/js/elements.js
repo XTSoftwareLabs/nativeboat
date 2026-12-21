@@ -295,11 +295,20 @@ const cssRule = (text, sheet) => {
 };
 
 const SHEET = Symbol('nativeboat.sheet');
-// Rules inserted into a <style> element's sheet go to the renderer, and
-// those of a constructed sheet to the documents and shadow roots that
-// adopted it.
-const publishRules = (state) => {
-  if (state.owner) page.sheetRules(state.owner[ID], state.rules.join('\n'));
+// Rules inserted into a <style> element's sheet go to the renderer, one
+// change at a time (sending them all for each made copying a sheet rule by
+// rule quadratic), and those of a constructed sheet to the documents and
+// shadow roots that adopted it. `change` is the index of a rule inserted, or
+// `~index` of one deleted; without it all the rules go anew.
+const publishRules = (state, change) => {
+  if (state.owner) {
+    const owner = state.owner[ID];
+    if (change === undefined) {
+      page.sheetRules(owner, '');
+      state.rules.forEach((rule, index) => page.sheetRuleInserted(owner, index, rule));
+    } else if (change >= 0) page.sheetRuleInserted(owner, change, state.rules[change]);
+    else page.sheetRuleDeleted(owner, ~change);
+  }
   if (state.adopters) for (const style of state.adopters.values()) style.textContent = state.rules.join('\n');
 };
 // A sheet's rules, as `cssRules` gives them: those of its owner's text, then
@@ -368,7 +377,7 @@ class CSSStyleSheet extends StyleSheet {
     const text = String(rule);
     state.rules.splice(position, 0, text);
     list.rules.splice(list.own + position, 0, cssRule(text, this));
-    publishRules(state);
+    publishRules(state, position);
     return Number(index);
   }
 
@@ -379,7 +388,7 @@ class CSSStyleSheet extends StyleSheet {
     if (position < 0 || position >= state.rules.length) throw new DOMException('The index is out of range.', 'IndexSizeError');
     state.rules.splice(position, 1);
     list.rules.splice(list.own + position, 1);
-    publishRules(state);
+    publishRules(state, ~position);
   }
 
   addRule(selector, style, index = this.cssRules.length) {

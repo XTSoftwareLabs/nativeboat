@@ -138,8 +138,14 @@ pub trait Page {
     /// Saves an IndexedDB database file; empty contents remove it.
     fn save_database(&self, _key: &str, _data: &str) {}
     /// The rules inserted into the style sheet of a `<style>` element
-    /// through the CSSOM, which add to its text.
+    /// through the CSSOM, which add to its text: all of them anew, as one
+    /// text.
     fn sheet_rules(&self, owner: NodeId, rules: &str);
+    /// A rule inserted into the style sheet of a `<style>` element, at an
+    /// index among those inserted.
+    fn sheet_rule_inserted(&self, owner: NodeId, index: u32, rule: &str);
+    /// A rule deleted from those inserted into a `<style>` element's sheet.
+    fn sheet_rule_deleted(&self, owner: NodeId, index: u32);
     /// The selection the platform shows in a text control, as offsets into
     /// its value; `None` when the element is not shown as a text control.
     fn text_selection(&self, node: NodeId) -> Option<(u32, u32)>;

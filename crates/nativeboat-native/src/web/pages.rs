@@ -30,6 +30,8 @@ const NODE_FIRST: &[&str] = &[
     "scrollIntoView",
     "scrollSize",
     "selectText",
+    "sheetRuleDeleted",
+    "sheetRuleInserted",
     "sheetRules",
     "textRects",
     "textSelection",
