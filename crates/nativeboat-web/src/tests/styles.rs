@@ -46,6 +46,13 @@ fn style_sheets() {
         sheet.insertRule('@layer x;', 2); eq(sheet.cssRules[2].type, 0, 'unknown at');
         sheet.addRule('i', 'color: green'); eq(sheet.cssRules.length, 6, 'add rule'); sheet.deleteRule(2); sheet.removeRule(2);
         throws(() => sheet.insertRule('x {}', 99), 'IndexSizeError', 'insert range'); throws(() => sheet.deleteRule(0), 'IndexSizeError', 'delete own');
+        // The list is live, and its rules stay the same objects.
+        const live = sheet.cssRules, first = live[0]; sheet.insertRule('u {}', 3);
+        eq([live.length, live[3].selectorText, sheet.cssRules === live, sheet.cssRules[0] === first], [5, 'u', true, true], 'live list');
+        sheet.deleteRule(3); eq(live.length, 4, 'live delete');
+        // A change of the owner's text makes its rules again, after it and with the inserted ones.
+        element.textContent = 'q { color: blue }'; eq([live.length, live[0].selectorText, live[1].type], [3, 'q', 4], 'new text');
+        element.textContent = 'p { color: red } /* note */ .a { margin: 0 }';
         eq(sheet.ownerNode, element, 'owner'); eq(sheet.type + sheet.href + sheet.disabled, 'text/cssnullfalse', 'props'); eq(sheet.media.length, 0, 'media');
         eq(web.styleSheets()[0][1].includes('@media print'), true, 'renderer text'); eq(web.styleSheets()[0][1].split('\n').length, 3, 'inserted lines');
         const constructed = new CSSStyleSheet(); constructed.replaceSync('a { color: red } b { color: blue }'); eq(constructed.cssRules.length, 2, 'replace');

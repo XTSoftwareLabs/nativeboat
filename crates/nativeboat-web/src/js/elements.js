@@ -302,6 +302,24 @@ const publishRules = (state) => {
   if (state.owner) page.sheetRules(state.owner[ID], state.rules.join('\n'));
   if (state.adopters) for (const style of state.adopters.values()) style.textContent = state.rules.join('\n');
 };
+// A sheet's rules, as `cssRules` gives them: those of its owner's text, then
+// those inserted. The list is live, as a CSSRuleList is, and kept while the
+// owner's text stays the same: splitting the text and making every rule for
+// each read made copying a large sheet rule by rule quadratic, as VS Code
+// copies its sheets into the windows it opens.
+const ruleList = (sheet) => {
+  const state = sheet[SHEET];
+  const text = state.owner ? state.owner.textContent : '';
+  const list = (state.list ??= { text: null, own: 0, rules: [] });
+  if (list.text !== text) {
+    const own = text ? splitRules(text) : [];
+    list.rules.length = 0;
+    for (const rule of [...own, ...state.rules]) list.rules.push(cssRule(rule, sheet));
+    list.text = text;
+    list.own = own.length;
+  }
+  return list;
+};
 class StyleSheet {
   constructor() {
     illegal();
@@ -335,9 +353,7 @@ class CSSStyleSheet extends StyleSheet {
   }
 
   get cssRules() {
-    const owner = this[SHEET].owner;
-    const text = owner ? splitRules(owner.textContent) : [];
-    return [...text, ...this[SHEET].rules].map((rule) => cssRule(rule, this));
+    return ruleList(this).rules;
   }
 
   get rules() {
@@ -346,20 +362,23 @@ class CSSStyleSheet extends StyleSheet {
 
   insertRule(rule, index = 0) {
     const state = this[SHEET];
-    const ownText = state.owner ? splitRules(state.owner.textContent).length : 0;
-    const position = Math.max(0, Number(index) - ownText);
+    const list = ruleList(this);
+    const position = Math.max(0, Number(index) - list.own);
     if (position > state.rules.length) throw new DOMException('The index is out of range.', 'IndexSizeError');
-    state.rules.splice(position, 0, String(rule));
+    const text = String(rule);
+    state.rules.splice(position, 0, text);
+    list.rules.splice(list.own + position, 0, cssRule(text, this));
     publishRules(state);
     return Number(index);
   }
 
   deleteRule(index) {
     const state = this[SHEET];
-    const ownText = state.owner ? splitRules(state.owner.textContent).length : 0;
-    const position = Number(index) - ownText;
+    const list = ruleList(this);
+    const position = Number(index) - list.own;
     if (position < 0 || position >= state.rules.length) throw new DOMException('The index is out of range.', 'IndexSizeError');
     state.rules.splice(position, 1);
+    list.rules.splice(list.own + position, 1);
     publishRules(state);
   }
 
@@ -372,8 +391,12 @@ class CSSStyleSheet extends StyleSheet {
   }
 
   replaceSync(text) {
-    this[SHEET].rules = splitRules(String(text));
-    publishRules(this[SHEET]);
+    const state = this[SHEET];
+    state.rules = splitRules(String(text));
+    // The list holds the new rules.
+    if (state.list) state.list.text = null;
+    ruleList(this);
+    publishRules(state);
   }
 
   replace(text) {
