@@ -193,6 +193,7 @@ const SCRIPT: &str = concat!(
     include_str!("js/composition.js"),
     include_str!("js/edit-context.js"),
     include_str!("js/editing-history.js"),
+    include_str!("js/opened-globals.js"),
     "\n})"
 );
 

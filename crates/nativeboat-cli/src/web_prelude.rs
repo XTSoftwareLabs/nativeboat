@@ -27,6 +27,7 @@ const PARTS: &[crate::Text] = &[
     nativeboat_conceal::text!("../../nativeboat-web/src/js/composition.js"),
     nativeboat_conceal::text!("../../nativeboat-web/src/js/edit-context.js"),
     nativeboat_conceal::text!("../../nativeboat-web/src/js/editing-history.js"),
+    nativeboat_conceal::text!("../../nativeboat-web/src/js/opened-globals.js"),
 ];
 
 /// The global scope of a worker, which the prelude runs in a worker's realm

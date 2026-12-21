@@ -2490,7 +2490,8 @@ const openBlank = (name, features) => {
   if (typeof host.openBlank !== 'function') return null;
   const doc = detachedHTMLDocument('<!DOCTYPE html><html><head></head><body></body></html>');
   native.showDocument(doc[ID], true);
-  const blank = Object.create(global);
+  // Its global has the runtime's globals, without the page's own.
+  const blank = Object.create(openedGlobals);
   adopt(native.createTarget(), blank);
   const state = { document: doc, name, closed: false, focused: false };
   hidden(blank, BLANK, state);
