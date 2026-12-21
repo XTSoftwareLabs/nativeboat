@@ -707,6 +707,8 @@ fn blank_windows_show_documents_their_opener_builds() {
     page.check(
         r#"
         const opened = [];
+        globalThis.pageOwn = true;
+        Object.defineProperty(window, 'windowId', { get: () => 1 });
         nbhost.openBlank = (id, name, features) => { opened.push([id, name, features]); return true; };
         nbhost.closeBlank = (id) => opened.push(['close', id]);
         const blank = window.open('about:blank', undefined, 'popup=yes,width=300');
@@ -715,6 +717,9 @@ fn blank_windows_show_documents_their_opener_builds() {
         assert(blank.window === blank && blank.self === blank && blank.top === blank, 'its own window');
         assert(blank.opener === window && blank instanceof Window, 'a window of the opener');
         assert(blank.HTMLElement === HTMLElement && blank.setTimeout === setTimeout, 'the opener classes and timers');
+        assert(!('pageOwn' in blank) && blank.windowId === undefined, 'none of the page globals');
+        Object.defineProperty(blank, 'windowId', { get: () => 2 });
+        eq([window.windowId, blank.windowId], [1, 2], 'globals of its own');
         eq(blank.location.href, 'about:blank', 'location');
         const doc = blank.document;
         assert(doc !== document && doc.defaultView === blank, 'its own document');
