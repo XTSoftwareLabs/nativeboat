@@ -76,7 +76,7 @@ fn style_sheets() {
         .filter(|call| call.starts_with("rules "))
         .map(|call| call.split(' ').nth(2).unwrap().to_owned())
         .collect();
-    assert_eq!(rules, ["1", "2", "3", "4", "3", "2"]);
+    assert_eq!(rules, ["1", "2", "3", "4", "3", "2", "3", "2"]);
 }
 
 /// Documents and shadow roots adopt constructed style sheets: the sheets
