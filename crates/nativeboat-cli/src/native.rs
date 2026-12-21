@@ -5587,7 +5587,15 @@ fn compile_web_assembly(
         })?;
         let crate_name = format!("nativeboat_wasm_{index}");
         let source_name = format!("{crate_name}.rs");
-        let fingerprint = generated_rlib_fingerprint(key, &crate_name, &translation.source, &[]);
+        // The crate links the runtime it was compiled against only: a
+        // runtime of other bytes compiles it again.
+        let runtime = artifact_fingerprint(&dependencies[0].join("libnativeboat_native.rlib"))?;
+        let fingerprint = generated_rlib_fingerprint(
+            generated_toolchain_key(key, runtime),
+            &crate_name,
+            &translation.source,
+            &[],
+        );
         let (library, cache_hit) = compile_generated_rlib_cached(
             rustc,
             cache,
