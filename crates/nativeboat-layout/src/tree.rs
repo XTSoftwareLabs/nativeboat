@@ -3421,6 +3421,27 @@ fn collect_results(
                     });
                 }
             }
+            // The inline elements around an atomic box reach over it, at
+            // their font's content area, as their text does.
+            for placed in &line.atoms {
+                let segment = &content.segments[placed.segment];
+                let metrics = tree.measurer.metrics(&segment.font);
+                let height = metrics.ascent + metrics.descent;
+                let above = crate::text::half_leading(tree.measurer, segment.line_height, height);
+                let top = y + line.top + line.baseline
+                    - segment.shift
+                    - above_baseline(tree.measurer, &segment.font, segment.line_height);
+                let width = node
+                    .atom_sizes
+                    .get(placed.atom)
+                    .map_or(0.0, |size| size.width);
+                result.extents.push(Extent {
+                    container,
+                    element: segment.element,
+                    outside: true,
+                    rect: Rect::new(x + placed.x, top + above, width, height),
+                });
+            }
             inline_boxes(
                 tree,
                 content,

@@ -1944,8 +1944,12 @@ fn inline_elements_around_blocks_split_as_blocks() {
     // around it spans it, as Chromium's block-in-inline split lays them out.
     assert_eq!(rect(&dom, &result, "b").width, 300.0);
     assert_eq!(rect(&dom, &result, "c").width, 300.0);
-    // An inline element around replaced content stays inline.
-    assert!(rect(&dom, &result, "s").width < 300.0);
+    // An inline element around replaced content stays inline: the image
+    // is on its line, and the element has no box of its own.
+    let span = dom.get_element_by_id(Dom::DOCUMENT, "s").unwrap();
+    assert!(!result.boxes.contains_key(&span));
+    let image = dom.first_child(span).unwrap();
+    assert_eq!(result.boxes[&image].rect.width, 10.0);
     let (dom, result) = lay_out(
         "<div style='width:300px'><span id=f>a<span style='display:block;float:left'>b</span></span></div>",
         "body { margin: 0 }",
