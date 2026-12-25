@@ -163,8 +163,13 @@ pub trait Page {
     /// Saves an IndexedDB database file; empty contents remove it.
     fn save_database(&self, _key: &str, _data: &str) {}
     /// The rules inserted into the style sheet of a `<style>` element through
-    /// the CSSOM, which add to its text.
+    /// the CSSOM, which add to its text: all of them anew, as one text.
     fn sheet_rules(&self, owner: NodeId, rules: &str);
+    /// A rule inserted into the style sheet of a `<style>` element, at an
+    /// index among those inserted.
+    fn sheet_rule_inserted(&self, owner: NodeId, index: u32, rule: &str);
+    /// A rule deleted from those inserted into a `<style>` element's sheet.
+    fn sheet_rule_deleted(&self, owner: NodeId, index: u32);
     /// The selection the platform shows in a text control, as offsets into its
     /// value; `None` when the element is not shown as a text control.
     fn text_selection(&self, node: NodeId) -> Option<(u32, u32)>;
@@ -264,6 +269,8 @@ impl Page for BlankPage {
     }
     fn save_storage(&self, _: &str) {}
     fn sheet_rules(&self, _: NodeId, _: &str) {}
+    fn sheet_rule_inserted(&self, _: NodeId, _: u32, _: &str) {}
+    fn sheet_rule_deleted(&self, _: NodeId, _: u32) {}
     fn text_selection(&self, _: NodeId) -> Option<(u32, u32)> {
         None
     }
@@ -668,6 +675,19 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
         let owner = node(realm, args, 0)?;
         let rules = text(realm, args, 1)?;
         page.sheet_rules(owner, &rules);
+        unit()
+    }),
+    ("sheetRuleInserted", |page, realm, args| {
+        let owner = node(realm, args, 0)?;
+        let index = number(realm, args, 1)? as u32;
+        let rule = text(realm, args, 2)?;
+        page.sheet_rule_inserted(owner, index, &rule);
+        unit()
+    }),
+    ("sheetRuleDeleted", |page, realm, args| {
+        let owner = node(realm, args, 0)?;
+        let index = number(realm, args, 1)? as u32;
+        page.sheet_rule_deleted(owner, index);
         unit()
     }),
     ("textSelection", |page, realm, args| {

@@ -1031,6 +1031,19 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
         page.sheet_rules(NodeId(owner), &rules);
         unit()
     }),
+    ("sheetRuleInserted", |page, args, context| {
+        let owner = number(args, 0, context)? as u32;
+        let index = number(args, 1, context)? as u32;
+        let rule = text(args, 2, context)?;
+        page.sheet_rule_inserted(NodeId(owner), index, &rule);
+        unit()
+    }),
+    ("sheetRuleDeleted", |page, args, context| {
+        let owner = number(args, 0, context)? as u32;
+        let index = number(args, 1, context)? as u32;
+        page.sheet_rule_deleted(NodeId(owner), index);
+        unit()
+    }),
     ("textSelection", |page, args, context| {
         let id = number(args, 0, context)? as u32;
         Ok(page

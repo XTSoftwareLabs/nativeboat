@@ -194,6 +194,15 @@ fn computed_style_reads_refresh_css_without_forcing_layout_or_paint() {
         fixture.eval("rules.sheet.insertRule('p {color:blue}');getComputedStyle(p).color"),
         "rgb(0, 0, 255)"
     );
+    // A deleted rule no longer applies, and replaced rules apply anew.
+    assert_eq!(
+        fixture.eval("rules.sheet.deleteRule(0);getComputedStyle(p).color"),
+        "rgb(255, 0, 0)"
+    );
+    assert_eq!(
+        fixture.eval("rules.sheet.replaceSync('p {color:blue}');getComputedStyle(p).color"),
+        "rgb(0, 0, 255)"
+    );
     assert_eq!(
         fixture
             .eval("hiddenChild.parentNode.style.color='green';getComputedStyle(hiddenChild).color"),

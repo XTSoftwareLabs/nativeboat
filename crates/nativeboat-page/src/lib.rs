@@ -211,7 +211,9 @@ pub struct DocumentPage {
     select_request: Cell<Option<NodeId>>,
     document: RefCell<Option<Rc<RefCell<Dom>>>>,
     stylesheets: RefCell<Vec<String>>,
-    inserted: RefCell<BTreeMap<NodeId, String>>,
+    /// The rules inserted into `<style>` elements' sheets, and the text of
+    /// sheets the page read itself for `<link>` elements, by element.
+    inserted: RefCell<BTreeMap<NodeId, Vec<String>>>,
     /// The text of each style sheet `<link>` elements name, by file, with
     /// its `url()`s made absolute; `None` for those that did not load.
     linked: RefCell<BTreeMap<String, Option<String>>>,
@@ -669,7 +671,7 @@ impl DocumentPage {
         // controls it.
         if let Some(text) = self.inserted.borrow().get(&link) {
             let sheet = assets::join_url(&page, href).unwrap_or_else(|| String::from(href));
-            let text = assets::rebase_urls(text, &sheet);
+            let text = assets::rebase_urls(&text.join("\n"), &sheet);
             return Some(Rc::from(under_media(text, media)));
         }
         if let Some(loaded) = self.link_sheets.borrow().get(&link)
@@ -1102,8 +1104,10 @@ impl DocumentPage {
                     Some("style") => {
                         let mut source = dom.text_content(owner).unwrap_or_default();
                         if let Some(inserted) = self.inserted.borrow().get(&owner) {
-                            source.push('\n');
-                            source.push_str(inserted);
+                            for rule in inserted {
+                                source.push('\n');
+                                source.push_str(rule);
+                            }
                         }
                         // Imports load from beside the page.
                         if source.contains("@import") {
@@ -2405,7 +2409,29 @@ impl Page for DocumentPage {
     fn sheet_rules(&self, owner: NodeId, rules: &str) {
         self.inserted
             .borrow_mut()
-            .insert(owner, String::from(rules));
+            .insert(owner, Vec::from([String::from(rules)]));
+        self.sheet_version
+            .set(self.sheet_version.get().wrapping_add(1));
+        self.view_version
+            .set(self.view_version.get().wrapping_add(1));
+    }
+    fn sheet_rule_inserted(&self, owner: NodeId, index: u32, rule: &str) {
+        let mut inserted = self.inserted.borrow_mut();
+        let rules = inserted.entry(owner).or_default();
+        rules.insert((index as usize).min(rules.len()), String::from(rule));
+        drop(inserted);
+        self.sheet_version
+            .set(self.sheet_version.get().wrapping_add(1));
+        self.view_version
+            .set(self.view_version.get().wrapping_add(1));
+    }
+    fn sheet_rule_deleted(&self, owner: NodeId, index: u32) {
+        let mut inserted = self.inserted.borrow_mut();
+        let rules = inserted.entry(owner).or_default();
+        if (index as usize) < rules.len() {
+            rules.remove(index as usize);
+        }
+        drop(inserted);
         self.sheet_version
             .set(self.sheet_version.get().wrapping_add(1));
         self.view_version

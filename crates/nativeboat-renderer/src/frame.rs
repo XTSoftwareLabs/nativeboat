@@ -68,7 +68,7 @@ pub(crate) struct Frame {
     pub url: String,
     pub base: String,
     pub author: Vec<Stylesheet>,
-    pub inserted: BTreeMap<NodeId, String>,
+    pub inserted: BTreeMap<NodeId, Vec<String>>,
     pub parsed: HashMap<NodeId, (String, Rc<Stylesheet>)>,
     pub sheets: u64,
     pub environment: StyleEnvironment,
@@ -258,9 +258,9 @@ impl Frame {
                 .into_iter()
                 .map(|(element, scope)| {
                     let mut text = dom.text_content(element).unwrap_or_default();
-                    if let Some(rules) = self.inserted.get(&element) {
+                    for rule in self.inserted.get(&element).into_iter().flatten() {
                         text.push('\n');
-                        text.push_str(rules);
+                        text.push_str(rule);
                     }
                     (element, scope, text)
                 })
@@ -647,7 +647,23 @@ impl Page for PageView {
 
     fn sheet_rules(&self, owner: NodeId, rules: &str) {
         let mut frame = self.0.borrow_mut();
-        frame.inserted.insert(owner, rules.to_owned());
+        frame.inserted.insert(owner, vec![rules.to_owned()]);
+        frame.sheets += 1;
+    }
+
+    fn sheet_rule_inserted(&self, owner: NodeId, index: u32, rule: &str) {
+        let mut frame = self.0.borrow_mut();
+        let rules = frame.inserted.entry(owner).or_default();
+        rules.insert((index as usize).min(rules.len()), rule.to_owned());
+        frame.sheets += 1;
+    }
+
+    fn sheet_rule_deleted(&self, owner: NodeId, index: u32) {
+        let mut frame = self.0.borrow_mut();
+        let rules = frame.inserted.entry(owner).or_default();
+        if (index as usize) < rules.len() {
+            rules.remove(index as usize);
+        }
         frame.sheets += 1;
     }
 
