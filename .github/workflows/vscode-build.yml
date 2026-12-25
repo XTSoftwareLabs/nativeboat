@@ -130,3 +130,12 @@ jobs:
             ${{ env.ROOT }}\modules.txt
             ${{ env.ROOT }}\generated
           if-no-files-found: ignore
+      # A build that failed fails the job, after its log is kept: the next
+      # stages run only after a partial one, so it would end green with no
+      # application.
+      - name: Fail a failed build
+        if: steps.build.outputs.state == 'failed'
+        shell: pwsh
+        run: |
+          Write-Host "::error::the native build failed; see vscode-build-log-${{ inputs.stage }}"
+          exit 1
