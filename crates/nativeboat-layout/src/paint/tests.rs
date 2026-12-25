@@ -4209,3 +4209,37 @@ fn text_fields_with_percentage_heights_take_the_fonts_line() {
         "{percent:?}"
     );
 }
+
+/// An inline element around an inline-block keeps its own client rect, its
+/// font's content area across its text and the inline-block, as Chromium
+/// reports it, not the line's: VS Code's quick pick labels with icons.
+#[test]
+fn inline_elements_around_inline_blocks_report_their_content_area() {
+    let css = "body{margin:0;font-size:13px} .row{line-height:22px;height:22px;white-space:nowrap} \
+               .icon{display:inline-block;font-size:16px;line-height:1;width:16px;height:16px} \
+               .bottom .icon{vertical-align:text-bottom}";
+    let html = "<div class=row><span id=plain>plain text</span></div>\
+                <div class=row><span id=outer><a><span id=icon><span class=icon id=atom></span> icon text</span></a></span></div>\
+                <div class='row bottom'><span id=bottom><span class=icon></span> icon text</span></div>\
+                <div class=row><span id=image><img id=img> image</span></div>";
+    let page = render(html, css);
+    let rect = |id: &str| page.scene.client_rect(page.id(id)).unwrap();
+    assert_eq!((rect("plain").width, rect("plain").height), (65.0, 13.0));
+    for id in ["outer", "icon", "bottom"] {
+        let found = rect(id);
+        // The inline-block's 16px and the text's 65px, at the text's height.
+        assert_eq!(
+            (found.x, found.width, found.height),
+            (0.0, 81.0, 13.0),
+            "{id}: {found:?}"
+        );
+    }
+    let atom = rect("atom");
+    assert_eq!((atom.x, atom.width, atom.height), (0.0, 16.0, 16.0));
+    let icon = rect("icon");
+    assert!(icon.y + icon.height > atom.y, "{icon:?} {atom:?}");
+    // An image in it is on its line too: 40px wide, then " image".
+    let image = rect("image");
+    assert_eq!((image.width, image.height), (79.0, 13.0), "{image:?}");
+    assert_eq!(rect("img").x, 0.0);
+}

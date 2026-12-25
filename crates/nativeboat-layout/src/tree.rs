@@ -1961,26 +1961,6 @@ impl Builder<'_> {
         items.push(Item::Absolute(child));
     }
 
-    /// Whether an inline element contains block-level or atomic content.
-    fn has_box_content(&self, element: NodeId) -> bool {
-        self.child_element_nodes(element).any(|child| {
-            let Some(style) = self.styles.get(child) else {
-                return false;
-            };
-            // Absolutely positioned boxes are out of the inline's flow.
-            if matches!(style.position, PositionKind::Absolute | PositionKind::Fixed) {
-                return false;
-            }
-            match style.display {
-                Display::None => false,
-                Display::Inline | Display::Contents => {
-                    self.is_replaced(child) || self.has_box_content(child)
-                }
-                _ => true,
-            }
-        })
-    }
-
     /// Whether an element holds block-level boxes, directly or through
     /// inline elements: an inline element around them is split by them.
     fn has_block_content(&self, element: NodeId) -> bool {
@@ -2212,10 +2192,12 @@ impl Builder<'_> {
             return;
         }
         let replaced = self.is_replaced(node);
+        // Atomic boxes in it, as inline-blocks and images, are on its lines
+        // as its text is: only block-level boxes split it.
         if parent_mode == Mode::Block
             && style.display == Display::Inline
             && !replaced
-            && !self.has_box_content(node)
+            && !self.has_block_content(node)
         {
             let lines = self.decorate(lines, &style);
             let outer_shift = self.shift;
