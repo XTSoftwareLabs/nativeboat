@@ -8,8 +8,9 @@
 # input): `wait:SECONDS`, `key:NAME` (Enter, Escape, Tab, F1-F12,
 # arrows, a letter or digit...), `chord:ctrl+shift+P` (modifiers are set in
 # the application thread's keyboard state while the key is posted),
-# `type:TEXT` (key presses, or characters the layout lacks), `move:X,Y`, `click:X,Y`, `rclick:X,Y` and
-# `dclick:X,Y` (client pixels) and `shot:NAME` (saves shot-NAME.png);
+# `type:TEXT` (key presses, or characters the layout lacks), `move:X,Y`, `click:X,Y`, `rclick:X,Y`,
+# `dclick:X,Y`, `tclick:X,Y` (a triple click), `drag:X1,Y1,X2,Y2` (client
+# pixels) and `shot:NAME` (saves shot-NAME.png);
 # `shotall:NAME` saves every visible window of the process (shot-NAME-N.png).
 # `eval:NAME=EXPRESSION` evaluates script in the page through the DevTools
 # protocol of an application started with --remote-debugging-port (CDP_PORT,
@@ -179,7 +180,7 @@ public static class Snapshot {
         bool right = kind == "rclick";
         uint down = right ? 0x0204u : 0x0201u;
         IntPtr held = (IntPtr)(right ? 2 : 1);
-        int presses = kind == "dclick" ? 2 : 1;
+        int presses = kind == "tclick" ? 3 : kind == "dclick" ? 2 : 1;
         for (int press = 0; press < presses; press++) {
             PostMessage(target, press == 1 ? 0x0203u : down, held, at);
             Drain(target);
@@ -187,6 +188,33 @@ public static class Snapshot {
             PostMessage(target, down + 1, IntPtr.Zero, at);
             Drain(target);
         }
+    }
+
+    // Presses the left button at one point of the window's client area, moves
+    // the mouse with it held to another in steps, and releases it there: the
+    // window or control under the press gets it all, as the mouse captured.
+    public static void Drag(IntPtr window, int x1, int y1, int x2, int y2) {
+        var start = new POINT { X = x1, Y = y1 };
+        IntPtr target = RealChildWindowFromPoint(window, start);
+        if (target == IntPtr.Zero) target = window;
+        Func<int, int, IntPtr> at = (x, y) => {
+            var point = new POINT { X = x, Y = y };
+            MapWindowPoints(window, target, ref point, 1);
+            return (IntPtr)((point.Y << 16) | (point.X & 0xFFFF));
+        };
+        PostMessage(target, 0x0200, IntPtr.Zero, at(x1, y1));
+        Drain(target);
+        PostMessage(target, 0x0201, (IntPtr)1, at(x1, y1));
+        Drain(target);
+        const int steps = 10;
+        for (int step = 1; step <= steps; step++) {
+            Thread.Sleep(30);
+            PostMessage(target, 0x0200, (IntPtr)1, at(x1 + (x2 - x1) * step / steps, y1 + (y2 - y1) * step / steps));
+            Drain(target);
+        }
+        Thread.Sleep(30);
+        PostMessage(target, 0x0202, IntPtr.Zero, at(x2, y2));
+        Drain(target);
     }
 
     [DllImport("user32.dll")] static extern short VkKeyScanW(char c);
@@ -306,9 +334,13 @@ foreach ($step in $Steps | Where-Object { $_ }) {
             Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value.Trim())))
             [Snapshot]::Key($handle, 0x56, @(0x11))
         }
-        { $_ -in 'move', 'click', 'rclick', 'dclick' } {
+        { $_ -in 'move', 'click', 'rclick', 'dclick', 'tclick' } {
             $x, $y = $value -split ','
             [Snapshot]::Mouse($handle, $kind.Trim(), [int]$x, [int]$y)
+        }
+        'drag' {
+            $x1, $y1, $x2, $y2 = $value -split ','
+            [Snapshot]::Drag($handle, [int]$x1, [int]$y1, [int]$x2, [int]$y2)
         }
         'shot' { "shot $($value.Trim()): $(Save-Window $handle (Join-Path $OutputDirectory "shot-$($value.Trim()).png"))" }
         'shotall' {
