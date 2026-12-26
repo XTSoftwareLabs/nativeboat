@@ -1553,6 +1553,27 @@ fn absolute_flex_boxes_shrink_to_sized_svg_content() {
 }
 
 #[test]
+fn absolute_boxes_of_flex_containers_start_where_their_items_would() {
+    // VS Code's outline progress bar: the first child of a column flex
+    // container, positioned against a box further out, sits at the
+    // container's start, not below its items.
+    let (dom, result) = lay_out(
+        "<div id=cb><div id=head></div><div id=f><div id=a></div><div id=t></div></div>\
+         <div id=g><div id=u></div><div id=b></div></div></div>",
+        "body { margin: 0 } #cb { position: relative; width: 300px } #head { height: 22px } \
+         #f { display: flex; flex-direction: column; height: 120px; padding: 3px 0 0 5px } \
+         #t { height: 100% } #a, #b { position: absolute; width: 50px; height: 2px } \
+         #g { display: flex; padding: 4px 6px } #u { width: 40px; height: 30px } \
+         #b { right: 0 }",
+    );
+    let [a, b, f, g] = ["a", "b", "f", "g"].map(|id| rect(&dom, &result, id));
+    assert_eq!((f.y, g.y), (22.0, 145.0), "{f:?} {g:?}");
+    assert_eq!((a.x, a.y), (5.0, 25.0), "{a:?}");
+    // An inset places the box on its axis; the other stays static.
+    assert_eq!((b.x, b.y), (250.0, 149.0), "{b:?}");
+}
+
+#[test]
 fn intrinsic_widths_fit_the_content() {
     let words = "aa bbbb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz";
     let (dom, result) = lay_out(
