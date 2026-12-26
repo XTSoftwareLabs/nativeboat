@@ -248,7 +248,7 @@ fn characters_a_font_lacks_fall_back_to_fonts_that_have_them() {
     assert_eq!(script_fallbacks(0x3042)[0], "Noto Sans JP");
     assert_eq!(script_fallbacks(0xAC00)[0], "Noto Sans KR");
     assert_eq!(script_fallbacks(0x1F600)[0], "Segoe UI Emoji");
-    assert_eq!(script_fallbacks(0x2192)[0], "Segoe UI Symbol");
+    assert_eq!(script_fallbacks(0x2192)[0], "Cambria Math");
     // Text in an emoji font is drawn in color, and its sequences measure as
     // one emoji.
     let emoji_font = request(&["Segoe UI Emoji"], 20.0);
