@@ -44,6 +44,12 @@ impl RelationalCache {
         self.answers.borrow().len()
     }
 
+    /// Holds a `:has()` answer known to stand, as one an earlier pass gave
+    /// where nothing it depends on changed: matching takes it as asked.
+    pub fn remember(&self, key: (NodeId, usize), answer: bool) {
+        self.answers.borrow_mut().insert(key, answer);
+    }
+
     /// The `:has()` answers it holds: the element, the key of the relative
     /// selector and the answer.
     pub fn entries(&self) -> Vec<((NodeId, usize), bool)> {

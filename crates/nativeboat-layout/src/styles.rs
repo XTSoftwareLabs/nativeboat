@@ -270,6 +270,10 @@ pub struct Styles {
     /// The `:has()` answers matching gave, by element and relative
     /// selector key, which the next computation checks again.
     has_answers: Vec<((NodeId, usize), bool)>,
+    /// What the `:has()` answers of each element that has some depend on,
+    /// as [`relative_region`] gives it: the next computation asks again
+    /// only those whose region changed.
+    has_regions: NodeMap<u64>,
     /// With `@container` rules, the rules each pseudo-element matched, the
     /// context and style of its element and its own style: the same rules
     /// on the same element give the same pseudo-element style.
@@ -361,6 +365,43 @@ fn element_state(dom: &Dom, node: NodeId) -> u64 {
     hash.word(u64::from(element.state()))
         .word(u64::from(element.is_empty()))
         .0
+}
+
+/// What the `:has()` answers of an element depend on: the subtree of its
+/// parent, which holds its descendants, its following siblings and theirs,
+/// and the elements above its parent, which selectors in `:is()` may test.
+/// `None` where the subtrees do not reach, as in shadow trees.
+fn relative_region(
+    dom: &Dom,
+    anchor: NodeId,
+    subtrees: &NodeMap<u64>,
+    selected: &SelectorState,
+    lineages: &mut NodeMap<u64>,
+) -> Option<u64> {
+    let scope = dom.parent_element(anchor).unwrap_or(anchor);
+    let subtree = *subtrees.get(&scope)?;
+    // The elements above the scope, each hashed once.
+    let mut above = Vec::new();
+    let mut current = dom.parent_element(scope);
+    let mut lineage = loop {
+        let Some(node) = current else {
+            break 0;
+        };
+        if let Some(known) = lineages.get(&node) {
+            break *known;
+        }
+        above.push(node);
+        current = dom.parent_element(node);
+    };
+    for node in above.into_iter().rev() {
+        lineage = Mix::new()
+            .word(lineage)
+            .word(u64::from(node.0))
+            .word(selected.of(dom, node))
+            .0;
+        lineages.insert(node, lineage);
+    }
+    Some(Mix::new().word(subtree).word(lineage).0)
 }
 
 /// A hash of the selector inputs of each element's subtree: its own state
@@ -1170,6 +1211,7 @@ impl Styles {
         // matched again. Elsewhere an element in the same context matches
         // the same; the answers serve the matching below.
         let mut stale_scopes: HashSet<NodeId> = HashSet::new();
+        let mut lineages = NodeMap::default();
         if relational && let Some(previous) = previous {
             for ((anchor, key), known) in &previous.has_answers {
                 // Answers of selectors these rules do not hold, as of style
@@ -1180,6 +1222,12 @@ impl Styles {
                 }
                 // An element no longer in the document is asked nothing.
                 if !dom.is_connected(*anchor) {
+                    continue;
+                }
+                // Where nothing the answer depends on changed, it stands.
+                let region = relative_region(dom, *anchor, &subtrees, selected, &mut lineages);
+                if region.is_some() && previous.has_regions.get(anchor) == region.as_ref() {
+                    answers.remember((*anchor, *key), *known);
                     continue;
                 }
                 let element = ElementRef::new(dom, *anchor).remembering(&answers);
@@ -1649,9 +1697,20 @@ impl Styles {
             styles.anchoring |= !style.anchoring.names.0.is_empty() || style.anchoring.anchored();
             styles.elements.insert(node, style);
         }
-        // The answers asked again and those matching asked for.
+        // The answers asked again and those matching asked for, with what
+        // they depend on.
         if relational {
             styles.has_answers = answers.entries();
+            for ((anchor, _), _) in &styles.has_answers {
+                if styles.has_regions.contains_key(anchor) {
+                    continue;
+                }
+                if let Some(region) =
+                    relative_region(dom, *anchor, &subtrees, selected, &mut lineages)
+                {
+                    styles.has_regions.insert(*anchor, region);
+                }
+            }
         }
         styles.use_paths = paths;
         styles
