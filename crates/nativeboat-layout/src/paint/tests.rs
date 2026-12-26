@@ -4151,6 +4151,30 @@ fn generated_boxes_paint_their_outlines() {
 }
 
 #[test]
+fn inline_elements_around_atoms_keep_their_text_rects() {
+    // VS Code's quick pick labels: an inline-block codicon aligned
+    // `text-bottom` inside the label's inline elements, in 22px rows of a
+    // container that clips with an ellipsis. Chromium's rects for the
+    // elements are their font's content area, as for text alone.
+    let css = "body{margin:0} .c{font:13px Arial;line-height:22px;overflow:hidden;text-overflow:ellipsis} \
+               .n{white-space:pre} .i{display:inline-block;width:16px;height:16px;vertical-align:text-bottom}";
+    let page = render(
+        "<div class=c><span id=o><a id=n class=n><span id=h><span class=i></span>text</span></a></span></div>\
+         <div class=c><span id=p>text</span></div>",
+        css,
+    );
+    let rect = |id: &str| page.scene.client_rect(page.id(id)).unwrap();
+    let plain = rect("p");
+    for id in ["o", "n", "h"] {
+        let rect = rect(id);
+        assert!(
+            (rect.y - (plain.y - 22.0)).abs() < 0.01 && (rect.height - plain.height).abs() < 0.01,
+            "{id}: {rect:?} {plain:?}"
+        );
+    }
+}
+
+#[test]
 fn inline_blocks_hold_their_floats_and_padding() {
     // VS Code's setting titles: an inline-block that clips, with a floated
     // label and bottom padding, on the line above the description.
