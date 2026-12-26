@@ -242,7 +242,7 @@ pub struct Styles {
     pseudo: HashMap<(NodeId, u8), Rc<ComputedStyle>>,
     scrollbars: NodeMap<nativeboat_ir::Scrollbars>,
     /// The rules each scroll container's scrollbar parts match.
-    scrollbar_rules: NodeMap<Vec<MatchedRules>>,
+    scrollbar_rules: NodeMap<Rc<Vec<MatchedRules>>>,
     environment: StyleEnvironment,
     retained: NodeMap<Rc<StyleKey>>,
     source_environment: StyleEnvironment,
@@ -263,10 +263,10 @@ pub struct Styles {
     /// The rules with `:has()` in their subject compound that each element
     /// and its pseudo-elements matched, with the state they depend on: the
     /// element's context and its parent's subtree.
-    subject_relational: NodeMap<(u64, Vec<MatchedRules>)>,
+    subject_relational: NodeMap<(u64, Rc<Vec<MatchedRules>>)>,
     /// The rules with `:has()` left of their subject compound that each
     /// element and its pseudo-elements matched, with the element's context.
-    ancestral: NodeMap<(u64, Vec<MatchedRules>)>,
+    ancestral: NodeMap<(u64, Rc<Vec<MatchedRules>>)>,
     /// The `:has()` answers matching gave, by element and relative
     /// selector key, which the next computation checks again.
     has_answers: Vec<((NodeId, usize), bool)>,
@@ -1005,19 +1005,21 @@ impl Styles {
         styles.scrollbar_rules.clear();
         for (node, lists) in &self.scrollbar_rules {
             if let Some(lists) = renumbered_lists(lists, renumbering) {
-                styles.scrollbar_rules.insert(*node, lists);
+                styles.scrollbar_rules.insert(*node, Rc::new(lists));
             }
         }
         styles.subject_relational.clear();
         styles.ancestral.clear();
         for (node, (key, lists)) in &self.subject_relational {
             if let Some(lists) = renumbered_lists(lists, renumbering) {
-                styles.subject_relational.insert(*node, (*key, lists));
+                styles
+                    .subject_relational
+                    .insert(*node, (*key, Rc::new(lists)));
             }
         }
         for (node, (context, lists)) in &self.ancestral {
             if let Some(lists) = renumbered_lists(lists, renumbering) {
-                styles.ancestral.insert(*node, (*context, lists));
+                styles.ancestral.insert(*node, (*context, Rc::new(lists)));
             }
         }
         styles.pseudo_matched.clear();
@@ -1350,7 +1352,8 @@ impl Styles {
                 let key = subtrees
                     .get(&around)
                     .map(|subtree| Mix::new().word(context).word(*subtree).0);
-                let subject: Vec<MatchedRules> = key
+                // The lists are shared: copying them is counting a reference.
+                let subject: Rc<Vec<MatchedRules>> = key
                     .and_then(|key| {
                         previous
                             .and_then(|previous| previous.subject_relational.get(&node))
@@ -1360,37 +1363,41 @@ impl Styles {
                             .map(|(_, matched)| matched.clone())
                     })
                     .unwrap_or_else(|| {
-                        places
-                            .iter()
-                            .map(|part| {
-                                rules.matching_subject_relational(
-                                    &element,
-                                    part.map(|part| (part, 0)),
-                                )
-                            })
-                            .collect()
+                        Rc::new(
+                            places
+                                .iter()
+                                .map(|part| {
+                                    rules.matching_subject_relational(
+                                        &element,
+                                        part.map(|part| (part, 0)),
+                                    )
+                                })
+                                .collect(),
+                        )
                     });
                 if let Some(key) = key {
                     styles
                         .subject_relational
                         .insert(node, (key, subject.clone()));
                 }
-                let ancestral: Vec<MatchedRules> = previous
+                let ancestral: Rc<Vec<MatchedRules>> = previous
                     .filter(|_| !stale)
                     .and_then(|previous| previous.ancestral.get(&node))
                     .filter(|(known, matched)| *known == context && matched.len() == places.len())
                     .map(|(_, matched)| matched.clone())
                     .unwrap_or_else(|| {
-                        places
-                            .iter()
-                            .map(|part| {
-                                rules.matching_ancestral(&element, part.map(|part| (part, 0)))
-                            })
-                            .collect()
+                        Rc::new(
+                            places
+                                .iter()
+                                .map(|part| {
+                                    rules.matching_ancestral(&element, part.map(|part| (part, 0)))
+                                })
+                                .collect(),
+                        )
                     });
                 let relational = subject
                     .iter()
-                    .zip(&ancestral)
+                    .zip(ancestral.iter())
                     .zip(places)
                     .map(|((subject, ancestral), part)| {
                         let pseudo = part.map(|part| (part, 0));
@@ -1568,7 +1575,7 @@ impl Styles {
                 // the same rules keeps its scrollbars.
                 let matched = unchanged
                     .and_then(|previous| previous.scrollbar_rules.get(&node).cloned())
-                    .unwrap_or_else(|| scrollbar_rules(&element, rules));
+                    .unwrap_or_else(|| Rc::new(scrollbar_rules(&element, rules)));
                 let scrollbars = match retained {
                     Some(previous) if previous.scrollbar_rules.get(&node) == Some(&matched) => {
                         previous.scrollbars.get(&node).cloned()
@@ -1740,13 +1747,12 @@ impl Styles {
             copy_entry(&previous.ancestral, &mut self.ancestral, child);
             copy_entry(&previous.scrollbar_rules, &mut self.scrollbar_rules, child);
             copy_entry(&previous.scrollbars, &mut self.scrollbars, child);
-            for slot in 0..4 {
-                if let Some(pseudo) = previous.pseudo.get(&(child, slot)) {
-                    self.pseudo.insert((child, slot), pseudo.clone());
-                }
-                if let Some(matched) = previous.pseudo_matched.get(&(child, slot)) {
-                    self.pseudo_matched.insert((child, slot), matched.clone());
-                }
+            // Its pseudo-elements' entries, found at once.
+            for (slot, pseudo) in previous.pseudo.range((child, 0)..=(child, u8::MAX)) {
+                self.pseudo.insert(*slot, pseudo.clone());
+            }
+            for (slot, matched) in previous.pseudo_matched.range((child, 0)..=(child, u8::MAX)) {
+                self.pseudo_matched.insert(*slot, matched.clone());
             }
             pending.extend(dom.flat_child_elements(child));
         }
