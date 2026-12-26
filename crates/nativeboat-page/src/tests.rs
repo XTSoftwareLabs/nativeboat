@@ -1323,7 +1323,8 @@ fn class_changes_reach_the_next_size_read() {
         .unwrap();
     let width = || page.client(menubar).unwrap().width;
     let room = width();
-    assert!((room - 186.0).abs() < 1.0, "{room}");
+    // As in Electron.
+    assert_eq!(room, 187.0);
     dom.borrow_mut()
         .set_attribute(menubar, "class", "menubar overflow-menu-only")
         .unwrap();
