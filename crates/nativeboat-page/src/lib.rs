@@ -1584,7 +1584,10 @@ impl DocumentPage {
                                 | "x"
                                 | "y"
                         ) {
-                            let value: String = value.chars().take(80).collect();
+                            // Class lists stay whole: comparisons pair
+                            // elements by them.
+                            let limit = if attribute == "class" { usize::MAX } else { 80 };
+                            let value: String = value.chars().take(limit).collect();
                             let _ = fmt::Write::write_fmt(
                                 &mut text,
                                 format_args!(" {attribute}=\"{value}\""),
