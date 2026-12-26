@@ -1286,6 +1286,30 @@ impl DocumentPage {
         styles.script_pseudo(&dom, &indexed.as_ref()?.map, node, &pseudo)
     }
 
+    /// The used box of an element's generated `::before` or `::after`
+    /// box, which inline ones do not have.
+    fn used_pseudo_box(&self, node: NodeId, name: &str, style: &ComputedStyle) -> Option<UsedBox> {
+        let pseudo = nativeboat_css::PseudoElement::from_script(name)?;
+        if style.display == nativeboat_css::types::Display::Inline {
+            return None;
+        }
+        let layout = self.laid_out()?;
+        let geometry = &layout
+            .generated
+            .get(&node)?
+            .iter()
+            .find(|generated| generated.pseudo == pseudo)?
+            .geometry;
+        Some(UsedBox {
+            size: (geometry.rect.width, geometry.rect.height),
+            border: geometry.border,
+            padding: geometry.padding,
+            margin: geometry.margin,
+            scrollbars: geometry.scrollbars,
+            sized: true,
+        })
+    }
+
     fn used_box(&self, node: NodeId, style: &ComputedStyle) -> Option<UsedBox> {
         let layout = self.laid_out()?;
         let document = self.document.borrow().clone()?;
@@ -2344,8 +2368,16 @@ impl Page for DocumentPage {
             .map_or_else(Vec::new, |style| declarations(&style))
     }
     fn computed_pseudo_style_value(&self, node: NodeId, pseudo: &str, name: &str) -> String {
-        self.pseudo_style(node, pseudo)
-            .and_then(|style| style.resolved_value(name, None))
+        let Some(style) = self.pseudo_style(node, pseudo) else {
+            return String::new();
+        };
+        // A generated box resolves these against its own layout, as an
+        // element's does.
+        let used = ComputedStyle::resolves_against_layout(name)
+            .then(|| self.used_pseudo_box(node, pseudo, &style))
+            .flatten();
+        style
+            .resolved_value(name, used.as_ref())
             .unwrap_or_default()
     }
     fn computed_style_value(&self, node: NodeId, name: &str) -> String {
