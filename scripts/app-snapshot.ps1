@@ -9,7 +9,8 @@
 # arrows, a letter or digit...), `chord:ctrl+shift+P` (modifiers are set in
 # the application thread's keyboard state while the key is posted),
 # `type:TEXT` (key presses, or characters the layout lacks), `move:X,Y`, `click:X,Y`, `rclick:X,Y` and
-# `dclick:X,Y` (client pixels) and `shot:NAME` (saves shot-NAME.png).
+# `dclick:X,Y` (client pixels) and `shot:NAME` (saves shot-NAME.png);
+# `shotall:NAME` saves every visible window of the process (shot-NAME-N.png).
 # `eval:NAME=EXPRESSION` evaluates script in the page through the DevTools
 # protocol of an application started with --remote-debugging-port (CDP_PORT,
 # 9333 by default), such as Electron, and saves the value in eval-NAME.txt;
@@ -26,6 +27,21 @@ Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Threading;
 public static class Snapshot {
+    delegate bool EnumProc(IntPtr h, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
+    // The visible top-level windows of a process.
+    public static IntPtr[] Windows(int id) {
+        var found = new System.Collections.Generic.List<IntPtr>();
+        EnumWindows((h, _) => {
+            uint owner;
+            GetWindowThreadProcessId(h, out owner);
+            if (owner == (uint)id && IsWindowVisible(h)) found.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        return found.ToArray();
+    }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     [DllImport("user32.dll", EntryPoint = "PostMessageW")] static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
@@ -287,6 +303,15 @@ foreach ($step in $Steps | Where-Object { $_ }) {
             [Snapshot]::Mouse($handle, $kind.Trim(), [int]$x, [int]$y)
         }
         'shot' { "shot $($value.Trim()): $(Save-Window $handle (Join-Path $OutputDirectory "shot-$($value.Trim()).png"))" }
+        'shotall' {
+            # Every visible top-level window of the process, such as an
+            # auxiliary window, numbered in z-order.
+            $index = 0
+            foreach ($window in [Snapshot]::Windows($process.Id)) {
+                "shot $($value.Trim())-${index}: $(Save-Window $window (Join-Path $OutputDirectory "shot-$($value.Trim())-$index.png"))"
+                $index++
+            }
+        }
         { $_ -in 'eval', 'eval64' } {
             $name, $script = $value -split '=', 2
             if ($kind.Trim() -eq 'eval64') { $script = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script)) }
