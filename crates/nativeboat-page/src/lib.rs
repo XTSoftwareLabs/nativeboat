@@ -1810,9 +1810,11 @@ impl DocumentPage {
     }
 
     /// Whether page content painted above a native control takes the
-    /// pointer at a point: the resize grip over a text area does. It reads
-    /// only what was last rendered, as the system asks while the page's
-    /// scripts may be running.
+    /// pointer at a point, as Chromium hit tests the page: the resize grip
+    /// over a text area does, and so does an element over the control, as
+    /// VS Code's editor text over its hidden text area of `z-index: -10`.
+    /// It reads only what was last rendered, as the system asks while the
+    /// page's scripts may be running.
     pub fn above_control(&self, control: NodeId, x: f32, y: f32) -> bool {
         let (Ok(document), Ok(rendered)) = (self.document.try_borrow(), self.rendered.try_borrow())
         else {
@@ -1824,7 +1826,14 @@ impl DocumentPage {
         let Ok(dom) = document.try_borrow() else {
             return false;
         };
+        if !dom.is_connected(control) || rendered.scene.client_rect(control).is_none() {
+            return false;
+        }
         resize::resizer_at(&rendered.scene, &dom, x, y) == Some(control)
+            || rendered
+                .scene
+                .hit_test(x, y)
+                .is_some_and(|target| !dom.contains(control, target))
     }
 
     /// Whether a point of the page drags its frameless window: the nearest
