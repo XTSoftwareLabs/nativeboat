@@ -140,6 +140,40 @@ fn retained_scenes_keep_the_existing_diff_semantics_for_nonfinite_values() {
 mod hit_tests;
 
 #[test]
+fn sizes_read_after_a_class_change_are_laid_out_again() {
+    // VS Code's menu bar: a shrinking flex item that a class collapses to
+    // 38px, which takes the class off and reads how wide it can be before
+    // it decides how many menus fit.
+    let mut fixture = fixture(
+        "<div id=bar><div id=icon></div><div id=menus>\
+         <b>File</b><b>Edit</b><b>Selection</b><b>View</b><b>Go</b><b>Run</b><b>Help</b></div></div>",
+        "body{margin:0} #bar{display:flex;width:222px;height:35px} #icon{width:35px;flex-shrink:0} \
+         #menus{display:flex;flex-shrink:1;box-sizing:border-box;height:100%;overflow:hidden;min-width:36px} \
+         #menus.only{width:38px} b{display:flex;width:40px;flex-shrink:0}",
+        &[],
+    );
+    fixture.renderer.render();
+    assert_eq!(
+        fixture.eval("String(document.getElementById('menus').offsetWidth)"),
+        "187"
+    );
+    fixture.eval("document.getElementById('menus').classList.toggle('only', true)");
+    fixture.renderer.render();
+    assert_eq!(
+        fixture.eval("String(document.getElementById('menus').offsetWidth)"),
+        "38"
+    );
+    assert_eq!(
+        fixture.eval(
+            "var menus = document.getElementById('menus'); menus.classList.toggle('only', false); const wide = menus.offsetWidth; \
+             for (const b of menus.children) b.style.visibility = 'hidden'; \
+             menus.classList.toggle('only', true); String([wide, menus.offsetWidth])"
+        ),
+        "187,38"
+    );
+}
+
+#[test]
 fn computed_style_reads_refresh_css_without_forcing_layout_or_paint() {
     let mut fixture = fixture(
         "<style id=rules></style><p id=p>Hello</p><div hidden><span id=hiddenChild>Hidden</span></div>",
