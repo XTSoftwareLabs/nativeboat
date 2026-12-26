@@ -1080,6 +1080,29 @@ fn text_an_ellipsis_hides_keeps_its_elements_rects() {
 }
 
 #[test]
+fn an_ellipsis_widens_no_elements_rect() {
+    // The line is cut after `b`, where an empty element starts, as VS
+    // Code's search results cut after a match before its empty
+    // replacement: neither takes the ellipsis.
+    let page = render(
+        "<div class=cut><span id=a>aaaa</span><span id=b>bb</span><span id=e></span><span id=c>cccccccc</span></div>\
+         <div class=whole><span id=a2>aaaa</span><span id=b2>bb</span><span id=e2></span><span id=c2>cccccccc</span></div>",
+        "body { margin: 0 } div { width: 60px; white-space: nowrap } \
+         .cut { overflow: hidden; text-overflow: ellipsis }",
+    );
+    let rect = |id: &str| page.scene.client_rect(page.id(id)).unwrap();
+    for (cut, whole) in [("a", "a2"), ("b", "b2"), ("e", "e2"), ("c", "c2")] {
+        let (cut, whole) = (rect(cut), rect(whole));
+        assert_eq!(
+            (cut.x, cut.width),
+            (whole.x, whole.width),
+            "{cut:?} {whole:?}"
+        );
+    }
+    assert!(page.layout.runs.iter().any(|run| run.ellipsis));
+}
+
+#[test]
 fn inline_rects_cover_their_childrens_margins() {
     // As in Chromium: VS Code's icon label description container starts
     // at its description's margin, not its border.
