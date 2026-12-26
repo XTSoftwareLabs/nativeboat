@@ -248,7 +248,7 @@ fn characters_a_font_lacks_fall_back_to_fonts_that_have_them() {
     assert_eq!(script_fallbacks(0x3042)[0], "Noto Sans JP");
     assert_eq!(script_fallbacks(0xAC00)[0], "Noto Sans KR");
     assert_eq!(script_fallbacks(0x1F600)[0], "Segoe UI Emoji");
-    assert_eq!(script_fallbacks(0x2192)[0], "Segoe UI Symbol");
+    assert_eq!(script_fallbacks(0x2192)[0], "Cambria Math");
     // Text in an emoji font is drawn in color, and its sequences measure as
     // one emoji.
     let emoji_font = request(&["Segoe UI Emoji"], 20.0);
@@ -282,6 +282,15 @@ fn characters_a_font_lacks_fall_back_to_fonts_that_have_them() {
     assert_eq!(script_fallbacks(0x2705)[0], "Segoe UI Emoji");
     assert_eq!(script_fallbacks(0x2B50)[0], "Segoe UI Emoji");
     assert_eq!(script_fallbacks(0x231A)[0], "Segoe UI Emoji");
+    // Arrows, mathematical and technical symbols and geometric shapes fall
+    // back to a math font.
+    for unit in [0x2192, 0x22EF, 0x2318, 0x25A0, 0x27E8, 0x2A00, 0x1_D400] {
+        assert_eq!(script_fallbacks(unit)[0], "Cambria Math", "{unit:x}");
+    }
+    // As in Electron: Consolas lacks U+22EF, and Cambria Math's is 12px wide
+    // at 14px (Segoe UI Symbol's would be 13.28).
+    let width = measurer.width("\u{22ef}", &request(&["Consolas"], 14.0));
+    assert!((width - 12.0).abs() < 0.5, "{width}");
 }
 
 #[test]
