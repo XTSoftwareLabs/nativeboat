@@ -809,17 +809,56 @@ impl LayoutPartialTree for Tree<'_> {
         if inputs.run_mode == RunMode::PerformLayout {
             self.nodes[usize::from(node)].float_lines = None;
         }
-        compute_cached_layout(self, node, inputs, |tree, node, inputs| {
-            // The children's percentage widths are cyclic while this box
-            // finds its min-content width.
-            let compressing = inputs.known_dimensions.width.is_none()
-                && inputs.available_space.width == AvailableSpace::MinContent;
-            let outer = core::mem::replace(&mut tree.compressing, compressing);
-            let output = compute_node(tree, node, inputs);
-            tree.compressing = outer;
-            output
-        })
+        // A box measured for its content size along one axis, as a flex
+        // item for its flex base size, is as large as its content makes it
+        // there: its own `min-` and `max-` sizes limit it only afterwards,
+        // as taffy measures leaves and Chromium sizes flex items. The cache
+        // does not tell sizing modes apart, so that size is not kept.
+        if inputs.sizing_mode == SizingMode::ContentSize && inputs.run_mode == RunMode::ComputeSize
+        {
+            let index = usize::from(node);
+            let style = &mut self.nodes[index].style;
+            let limits = match inputs.axis {
+                RequestedAxis::Horizontal => {
+                    Some((&mut style.min_size.width, &mut style.max_size.width))
+                }
+                RequestedAxis::Vertical => {
+                    Some((&mut style.min_size.height, &mut style.max_size.height))
+                }
+                RequestedAxis::Both => None,
+            };
+            // A zero minimum limits nothing.
+            if let Some((min, max)) = limits
+                && !(max.is_auto() && (min.is_auto() || *min == LengthPercentageAuto::length(0.0)))
+            {
+                let kept = (
+                    core::mem::replace(min, LengthPercentageAuto::auto()),
+                    core::mem::replace(max, LengthPercentageAuto::auto()),
+                );
+                let output = layout_uncached(self, node, inputs);
+                let style = &mut self.nodes[index].style;
+                if inputs.axis == RequestedAxis::Horizontal {
+                    (style.min_size.width, style.max_size.width) = kept;
+                } else {
+                    (style.min_size.height, style.max_size.height) = kept;
+                }
+                return output;
+            }
+        }
+        compute_cached_layout(self, node, inputs, layout_uncached)
     }
+}
+
+/// Lays out a node for a layout input, outside the cache.
+fn layout_uncached(tree: &mut Tree<'_>, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
+    // The children's percentage widths are cyclic while this box finds its
+    // min-content width.
+    let compressing = inputs.known_dimensions.width.is_none()
+        && inputs.available_space.width == AvailableSpace::MinContent;
+    let outer = core::mem::replace(&mut tree.compressing, compressing);
+    let output = compute_node(tree, node, inputs);
+    tree.compressing = outer;
+    output
 }
 
 /// Lays out a node by its kind, its children's intrinsic `min-width` and
