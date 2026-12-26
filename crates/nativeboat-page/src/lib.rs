@@ -1852,14 +1852,34 @@ impl DocumentPage {
                 rect.height + margin.top.0 + margin.bottom.0,
             );
             let dom = document.borrow();
+            // Only the scroll containers of the element's containing block
+            // chain move it, as in Chromium: an absolutely positioned box
+            // skips those inside its containing block, and a fixed one,
+            // which the viewport holds, all of them.
+            use nativeboat_css::types::PositionKind;
+            let mut position = rendered
+                .styles
+                .get(node)
+                .map_or(PositionKind::Static, |style| style.position);
             let containers: Vec<(NodeId, nativeboat_ir::Rect, (f32, f32))> =
                 core::iter::successors(dom.parent_element(node), |element| {
                     dom.parent_element(*element)
                 })
                 .filter_map(|element| {
                     let style = rendered.styles.get(element)?;
-                    let scrolls = |overflow: Overflow| overflow.is_scroll_container();
                     let root = Some(element) == dom.document_element();
+                    let holds = match position {
+                        PositionKind::Absolute => {
+                            root || style.position != PositionKind::Static || style.has_transform()
+                        }
+                        PositionKind::Fixed => style.has_transform(),
+                        _ => true,
+                    };
+                    if !holds {
+                        return None;
+                    }
+                    position = style.position;
+                    let scrolls = |overflow: Overflow| overflow.is_scroll_container();
                     let (visible, content) = if root {
                         let view = self.layout_viewport();
                         (
