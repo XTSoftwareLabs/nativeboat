@@ -375,9 +375,10 @@ fn text_is_as_wide_as_its_face_says_at_its_exact_size() {
     let hebrew = measurer.width("\u{5e2}\u{5d1}\u{5e8}\u{5d9}\u{5ea}", &editor);
     assert!((hebrew - 42.0).abs() < 0.1, "{hebrew}");
     let units: Vec<u16> = "a \u{5e2}\u{5d1}".encode_utf16().collect();
-    let runs = runs(measurer.dc, &editor, 1.0, false, false, &units);
+    let shaped = super::runs(measurer.dc, &editor, 1.0, false, false, &units);
     assert_eq!(
-        runs.iter()
+        shaped
+            .iter()
             .map(|run| run.direct.as_deref())
             .collect::<Vec<_>>(),
         [None, Some("Courier New")]
