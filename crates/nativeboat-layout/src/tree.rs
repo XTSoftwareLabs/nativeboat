@@ -1395,6 +1395,34 @@ pub(crate) fn fixed(length: &nativeboat_css::values::LengthPercentage) -> f32 {
 
 /// The box of an inline element when it shows: a background, border,
 /// shadow, padding or horizontal margin.
+/// The room an inline box's margin, border and padding take at its start
+/// and at its end; right to left, it starts with its right side.
+fn inline_edges(style: &ComputedStyle) -> (f32, f32) {
+    let margin = |side: &CssLengthAuto| match side {
+        CssLengthAuto::Length(length) => fixed(length),
+        CssLengthAuto::Auto => 0.0,
+    };
+    let border = |width: Px, kind: BorderStyle| {
+        if matches!(kind, BorderStyle::None | BorderStyle::Hidden) {
+            0.0
+        } else {
+            width.0
+        }
+    };
+    let widths = &style.border_width;
+    let left = margin(&style.margin.left)
+        + fixed(&style.padding.left)
+        + border(widths.left, style.border_style.left);
+    let right = margin(&style.margin.right)
+        + fixed(&style.padding.right)
+        + border(widths.right, style.border_style.right);
+    if style.direction == Direction::Rtl {
+        (right, left)
+    } else {
+        (left, right)
+    }
+}
+
 fn inline_box(node: NodeId, style: &ComputedStyle, shift: f32) -> Option<InlineBox> {
     let border = |width: Px, kind: BorderStyle| {
         if matches!(kind, BorderStyle::None | BorderStyle::Hidden) {
@@ -1979,7 +2007,20 @@ impl Builder<'_> {
                 items.push(Item::Block(block));
                 return;
             }
+            // Its margin, border and padding take their room at its start
+            // and end, as an inline element's do; it has no box of its own
+            // for them to be the edges of.
+            let (start, end) = inline_edges(&style);
+            let gap = |width: f32, edge: Edge| {
+                let mut gap = self.gap(width, edge, &style, element, flow.lines);
+                gap.edge = None;
+                Item::Text(gap)
+            };
+            let start = (start != 0.0).then(|| gap(start, Edge::Start));
+            let end = (end != 0.0).then(|| gap(end, Edge::End));
+            items.extend(start);
             items.push(Item::Text(segment));
+            items.extend(end);
             return;
         }
         let taffy = convert(&style, Mode::Block, &mut self.calcs);
@@ -2285,31 +2326,7 @@ impl Builder<'_> {
                 line_height: line_height(&style, self.options.measurer),
                 shift: self.shift,
             });
-            let edges = boxed.as_ref().map(|boxed| {
-                let widths = &style.border_width;
-                let shows =
-                    |kind: BorderStyle| !matches!(kind, BorderStyle::None | BorderStyle::Hidden);
-                let left = boxed.margin[0]
-                    + fixed(&style.padding.left)
-                    + if shows(style.border_style.left) {
-                        widths.left.0
-                    } else {
-                        0.0
-                    };
-                let right = boxed.margin[1]
-                    + fixed(&style.padding.right)
-                    + if shows(style.border_style.right) {
-                        widths.right.0
-                    } else {
-                        0.0
-                    };
-                // Right to left, the box starts with its right side.
-                if style.direction == Direction::Rtl {
-                    (right, left)
-                } else {
-                    (left, right)
-                }
-            });
+            let edges = boxed.as_ref().map(|_| inline_edges(&style));
             if let Some(boxed) = boxed {
                 self.boxes.push(Rc::new(boxed));
             }
