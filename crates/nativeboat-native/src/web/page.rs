@@ -546,14 +546,24 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
         Ok(size(realm, page.image_size(&url)))
     }),
     // Downloads an http(s) URL off the page's thread, then calls back with
-    // its bytes, or `null` when the download failed.
+    // its bytes, or `null` when the download failed or the main process's
+    // `webRequest.onBeforeRequest` cancelled it; the URLs of the page's
+    // frame and those it is inside follow the callback.
     ("fetchImage", |_, realm, args| {
         let url = text(realm, args, 0)?;
         let callback = arg(args, 1).clone();
+        let frames = crate::electron_protocol::strings_of(realm, arg(args, 2))?;
+        let cancelled = crate::electron_protocol::cancels(&url, "image", &frames);
         let agent = crate::web::user_agent(realm);
         realm
             .submit_io(
-                move || crate::http_binding::download(&url, agent),
+                move || {
+                    if cancelled {
+                        None
+                    } else {
+                        crate::http_binding::download(&url, agent)
+                    }
+                },
                 move |realm, bytes| {
                     let value = match bytes {
                         Some(bytes) => {

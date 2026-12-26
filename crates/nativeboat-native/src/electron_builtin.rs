@@ -822,8 +822,9 @@ fn session(realm: &Realm, protocol: &Object) -> (Object, Object) {
 /// A session's handlers, caches and request hooks. Native pages ask no
 /// permissions, download nothing through the session and load their files
 /// without Chromium's network service, so handlers are accepted without
-/// being called, caches have nothing to clear, and `webRequest` listeners
-/// are kept but see no requests.
+/// being called, and caches have nothing to clear. Of the `webRequest`
+/// listeners, `onBeforeRequest`'s sees the images pages download, and may
+/// cancel them; the others are kept but see no requests.
 pub(crate) fn session_handlers(realm: &Realm, session: &Object) {
     for name in [
         "setPermissionRequestHandler",
@@ -881,8 +882,29 @@ pub(crate) fn session_handlers(realm: &Realm, session: &Object) {
         ops::call(realm, &fetch, Value::Undefined, args)
     });
     let web_request = realm.object();
-    for name in [
+    // `onBeforeRequest([filter, ]listener)`, whose filter's `urls` are the
+    // patterns of the URLs it sees; a later listener replaces it, and
+    // `null` removes it.
+    crate::electron_window::define(
+        realm,
+        &web_request,
         "onBeforeRequest",
+        2,
+        |realm, _, args| {
+            let listener = args.last().cloned().unwrap_or(Value::Undefined);
+            let patterns = match args {
+                [filter, _, ..] if matches!(filter, Value::Object(_)) => {
+                    let urls = ops::get_named(realm, filter, "urls")?;
+                    crate::electron_protocol::strings_of(realm, &urls)?
+                }
+                _ => Vec::new(),
+            };
+            let listener = crate::array_builtin::is_callable(&listener).then_some(listener);
+            crate::electron_protocol::set_before_request(realm, patterns, listener);
+            Ok(Value::Undefined)
+        },
+    );
+    for name in [
         "onBeforeSendHeaders",
         "onSendHeaders",
         "onHeadersReceived",
