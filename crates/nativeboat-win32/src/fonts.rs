@@ -1061,6 +1061,16 @@ fn script_fallbacks(unit: u32) -> &'static [&'static str] {
         // Beyond the basic plane only emoji fonts are trusted; see `runs`.
         0x1_F000..=0x1_FAFF | 0xFE0F => EMOJI_FONTS,
         _ if emoji_presentation(unit) => EMOJI_FONTS,
+        // Arrows, mathematical operators and symbols, technical symbols and
+        // geometric shapes, by Unicode block, in a math font, as Chromium's
+        // `GetFontBasedOnUnicodeBlock` picks one: VS Code's folding
+        // ellipsis U+22EF is Cambria Math's.
+        0x2190..=0x23FF
+        | 0x25A0..=0x25FF
+        | 0x27C0..=0x27FF
+        | 0x2900..=0x2AFF
+        | 0x1_D400..=0x1_D7FF
+        | 0x1_EE00..=0x1_EEFF => &["Cambria Math", "Segoe UI Symbol", "Code2000"],
         // Symbols shown as text by default, such as U+2764 HEAVY BLACK
         // HEART, in a symbol font, as Chromium's system fallback picks.
         _ => &["Segoe UI Symbol", "Segoe UI", "Arial Unicode MS"],
