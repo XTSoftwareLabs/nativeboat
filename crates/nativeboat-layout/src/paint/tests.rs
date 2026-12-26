@@ -4221,7 +4221,7 @@ fn inline_elements_around_inline_blocks_report_their_content_area() {
     let html = "<div class=row><span id=plain>plain text</span></div>\
                 <div class=row><span id=outer><a><span id=icon><span class=icon id=atom></span> icon text</span></a></span></div>\
                 <div class='row bottom'><span id=bottom><span class=icon></span> icon text</span></div>\
-                <div class=row><span id=image><img id=img> image</span></div>";
+                <div class=row><span id=image><img id=img src=a.png> image</span></div>";
     let page = render(html, css);
     let rect = |id: &str| page.scene.client_rect(page.id(id)).unwrap();
     assert_eq!((rect("plain").width, rect("plain").height), (65.0, 13.0));
