@@ -201,11 +201,9 @@ public static class Snapshot {
             if (scan != -1 && (shift & ~1) == 0) {
                 Key(window, vk, shift == 1 ? new[] { 0x10 } : new int[0]);
             } else {
-                // Sent after what is queued: posted characters outside the
-                // input code page arrive as `?`.
-                IntPtr target = Focused(window), result;
+                IntPtr target = Focused(window);
+                PostMessage(target, 0x0102, (IntPtr)c, (IntPtr)1);
                 Drain(target);
-                SendMessageTimeout(target, 0x0102, (IntPtr)c, (IntPtr)1, 2, 5000, out result);
             }
             Thread.Sleep(90);
         }
@@ -302,6 +300,12 @@ foreach ($step in $Steps | Where-Object { $_ }) {
         'type' { [Snapshot]::Type($handle, $value) }
         # UTF-8 text in base64, for characters a workflow input loses and for `;`.
         'type64' { [Snapshot]::Type($handle, [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value.Trim()))) }
+        # UTF-8 text in base64 pasted through the clipboard, for scripts that
+        # synthesized characters lose on the runner.
+        'paste64' {
+            Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value.Trim())))
+            [Snapshot]::Key($handle, 0x56, @(0x11))
+        }
         { $_ -in 'move', 'click', 'rclick', 'dclick' } {
             $x, $y = $value -split ','
             [Snapshot]::Mouse($handle, $kind.Trim(), [int]$x, [int]$y)
