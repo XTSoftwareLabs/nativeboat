@@ -1574,6 +1574,24 @@ fn absolute_boxes_of_flex_containers_start_where_their_items_would() {
 }
 
 #[test]
+fn static_boxes_ignore_their_insets() {
+    // VS Code's welcome page close buttons: a flex item with offsets but no
+    // position stays where the line puts it.
+    let (dom, result) = lay_out(
+        "<div id=f><a id=a></a><a id=r></a></div><div id=p></div><span id=i></span>",
+        "body { margin: 0 } #f { display: flex; width: 100px; height: 20px } \
+         #a, #r, #p, #i { width: 10px; height: 10px; top: 4px; right: 8px; left: 3px } \
+         #a { margin-left: auto } #r { position: relative } \
+         #i { display: inline-block }",
+    );
+    let [a, r, p, i] = ["a", "r", "p", "i"].map(|id| rect(&dom, &result, id));
+    assert_eq!((a.x, a.y), (80.0, 0.0), "{a:?}");
+    assert_eq!((r.x, r.y), (93.0, 4.0), "{r:?}");
+    assert_eq!((p.x, p.y), (0.0, 20.0), "{p:?}");
+    assert_eq!(i.x, 0.0, "{i:?}");
+}
+
+#[test]
 fn intrinsic_widths_fit_the_content() {
     let words = "aa bbbb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz";
     let (dom, result) = lay_out(

@@ -261,7 +261,9 @@ pub fn convert(style: &ComputedStyle, mode: Mode, calcs: &mut CalcStore) -> Styl
             PositionKind::Absolute | PositionKind::Fixed => Position::Absolute,
             _ => Position::Relative,
         },
-        inset: if style.position == PositionKind::Sticky {
+        // Insets move only positioned boxes: a static box ignores them, and
+        // a sticky one takes them when it scrolls, not here.
+        inset: if matches!(style.position, PositionKind::Sticky | PositionKind::Static) {
             Rect {
                 top: LengthPercentageAuto::auto(),
                 right: LengthPercentageAuto::auto(),
