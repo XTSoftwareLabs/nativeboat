@@ -169,7 +169,7 @@ fn documents_whose_create_methods_throw_still_take_titles_text_and_options() {
       eq(doc.querySelector('title').ownerDocument,doc,'title owner');
       const div=doc.importNode(document.createElement('div'));doc.body.appendChild(div);div.innerText='a\nb';
       eq(div.childNodes.length,3,'lines and a break');eq(div.childNodes[1].localName,'br','break');eq(div.firstChild.ownerDocument,doc,'text owner');
-      const select=doc.importNode(document.createElement('select'));doc.body.appendChild(select);select.length=2;
+      const select=doc.importNode(document.createElement('select'));doc.body.appendChild(select);select.options.length=2;
       eq(select.options.length,2,'options made');eq(select.options[0].ownerDocument,doc,'option owner');
       select.options[3]=doc.importNode(document.createElement('option'));eq(select.options.length,4,'options up to the index');
       const sheet=new CSSStyleSheet();sheet.replaceSync('p { color: red }');doc.adoptedStyleSheets=[sheet];
