@@ -1614,6 +1614,34 @@ fn absolute_boxes_stretch_between_their_insets() {
 }
 
 #[test]
+fn in_flow_boxes_stretch_to_fill_their_containing_block() {
+    // A stretched in-flow box's margin box fills its containing block where
+    // an automatic one shrinks to fit (inline blocks, flex items) or takes
+    // its content's height.
+    let (dom, result) = lay_out(
+        "<div id=w><div id=h></div><span id=i></span></div>\
+         <div id=r><div id=x></div></div><div id=o><div id=n></div><div id=q></div></div>",
+        "body { margin: 0 } #w { width: 200px; height: 100px } \
+         #h { height: stretch; margin: 10px 0 5px; padding: 3px; border: 1px solid } \
+         #i { display: inline-block; width: -webkit-fill-available; margin-left: 20px; \
+              box-sizing: border-box; padding: 0 7px } \
+         #r { display: flex; width: 150px } #x { width: stretch; height: 2px; margin: 0 auto } \
+         #o { width: 50px } #n { height: stretch; width: stretch; margin: 10%; padding: 4px } \
+         #q { width: stretch; padding: 0 10% }",
+    );
+    let [h, i, x, n, q] = ["h", "i", "x", "n", "q"].map(|id| rect(&dom, &result, id));
+    // Its margin box takes the 100 px: 15 of margins leave an 85 px border box.
+    assert_eq!((h.y, h.height), (10.0, 85.0), "{h:?}");
+    assert_eq!(h.width, 200.0, "{h:?}");
+    // Border-box sizing leaves only the margins out.
+    assert_eq!((i.x, i.width), (20.0, 180.0), "{i:?}");
+    assert_eq!(x.width, 150.0, "{x:?}");
+    // Percentage margins, and an indefinite height, size it automatically.
+    assert_eq!((n.width, n.height), (40.0, 8.0), "{n:?}");
+    assert_eq!(q.width, 50.0, "{q:?}");
+}
+
+#[test]
 fn flex_and_grid_scroll_containers_scroll_to_their_items_margins() {
     // VS Code's editor tabs: the last tab's end margin leaves room for its
     // shoulder, which the strip scrolls into view, as in Chromium.

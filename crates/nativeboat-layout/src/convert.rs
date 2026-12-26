@@ -60,11 +60,61 @@ impl CalcStore {
             CssSize::MinContent => Dimension::min_content(),
             CssSize::MaxContent => Dimension::max_content(),
             CssSize::FitContent => Dimension::fit_content(),
-            // An in-flow box that stretches is sized as an automatic one,
-            // which fills its block's width; an absolutely positioned one
-            // takes its insets instead.
+            // An absolutely positioned box that stretches takes its insets
+            // instead, and an in-flow one `stretched` below.
             CssSize::Auto | CssSize::Stretch => Dimension::auto(),
         }
+    }
+
+    /// The size of an in-flow box that stretches along an axis: its margin
+    /// box fills the containing block, so its own box is what its margins,
+    /// and for content-box sizing its padding and border, leave of 100%. A
+    /// percentage of an indefinite size is automatic, as `stretch` is then;
+    /// so is a box whose margins or padding are percentages, which resolve
+    /// against the width in both axes.
+    fn stretched(&mut self, style: &ComputedStyle, across: bool) -> Dimension {
+        /// An axis's two sides of four, in CSS order.
+        fn pick<T>(across: bool, [top, right, bottom, left]: [T; 4]) -> [T; 2] {
+            if across { [left, right] } else { [top, bottom] }
+        }
+        let margin = &style.margin;
+        let margins = pick(
+            across,
+            [&margin.top, &margin.right, &margin.bottom, &margin.left],
+        );
+        let mut taken = 0.0;
+        for margin in margins {
+            match margin {
+                CssAuto::Auto => {}
+                CssAuto::Length(CssLength::Px(px)) => taken += px,
+                CssAuto::Length(_) => return Dimension::auto(),
+            }
+        }
+        if style.box_sizing == BoxSizing::ContentBox {
+            let padding = &style.padding;
+            let padding = pick(
+                across,
+                [&padding.top, &padding.right, &padding.bottom, &padding.left],
+            );
+            for side in padding {
+                match side {
+                    CssLength::Px(px) => taken += px,
+                    _ => return Dimension::auto(),
+                }
+            }
+            let border = &style.border_width;
+            taken += pick(
+                across,
+                [border.top.0, border.right.0, border.bottom.0, border.left.0],
+            )
+            .into_iter()
+            .sum::<f32>();
+        }
+        if taken.abs() < 1e-6 {
+            return Dimension::percent(1.0);
+        }
+        let calc = Calc::Sum(vec![Calc::Percent(1.0), Calc::Px(-taken)]);
+        LengthPercentage::calc(self.pointer(&calc)).into()
     }
 
     fn min_dimension(&mut self, value: &CssSize) -> LengthPercentageAuto {
@@ -244,6 +294,7 @@ pub fn convert(style: &ComputedStyle, mode: Mode, calcs: &mut CalcStore) -> Styl
             })
             .collect()
     };
+    let positioned = matches!(style.position, PositionKind::Absolute | PositionKind::Fixed);
     let mut converted = Style {
         display,
         box_sizing: match style.box_sizing {
@@ -282,8 +333,14 @@ pub fn convert(style: &ComputedStyle, mode: Mode, calcs: &mut CalcStore) -> Styl
             }
         },
         size: Size {
-            width: calcs.dimension(&style.width),
-            height: calcs.dimension(&style.height),
+            width: match style.width {
+                CssSize::Stretch if !positioned => calcs.stretched(style, true),
+                _ => calcs.dimension(&style.width),
+            },
+            height: match style.height {
+                CssSize::Stretch if !positioned => calcs.stretched(style, false),
+                _ => calcs.dimension(&style.height),
+            },
         },
         min_size: Size {
             width: calcs.min_dimension(&style.min_width),
@@ -388,7 +445,7 @@ pub fn convert(style: &ComputedStyle, mode: Mode, calcs: &mut CalcStore) -> Styl
         },
         ..Style::default()
     };
-    if matches!(style.position, PositionKind::Absolute | PositionKind::Fixed) {
+    if positioned {
         stretch_insets(&mut converted, style);
     }
     converted
