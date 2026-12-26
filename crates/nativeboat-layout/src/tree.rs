@@ -1961,26 +1961,6 @@ impl Builder<'_> {
         items.push(Item::Absolute(child));
     }
 
-    /// Whether an inline element contains block-level or atomic content.
-    fn has_box_content(&self, element: NodeId) -> bool {
-        self.child_element_nodes(element).any(|child| {
-            let Some(style) = self.styles.get(child) else {
-                return false;
-            };
-            // Absolutely positioned boxes are out of the inline's flow.
-            if matches!(style.position, PositionKind::Absolute | PositionKind::Fixed) {
-                return false;
-            }
-            match style.display {
-                Display::None => false,
-                Display::Inline | Display::Contents => {
-                    self.is_replaced(child) || self.has_box_content(child)
-                }
-                _ => true,
-            }
-        })
-    }
-
     /// Whether an element holds block-level boxes, directly or through
     /// inline elements: an inline element around them is split by them.
     fn has_block_content(&self, element: NodeId) -> bool {
@@ -2212,10 +2192,12 @@ impl Builder<'_> {
             return;
         }
         let replaced = self.is_replaced(node);
+        // Atomic boxes in it, as inline-blocks and images, are on its lines
+        // as its text is: only block-level boxes split it.
         if parent_mode == Mode::Block
             && style.display == Display::Inline
             && !replaced
-            && !self.has_box_content(node)
+            && !self.has_block_content(node)
         {
             let lines = self.decorate(lines, &style);
             let outer_shift = self.shift;
@@ -3438,6 +3420,27 @@ fn collect_results(
                         rect: Rect::new(x + fragment.x, top + above, fragment.width, height),
                     });
                 }
+            }
+            // The inline elements around an atomic box reach over it, at
+            // their font's content area, as their text does.
+            for placed in &line.atoms {
+                let segment = &content.segments[placed.segment];
+                let metrics = tree.measurer.metrics(&segment.font);
+                let height = metrics.ascent + metrics.descent;
+                let above = crate::text::half_leading(tree.measurer, segment.line_height, height);
+                let top = y + line.top + line.baseline
+                    - segment.shift
+                    - above_baseline(tree.measurer, &segment.font, segment.line_height);
+                let width = node
+                    .atom_sizes
+                    .get(placed.atom)
+                    .map_or(0.0, |size| size.width);
+                result.extents.push(Extent {
+                    container,
+                    element: segment.element,
+                    outside: true,
+                    rect: Rect::new(x + placed.x, top + above, width, height),
+                });
             }
             inline_boxes(
                 tree,
