@@ -298,6 +298,8 @@ foreach ($step in $Steps | Where-Object { $_ }) {
             [Snapshot]::Key($handle, (Get-VirtualKey $parts[-1]), $modifiers)
         }
         'type' { [Snapshot]::Type($handle, $value) }
+        # UTF-8 text in base64, for characters a workflow input loses and for `;`.
+        'type64' { [Snapshot]::Type($handle, [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value.Trim()))) }
         { $_ -in 'move', 'click', 'rclick', 'dclick' } {
             $x, $y = $value -split ','
             [Snapshot]::Mouse($handle, $kind.Trim(), [int]$x, [int]$y)
