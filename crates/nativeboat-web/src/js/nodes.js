@@ -108,6 +108,11 @@ const ownTree = (node, owner) => {
   native.setOwnerDocument(node[ID], owner[ID]);
   return node;
 };
+// The elements and text the runtime makes for a document itself, as a
+// title, line breaks or options, are made without its `createElement`, which
+// a page may replace: VS Code's windows throw from theirs.
+const elementIn = (owner, name) => ownTree(wrap(call('createElement', name)), owner);
+const textIn = (owner, text) => ownTree(wrap(native.createText(String(text))), owner);
 const detachedHTMLDocument = (source) => {
   const doc = wrap(native.parseDocument(String(source)));
   documentTypes.set(doc, 'text/html');
@@ -818,7 +823,7 @@ class Document extends Node {
   set title(value) {
     let title = this.querySelector('title');
     if (!title) {
-      title = this.createElement('title');
+      title = elementIn(this, 'title');
       if (this.head) this.head.appendChild(title);
     }
     title.textContent = String(value);
