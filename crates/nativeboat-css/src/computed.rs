@@ -955,6 +955,17 @@ impl ComputedStyle {
             || !self.scale.0.0.is_empty()
     }
 
+    /// Whether the box is the containing block of fixed-position
+    /// descendants, and so of absolutely positioned ones too: a transform,
+    /// a filter, a backdrop filter or the layout containment of a size
+    /// container makes it one, as in Chromium.
+    pub fn contains_fixed_boxes(&self) -> bool {
+        self.has_transform()
+            || !self.filter.0.is_empty()
+            || !self.backdrop_filter.0.is_empty()
+            || self.container_type != ContainerType::Normal
+    }
+
     /// The initial style for an environment.
     pub fn initial(environment: &StyleEnvironment) -> ComputedStyle {
         let color = environment.system.canvas_text;

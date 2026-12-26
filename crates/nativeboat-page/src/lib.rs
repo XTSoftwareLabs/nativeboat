@@ -1902,9 +1902,10 @@ impl DocumentPage {
                     let root = Some(element) == dom.document_element();
                     let holds = match position {
                         PositionKind::Absolute => {
-                            root || style.position != PositionKind::Static || style.has_transform()
+                            root || style.position != PositionKind::Static
+                                || style.contains_fixed_boxes()
                         }
-                        PositionKind::Fixed => style.has_transform(),
+                        PositionKind::Fixed => style.contains_fixed_boxes(),
                         _ => true,
                     };
                     if !holds {

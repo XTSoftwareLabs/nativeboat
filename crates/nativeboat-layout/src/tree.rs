@@ -320,6 +320,24 @@ enum Intrinsic {
 }
 
 /// The intrinsic keywords of a style's `min-width` and `max-width`.
+/// The containing blocks of an element's absolutely positioned and fixed
+/// descendants, given those around it: a positioned element holds the
+/// first, and an element that holds fixed boxes, as a transformed one does,
+/// holds both.
+fn containing_blocks(
+    style: &ComputedStyle,
+    index: usize,
+    (absolute, fixed): (usize, usize),
+) -> (usize, usize) {
+    if style.contains_fixed_boxes() {
+        (index, index)
+    } else if style.position != PositionKind::Static {
+        (index, fixed)
+    } else {
+        (absolute, fixed)
+    }
+}
+
 fn intrinsic_limits(style: &ComputedStyle) -> [Option<Intrinsic>; 2] {
     use nativeboat_css::types::{MaxSize, Size as CssSize};
     let min = match style.min_width {
@@ -3004,14 +3022,7 @@ impl Builder<'_> {
             }
             if matches!(kind, ControlKind::CheckBox | ControlKind::Radio) && style.author_appearance
             {
-                let context = (
-                    if style.position != PositionKind::Static {
-                        index
-                    } else {
-                        context.0
-                    },
-                    context.1,
-                );
+                let context = containing_blocks(style, index, context);
                 let flow = Flow {
                     mode: Mode::Block,
                     context,
@@ -3220,8 +3231,7 @@ impl Builder<'_> {
         self.nodes[index].intrinsic_limits = intrinsic_limits(style);
         self.nodes[index].cell_width = cell_width;
         self.nodes[index].fixed_table = table && fixed_table;
-        let positioned = style.position != PositionKind::Static;
-        let context = (if positioned { index } else { context.0 }, context.1);
+        let context = containing_blocks(style, index, context);
         let lines = self.decorate(outer_lines, style);
         let mut after_space = true;
         let mut items = Vec::new();

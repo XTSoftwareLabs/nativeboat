@@ -1894,6 +1894,36 @@ fn fixed_boxes_make_nothing_scroll() {
     assert_eq!((result.width, result.height), (1010.0, 510.0));
 }
 
+#[test]
+fn transformed_boxes_contain_absolute_and_fixed_boxes() {
+    // VS Code's dialog box, translated by nothing inside a fixed overlay,
+    // places its close button in its own corner, not the window's.
+    let css = "body{margin:0} #block{position:fixed;inset:0} \
+               #box{transform:translate3d(0,0,0);margin:50px;width:200px;height:100px} \
+               #close{position:absolute;top:8px;right:8px;width:20px;height:20px} \
+               #pinned{position:fixed;left:5px;top:6px;width:10px;height:10px} \
+               #filtered{filter:blur(0);margin-left:30px;width:50px;height:50px} \
+               #queried{container-type:inline-size;margin-left:100px;width:50px;height:50px} \
+               .inner{position:fixed;left:1px;top:2px;width:3px;height:4px}";
+    let (dom, result) = lay_out(
+        "<div id=block><div id=box><div id=close></div><div id=pinned></div></div></div>\
+         <div id=filtered><div id=a class=inner></div></div>\
+         <div id=queried><div id=b class=inner></div></div>",
+        css,
+    );
+    let close = rect(&dom, &result, "close");
+    assert_eq!((close.x, close.y), (222.0, 58.0));
+    let pinned = rect(&dom, &result, "pinned");
+    assert_eq!((pinned.x, pinned.y), (55.0, 56.0));
+    let (filtered, queried) = (
+        rect(&dom, &result, "filtered"),
+        rect(&dom, &result, "queried"),
+    );
+    let (a, b) = (rect(&dom, &result, "a"), rect(&dom, &result, "b"));
+    assert_eq!((a.x, a.y), (filtered.x + 1.0, filtered.y + 2.0));
+    assert_eq!((b.x, b.y), (queried.x + 1.0, queried.y + 2.0));
+}
+
 fn styles_of(dom: &Dom, css: &str) -> Styles {
     let (author, _) = parse_stylesheet(css);
     let sheets = [

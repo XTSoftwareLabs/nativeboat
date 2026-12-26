@@ -248,6 +248,9 @@ struct Fixed {
     /// The visible area in window coordinates there.
     clip: Option<Rect>,
     hit_clip: Option<usize>,
+    /// Whether the containing block is the window, which stays put as the
+    /// document scrolls, rather than a box that scrolls with it.
+    viewport: bool,
 }
 
 impl Frame {
@@ -1234,8 +1237,10 @@ impl Painter<'_> {
             return Vec::new();
         }
         if style.position == PositionKind::Fixed {
-            layer.frame.origin.0 -= self.root_scroll.0;
-            layer.frame.origin.1 -= self.root_scroll.1;
+            if layer.frame.fixed.viewport {
+                layer.frame.origin.0 -= self.root_scroll.0;
+                layer.frame.origin.1 -= self.root_scroll.1;
+            }
             layer.frame.clip = layer.frame.fixed.clip;
             layer.frame.hit_clip = layer.frame.fixed.hit_clip;
         }
@@ -1444,12 +1449,14 @@ impl Painter<'_> {
         // Transformed and filtered boxes contain fixed-position descendants,
         // translated ones too; a clip path clips them, as it clips all that
         // the box holds.
-        let contains_fixed = style.has_transform() || filtered || style.clip_path != ClipPath::None;
+        let contains_fixed = style.contains_fixed_boxes() || style.clip_path != ClipPath::None;
         if contains_fixed {
             layer.frame.fixed = Fixed {
                 mark: surface.items.len(),
                 clip: layer.frame.clip,
                 hit_clip: layer.frame.hit_clip,
+                // Layout places fixed boxes in the box that holds them.
+                viewport: layer.frame.fixed.viewport && !style.contains_fixed_boxes(),
             };
         }
         let mut layers = Vec::new();
@@ -1940,13 +1947,14 @@ impl Painter<'_> {
                     ..*frame
                 };
                 self.clip_frame(&mut inner, frame.window(clip), None);
-                if style.has_transform() || !style.filter.0.is_empty() {
+                if style.contains_fixed_boxes() {
                     // The containing block of fixed-position descendants
                     // clips them.
                     inner.fixed = Fixed {
                         mark: surface.items.len(),
                         clip: inner.clip,
                         hit_clip: inner.hit_clip,
+                        viewport: false,
                     };
                 }
                 self.content(node, inner, surface, layers);
@@ -3641,6 +3649,7 @@ pub fn scene_over(
             mark: 0,
             clip: None,
             hit_clip: Some(0),
+            viewport: true,
         },
         positioned: (Some(0), None),
         // Over a transparent canvas, the window's layer keeps ClearType only
