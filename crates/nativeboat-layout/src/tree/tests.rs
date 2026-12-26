@@ -1779,6 +1779,22 @@ fn atomic_boxes_in_inline_elements_have_lines_of_their_own() {
 }
 
 #[test]
+fn flex_items_shrink_from_their_content_size_not_their_maximum() {
+    // VS Code's search editor row: a full-width field beside a box of at
+    // most 50px whose content is 150px wide, wrapping down to 15px. The
+    // box shrinks from 150px, and stops at its maximum: the field takes
+    // the rest of the overflow, as in Chromium.
+    let (dom, result) = lay_out(
+        "<div class=row><div id=a class=a></div><div id=b class=b>\
+         <i></i> <i></i> <i></i> <i></i> <i></i> <i></i> <i></i> <i></i> <i></i> <i></i></div></div>",
+        ".row{display:flex;width:400px} .a{width:100%;height:10px} \
+         .b{max-width:50px;font-size:0} i{display:inline-block;width:15px;height:10px}",
+    );
+    assert_eq!(rect(&dom, &result, "b").width, 50.0);
+    assert_eq!(rect(&dom, &result, "a").width, 350.0);
+}
+
+#[test]
 fn atomic_boxes_wrap_with_the_text_unless_it_may_not() {
     let boxes = "<span class=x></span><span class=x></span><span class=x></span>";
     let (dom, result) = lay_out(
