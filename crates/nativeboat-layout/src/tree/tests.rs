@@ -1954,8 +1954,9 @@ fn inline_elements_around_blocks_split_as_blocks() {
         "<div style='width:300px'><span id=f>a<span style='display:block;float:left'>b</span></span></div>",
         "body { margin: 0 }",
     );
-    // A float inside splits nothing.
-    assert!(rect(&dom, &result, "f").width < 300.0);
+    // A float inside splits nothing: the element stays inline.
+    let inline = dom.get_element_by_id(Dom::DOCUMENT, "f").unwrap();
+    assert!(!result.boxes.contains_key(&inline));
 }
 
 #[test]

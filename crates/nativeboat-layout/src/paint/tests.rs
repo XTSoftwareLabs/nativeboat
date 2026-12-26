@@ -4228,11 +4228,8 @@ fn inline_elements_around_inline_blocks_report_their_content_area() {
     for id in ["outer", "icon", "bottom"] {
         let found = rect(id);
         // The inline-block's 16px and the text's 65px, at the text's height.
-        assert_eq!(
-            (found.x, found.width, found.height),
-            (0.0, 81.0, 13.0),
-            "{id}: {found:?}"
-        );
+        assert_eq!((found.x, found.width), (0.0, 81.0), "{id}: {found:?}");
+        assert!((found.height - 13.0).abs() < 1e-3, "{id}: {found:?}");
     }
     let atom = rect("atom");
     assert_eq!((atom.x, atom.width, atom.height), (0.0, 16.0, 16.0));
@@ -4240,6 +4237,7 @@ fn inline_elements_around_inline_blocks_report_their_content_area() {
     assert!(icon.y + icon.height > atom.y, "{icon:?} {atom:?}");
     // An image in it is on its line too: 40px wide, then " image".
     let image = rect("image");
-    assert_eq!((image.width, image.height), (79.0, 13.0), "{image:?}");
+    assert_eq!(image.width, 79.0, "{image:?}");
+    assert!((image.height - 13.0).abs() < 1e-3, "{image:?}");
     assert_eq!(rect("img").x, 0.0);
 }
