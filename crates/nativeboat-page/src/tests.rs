@@ -359,6 +359,38 @@ fn scrolling_honors_alignment_and_native_scroll_limits() {
 }
 
 #[test]
+fn only_the_containing_block_chain_scrolls_to_an_element() {
+    // VS Code's menubar: focusing an item of a menu fixed inside a clipped
+    // bar leaves the bar where it is, as an absolute box inside a scroller
+    // that does not hold it does; one it holds still scrolls.
+    let (page, dom) = page(
+        "<div id='bar'><div class='wide'></div><div id='menu'><a id='item'></a></div></div>\
+         <div id='outer'><div id='scroller'><div class='wide'></div><b id='lost'></b></div></div>\
+         <div id='holder'><div class='wide'></div><b id='held'></b></div>\
+         <div id='shift'><div class='wide'></div><div id='moved'><a id='inner'></a></div></div>",
+    );
+    page.extend_stylesheets(vec![
+        "body { margin: 0 } .wide { width: 300px; height: 10px } \
+         #bar, #scroller, #holder, #shift { width: 100px; height: 40px; overflow: hidden } \
+         #menu { position: fixed; top: 50px; left: 250px } a, b { display: block; width: 10px; height: 10px } \
+         #outer { position: relative } #lost { position: absolute; left: 250px; top: 0 } \
+         #holder { position: relative } #held { position: absolute; left: 250px; top: 0 } \
+         #shift { transform: translateX(0) } #moved { position: fixed; left: 250px; top: 0 }"
+            .to_string(),
+    ]);
+    let id = |name: &str| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    for (target, scroller, left) in [
+        ("item", "bar", 0.0),
+        ("lost", "scroller", 0.0),
+        ("held", "holder", 160.0),
+        ("inner", "shift", 160.0),
+    ] {
+        page.scroll_into_view(id(target), ScrollAlign::Nearest, ScrollAlign::Nearest);
+        assert_eq!(dom.borrow().scroll(id(scroller)).0, left, "{target}");
+    }
+}
+
+#[test]
 fn app_regions_mark_the_parts_of_a_frameless_window_that_drag_it() {
     let (page, _) = page(
         "<header id='title'><span>MarkText</span><button>x</button></header><main>text</main>",
