@@ -12,7 +12,7 @@ use crate::text::{TextMeasurer, font_of, line_height, pieces, transform};
 use alloc::rc::Rc;
 use nativeboat_css::types::{
     BackgroundImage, BorderCollapse, BorderStyle, Content, ContentItem, Direction, Display,
-    LengthPercentageAuto as CssLengthAuto, LineHeight, ListStylePosition, ListStyleType,
+    LengthPercentageAuto as CssLengthAuto, LineHeight, ListStylePosition, ListStyleType, Overflow,
     OverflowWrap, PositionKind, Px, TextDecorationStyle, TrackSize, VerticalAlign, WordBreak,
 };
 use nativeboat_css::{Color, ComputedStyle, PseudoElement, UsedBox};
@@ -2619,8 +2619,15 @@ impl Builder<'_> {
                 number("size", 20.0) * digit,
                 field_line_height(style, measurer),
             ),
+            // Room for a vertical scrollbar where one may show: a text
+            // area with `overflow: hidden`, as VS Code's IME area, has none.
             ControlKind::TextArea => (
-                number("cols", 20.0) * digit + 17.0,
+                number("cols", 20.0) * digit
+                    + if matches!(style.overflow_y, Overflow::Auto | Overflow::Scroll) {
+                        17.0
+                    } else {
+                        0.0
+                    },
                 number("rows", 2.0) * line,
             ),
             ControlKind::CheckBox | ControlKind::Radio => (13.0, 13.0),

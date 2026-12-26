@@ -691,20 +691,22 @@ fn styled_buttons_lay_out_their_content() {
 #[test]
 fn control_sizes() {
     let (dom, result) = lay_out(
-        "<textarea id=ta cols=10 rows=3></textarea><input id=cb type=checkbox><input id=rd type=radio>\
+        "<textarea id=ta cols=10 rows=3></textarea><textarea id=bare cols=10 rows=3></textarea><input id=cb type=checkbox><input id=rd type=radio>\
          <select id=sel><option>short</option><option>a longer one</option></select>\
          <select id=list multiple><option>x</option></select><input id=range type=range>\
          <progress id=prog></progress><input id=sized size=5><input id=submit type=submit>\
          <input id=file type=file><input id=reset type=reset><input id=plain type=button>\
          <input id=valued type=button value=OK><input id=bad size=0>",
         "* { padding: 0 !important; margin: 0 !important; font-size: 10px !important; line-height: 10px !important } \
-         :not(#sel) { border: none !important }",
+         :not(#sel) { border: none !important } #bare { overflow: hidden }",
     );
     let size = |id: &str| {
         let rect = rect(&dom, &result, id);
         (rect.width, rect.height)
     };
     assert_eq!(size("ta"), (67.0, 30.0));
+    // No room for a scrollbar it never shows.
+    assert_eq!(size("bare"), (50.0, 30.0));
     assert_eq!(size("cb"), (13.0, 13.0));
     assert_eq!(size("rd"), (13.0, 13.0));
     // Its own border around the native drop-down.
