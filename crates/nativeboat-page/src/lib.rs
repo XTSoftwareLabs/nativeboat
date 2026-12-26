@@ -1587,7 +1587,7 @@ impl DocumentPage {
                             // Class lists stay whole, as comparisons pair
                             // elements by them, and inline styles, which
                             // tell what scripts set.
-                            let limit = if matches!(attribute, "class" | "style") {
+                            let limit = if matches!(attribute.as_str(), "class" | "style") {
                                 usize::MAX
                             } else {
                                 80
