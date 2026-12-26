@@ -1662,15 +1662,24 @@ pub(crate) fn runs(
             }),
         }
     }
-    // Text that needs shaping, as Arabic, Hebrew or Devanagari, is laid out
-    // and drawn by DirectWrite, at the fractions of a pixel its advances
-    // reach, as Chromium shapes it; GDI would round each advance.
+    // Text in scripts that need shaping, as Arabic, Hebrew or Devanagari,
+    // is laid out and drawn by DirectWrite, at the fractions of a pixel its
+    // advances reach, as Chromium shapes it; GDI would round each advance.
+    // Selectors, joiners, direction marks and pairs need GDI's shaping
+    // only.
+    let shaped = |unit: u16| {
+        needs_shaping(unit)
+            && !matches!(
+                unit,
+                0xD800..=0xDFFF
+                    | 0xFE00..=0xFE0F
+                    | 0x200C..=0x200F
+                    | 0x202A..=0x202E
+                    | 0x2066..=0x2069
+            )
+    };
     for run in &mut runs {
-        if run.direct.is_none()
-            && units[run.range.clone()]
-                .iter()
-                .any(|unit| needs_shaping(*unit))
-        {
+        if run.direct.is_none() && units[run.range.clone()].iter().any(|unit| shaped(*unit)) {
             run.direct = names
                 .iter()
                 .find(|(handle, _)| *handle == run.font)
