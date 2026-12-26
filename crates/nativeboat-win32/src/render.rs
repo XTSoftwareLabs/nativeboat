@@ -1205,7 +1205,7 @@ impl Painter {
                         baseline,
                         piece,
                         &family,
-                        fonts::pixel_size(font, self.scale),
+                        size,
                         font.weight,
                         font.italic,
                         &font.features,
