@@ -1407,6 +1407,30 @@ fn component_text(values: &[ComponentValue]) -> String {
     text
 }
 
+/// Whether an inline style takes a declaration set on it, as
+/// `CSSStyleDeclaration.setProperty` does in Chromium: a value a property
+/// this engine knows cannot take is dropped, and the declaration before it
+/// stays. A property the engine does not know keeps any value, as the
+/// platform may read it: windows read `-webkit-app-region`.
+pub fn accepts_declaration(name: &str, value: &str) -> bool {
+    if name.starts_with("--") {
+        return true;
+    }
+    let bare = unprefixed(name);
+    if PropertyId::from_name(bare)
+        .or_else(|| alias(bare))
+        .is_none()
+        && longhands_of(bare).is_none()
+    {
+        return true;
+    }
+    let value = value.trim();
+    ["inherit", "initial", "unset", "revert", "revert-layer"]
+        .iter()
+        .any(|keyword| value.eq_ignore_ascii_case(keyword))
+        || declaration_supported(name, &parse_component_values(value))
+}
+
 fn declaration_supported(name: &str, value: &[ComponentValue]) -> bool {
     if name.starts_with("--") {
         return true;
