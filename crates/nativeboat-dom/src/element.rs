@@ -204,10 +204,15 @@ impl InlineStyle {
             name.to_ascii_lowercase()
         };
         let value = value.trim();
-        self.remove(&name);
         if value.is_empty() {
+            self.remove(&name);
             return;
         }
+        // A value the property cannot take changes nothing, as in browsers.
+        if !nativeboat_css::cascade::accepts_declaration(&name, value) {
+            return;
+        }
+        self.remove(&name);
         if let Some(longhands) = longhands_of(&name) {
             self.declarations
                 .retain(|(existing, _, _)| !longhands.iter().any(|id| id.name() == existing));
