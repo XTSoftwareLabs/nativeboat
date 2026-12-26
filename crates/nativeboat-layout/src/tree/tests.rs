@@ -2131,6 +2131,33 @@ fn inline_elements_around_blocks_split_as_blocks() {
 }
 
 #[test]
+fn inline_generated_content_takes_its_margins_and_padding() {
+    // VS Code's folded region: the ellipsis `::after` keeps 0.2em on each
+    // side of it. Right to left, its start is its right side.
+    let (_, result) = lay_out(
+        "<div>ab<span id=s></span>cd</div>\
+         <div dir=rtl style='width:100px'>\u{5d0}\u{5d1}<span id=r></span></div>",
+        "body { margin: 0 } div { font-size: 10px } \
+         #s::after { content: 'x'; margin: 0 3px 0 1px; padding-left: 2px } \
+         #r::after { content: '\u{5d2}'; margin: 0 4px 0 1px }",
+    );
+    let x = |text: &str| {
+        result
+            .runs
+            .iter()
+            .find(|run| run.text == text)
+            .unwrap()
+            .rect
+            .x
+    };
+    // Five pixels a character: "ab", then 3 of margin and padding, "x" and
+    // 3 of margin.
+    assert_eq!((x("x"), x("cd")), (13.0, 21.0));
+    // Two letters at the right, then the right margin's 4.
+    assert_eq!(x("\u{5d2}"), 100.0 - 10.0 - 4.0 - 5.0);
+}
+
+#[test]
 fn block_generated_content_is_a_block_of_its_own() {
     // Prism's line numbers: a block ::before aligned right in its row.
     let (_, result) = lay_out(
