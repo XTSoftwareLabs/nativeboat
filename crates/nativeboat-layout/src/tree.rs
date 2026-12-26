@@ -2494,6 +2494,33 @@ impl Builder<'_> {
                 }
                 Item::Absolute(child) => {
                     if mode != Mode::Block {
+                        // One whose containing block is further out sits
+                        // where it would as the container's only item, as
+                        // CSS places a flex or grid container's absolute
+                        // children: an empty box positioned in the
+                        // container, aligned as it is, marks the place.
+                        let in_flow =
+                            owner.is_some_and(|owner| self.deferred.contains(&(owner, child)));
+                        if !in_flow && let Some((across, down)) = self.static_axes(child) {
+                            let align_self = self.nodes[child].style.align_self;
+                            let marker = self.add(
+                                None,
+                                Kind::Leaf {
+                                    width: 0.0,
+                                    height: 0.0,
+                                    ratio: None,
+                                    compressible: false,
+                                },
+                                Style {
+                                    display: TaffyDisplay::Block,
+                                    position: taffy::Position::Absolute,
+                                    align_self,
+                                    ..Style::DEFAULT
+                                },
+                            );
+                            children.push(marker);
+                            self.statics.insert(child, (marker, across, down));
+                        }
                         continue;
                     }
                     let between_blocks = run
