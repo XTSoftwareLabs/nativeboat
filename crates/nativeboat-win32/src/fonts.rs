@@ -1528,8 +1528,10 @@ pub(crate) fn runs(
         .then(|| primary_family.clone());
     let mut emoji: Vec<(HFONT, String)> = Vec::new();
     if is_emoji(&primary_family) {
-        emoji.push((primary, primary_family));
+        emoji.push((primary, primary_family.clone()));
     }
+    // The family of each font a run may take.
+    let mut names: Vec<(HFONT, String)> = alloc::vec![(primary, primary_family)];
     // The faces of the first family: one, or the parts `unicode-range`
     // splits a web font into, each showing its own characters.
     let declared = faces(&font.families, font.weight, font.italic);
@@ -1550,7 +1552,7 @@ pub(crate) fn runs(
             break;
         }
         let sibling = handle(Key {
-            family: name,
+            family: name.clone(),
             height: (font.size * scale).round().max(1.0) as i32,
             weight,
             italic,
@@ -1558,6 +1560,7 @@ pub(crate) fn runs(
             strike,
             grayscale: false,
         });
+        names.push((sibling, name));
         for (index, covered) in coverage(dc, sibling, units).into_iter().enumerate() {
             if owner[index].is_none() && covered && in_ranges(&ranges, character_at(units, index)) {
                 owner[index] = Some(sibling);
@@ -1608,6 +1611,7 @@ pub(crate) fn runs(
                 continue;
             }
             let handle = self::font(&candidate, scale, underline, strike);
+            names.push((handle, family.to_owned()));
             if is_emoji(family) && !emoji.iter().any(|(known, _)| *known == handle) {
                 emoji.push((handle, family.to_owned()));
             }
@@ -1656,6 +1660,30 @@ pub(crate) fn runs(
                     .map(|(_, family)| family.clone())
                     .or_else(|| featured.clone().filter(|_| handle == primary)),
             }),
+        }
+    }
+    // Text in scripts that need shaping, as Arabic, Hebrew or Devanagari,
+    // is laid out and drawn by DirectWrite, at the fractions of a pixel its
+    // advances reach, as Chromium shapes it; GDI would round each advance.
+    // Selectors, joiners, direction marks and pairs need GDI's shaping
+    // only.
+    let shaped = |unit: u16| {
+        needs_shaping(unit)
+            && !matches!(
+                unit,
+                0xD800..=0xDFFF
+                    | 0xFE00..=0xFE0F
+                    | 0x200C..=0x200F
+                    | 0x202A..=0x202E
+                    | 0x2066..=0x2069
+            )
+    };
+    for run in &mut runs {
+        if run.direct.is_none() && units[run.range.clone()].iter().any(|unit| shaped(*unit)) {
+            run.direct = names
+                .iter()
+                .find(|(handle, _)| *handle == run.font)
+                .map(|(_, name)| name.clone());
         }
     }
     runs

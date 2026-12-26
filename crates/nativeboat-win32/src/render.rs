@@ -1195,7 +1195,14 @@ impl Painter {
             }
             let previous = SetTextAlign(self.dc, TA_BASELINE);
             let mut left = area.X;
-            for run in fonts::runs(self.dc, font, self.scale, underline, line_through, &units) {
+            let mut runs = fonts::runs(self.dc, font, self.scale, underline, line_through, &units);
+            // Right-to-left text starts on the right: its first run in a
+            // font, as a word in a fallback font between spaces, is drawn
+            // last from the left.
+            if rtl {
+                runs.reverse();
+            }
+            for run in runs {
                 let piece = &units[run.range];
                 // Emoji fonts draw in color.
                 if let Some(width) = run.direct.and_then(|family| {

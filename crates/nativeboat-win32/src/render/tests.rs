@@ -969,6 +969,41 @@ fn text(text: &str, color: Color) -> DisplayItem {
     }
 }
 
+#[test]
+fn right_to_left_text_places_its_font_runs_from_the_right() {
+    // A Hebrew letter in a fallback font, then spaces in Consolas: right to
+    // left, the letter is drawn after the spaces from the left, as VS Code
+    // shows Arabic and Hebrew words between its non-breaking spaces.
+    let item = |rtl: bool| DisplayItem::Text {
+        rect: Rect::new(0.0, 0.0, 120.0, 24.0),
+        text: "\u{5d0}\u{a0}\u{a0}\u{a0}\u{a0}".to_owned(),
+        font: Font {
+            families: vec!["Consolas".to_owned()],
+            size: 18.0,
+            weight: 400,
+            italic: false,
+            features: Vec::new(),
+        },
+        color: Color::BLACK,
+        underline: false,
+        line_through: false,
+        letter_spacing: 0.0,
+        rtl,
+        grayscale: false,
+        underline_offset: None,
+        decorations: Vec::new(),
+    };
+    let first_ink = |rtl: bool| {
+        let canvas = Canvas::new(120, 24);
+        paint(canvas.dc, &[item(rtl)], 1.0, (0.0, 0.0));
+        (0..120)
+            .find(|x| (0..24).any(|y| canvas.pixel(*x, y) != WHITE))
+            .unwrap()
+    };
+    assert!(first_ink(false) < 10, "{}", first_ink(false));
+    assert!(first_ink(true) >= 30, "{}", first_ink(true));
+}
+
 fn darkest(canvas: &Canvas) -> (u8, u8, u8) {
     (0..40)
         .flat_map(|x| (0..20).map(move |y| (x, y)))
