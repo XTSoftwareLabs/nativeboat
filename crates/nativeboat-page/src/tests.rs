@@ -1291,3 +1291,45 @@ fn sheet_changes_name_the_sheets_parsed_again() {
         "sheets: 1 of 2 new (2 before)\n  scope 7, 17 bytes: a {  color: red }"
     );
 }
+
+/// VS Code's menubar measures how much room it has with its overflow class
+/// removed, then sets it again when few menus fit: each measurement sees
+/// the class as it is, so the menus come back once there is room.
+#[test]
+fn class_changes_reach_the_next_size_read() {
+    let (page, dom) = page(
+        "<div class='tc has-center'><div class='left'><a class='icon'></a>\
+         <div class='menubar' id='menubar'><div class='b' style='width: 35px'></div>\
+         <div class='b' style='width: 38px'></div><div class='b' style='width: 68px'></div>\
+         <div class='b' style='width: 43px'></div><div class='b' style='width: 33px'></div>\
+         <div class='b' style='width: 39px'></div><div class='b' style='width: 64px'></div></div></div>\
+         <div class='center'><div style='width: 390px'></div></div>\
+         <div class='right'><div style='width: 106px'></div><div style='width: 115px'></div></div></div>",
+    );
+    page.extend_stylesheets(vec![
+        "body { margin: 0 } .tc { display: flex; width: 853.33px; height: 35px } \
+         .left, .center, .right { display: flex; height: 100% } \
+         .has-center > .left { width: 20%; flex-grow: 2 } \
+         .has-center > .center { width: 60%; max-width: fit-content; min-width: 0; margin: 0 10px } \
+         .has-center > .right { width: 20%; min-width: min-content; flex-grow: 2 } \
+         .icon { width: 35px; flex-shrink: 0 } \
+         .menubar { display: flex; flex-shrink: 1; height: 100%; overflow: hidden } \
+         .menubar.overflow-menu-only { width: 38px } .b { flex-shrink: 0 }"
+            .to_string(),
+    ]);
+    let menubar = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "menubar")
+        .unwrap();
+    let width = || page.client(menubar).unwrap().width;
+    let room = width();
+    assert!((room - 186.0).abs() < 1.0, "{room}");
+    dom.borrow_mut()
+        .set_attribute(menubar, "class", "menubar overflow-menu-only")
+        .unwrap();
+    assert_eq!(width(), 38.0);
+    dom.borrow_mut()
+        .set_attribute(menubar, "class", "menubar")
+        .unwrap();
+    assert_eq!(width(), room);
+}
