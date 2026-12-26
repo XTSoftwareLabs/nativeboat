@@ -3148,11 +3148,17 @@ impl Builder<'_> {
         let mut after_space = true;
         let mut items = Vec::new();
         let mut marker = None;
-        // The container's text starts at the level of its direction.
+        // The container's text starts at the level of its direction, and
+        // outside the inline elements around the container, as an
+        // inline-block in a span: their line heights and boxes are not its
+        // lines'.
         let outer_bidi = core::mem::replace(
             &mut self.bidi,
             (u8::from(style.direction == Direction::Rtl), false),
         );
+        let outer_boxes = core::mem::take(&mut self.boxes);
+        let outer_struts = core::mem::take(&mut self.struts);
+        let outer_shift = core::mem::replace(&mut self.shift, 0.0);
         if display == Display::ListItem
             && let Some(segment) = self.marker(node, style, &mut after_space)
         {
@@ -3201,6 +3207,9 @@ impl Builder<'_> {
             &mut items,
         );
         self.bidi = outer_bidi;
+        self.boxes = outer_boxes;
+        self.struts = outer_struts;
+        self.shift = outer_shift;
         let items = if mode == Mode::Block {
             items
         } else {

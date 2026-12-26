@@ -1739,6 +1739,18 @@ fn atomic_boxes_sit_on_the_baseline_as_vertical_align_says() {
 }
 
 #[test]
+fn atomic_boxes_in_inline_elements_have_lines_of_their_own() {
+    // An icon of 16px lines in a span of 22px lines, as VS Code's quick
+    // pick labels hold their codicons: its line is its own, 16px tall.
+    let (dom, result) = lay_out(
+        "<div style='font-size:13px;line-height:22px'><span style='line-height:22px'>\
+         <span><span id=i class=i>x</span>name</span></span></div>",
+        ".i{display:inline-block;font-size:16px;line-height:16px}",
+    );
+    assert_eq!(rect(&dom, &result, "i").height, 16.0);
+}
+
+#[test]
 fn atomic_boxes_wrap_with_the_text_unless_it_may_not() {
     let boxes = "<span class=x></span><span class=x></span><span class=x></span>";
     let (dom, result) = lay_out(
