@@ -1058,6 +1058,72 @@ fn holds_floats(tree: &Tree<'_>, index: usize) -> bool {
     })
 }
 
+/// Lays a grid out, a table's at the widths its columns take.
+fn grid_layout(tree: &mut Tree<'_>, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
+    let index = usize::from(node);
+    match table_columns(tree, index, &inputs) {
+        // A table sizes its columns as tables do, then lays its
+        // grid out at those widths.
+        Some(widths) => {
+            let tracks = widths
+                .into_iter()
+                .map(|width| GridTemplateComponent::Single(taffy::style_helpers::length(width)))
+                .collect();
+            let automatic =
+                core::mem::replace(&mut tree.nodes[index].style.grid_template_columns, tracks);
+            let output = compute_grid_layout(tree, node, inputs);
+            tree.nodes[index].style.grid_template_columns = automatic;
+            output
+        }
+        None => compute_grid_layout(tree, node, inputs),
+    }
+}
+
+/// A flex or grid scroll container's scrollable overflow with its in-flow
+/// items' margin boxes, then its end padding, as Chromium's: an end margin
+/// on its last item scrolls into view. Taffy counts their border boxes.
+fn with_item_margins(
+    tree: &Tree<'_>,
+    index: usize,
+    inputs: &LayoutInput,
+    mut output: LayoutOutput,
+) -> LayoutOutput {
+    let style = &tree.nodes[index].style;
+    let scrolls = style.overflow.x.is_scroll_container() || style.overflow.y.is_scroll_container();
+    if inputs.run_mode != RunMode::PerformLayout
+        || !scrolls
+        || style.direction == taffy::style::Direction::Rtl
+    {
+        return output;
+    }
+    let basis = inputs.parent_size.width;
+    let padding = style.padding.resolve_or_zero(basis, CalcStore::resolve);
+    let border = style.border.resolve_or_zero(basis, CalcStore::resolve);
+    for &child in &tree.nodes[index].children {
+        let item = &tree.nodes[child];
+        if item.style.position == taffy::Position::Absolute
+            || item.style.display == TaffyDisplay::None
+        {
+            continue;
+        }
+        let layout = &item.unrounded;
+        let overflow = &mut output.scrollable_overflow_rect;
+        overflow.right = overflow.right.max(
+            layout.location.x - border.left
+                + layout.size.width
+                + layout.margin.right
+                + padding.right,
+        );
+        overflow.bottom = overflow.bottom.max(
+            layout.location.y - border.top
+                + layout.size.height
+                + layout.margin.bottom
+                + padding.bottom,
+        );
+    }
+    output
+}
+
 /// Lays out a node by its kind.
 fn compute_node_kind(
     tree: &mut Tree<'_>,
@@ -1067,23 +1133,14 @@ fn compute_node_kind(
     let index = usize::from(node);
     match tree.nodes[index].kind.clone() {
         Kind::Container(Mode::Block) => compute_formatting_context(tree, node, inputs),
-        Kind::Container(Mode::Flex) => compute_flexbox_layout(tree, node, inputs),
-        Kind::Container(Mode::Grid) => match table_columns(tree, index, &inputs) {
-            // A table sizes its columns as tables do, then lays its
-            // grid out at those widths.
-            Some(widths) => {
-                let tracks = widths
-                    .into_iter()
-                    .map(|width| GridTemplateComponent::Single(taffy::style_helpers::length(width)))
-                    .collect();
-                let automatic =
-                    core::mem::replace(&mut tree.nodes[index].style.grid_template_columns, tracks);
-                let output = compute_grid_layout(tree, node, inputs);
-                tree.nodes[index].style.grid_template_columns = automatic;
-                output
-            }
-            None => compute_grid_layout(tree, node, inputs),
-        },
+        Kind::Container(Mode::Flex) => {
+            let output = compute_flexbox_layout(tree, node, inputs);
+            with_item_margins(tree, index, &inputs, output)
+        }
+        Kind::Container(Mode::Grid) => {
+            let output = grid_layout(tree, node, inputs);
+            with_item_margins(tree, index, &inputs, output)
+        }
         Kind::Inline(content) => layout_text(tree, node, inputs, &content, None),
         Kind::Leaf {
             width,
