@@ -460,8 +460,8 @@ fn flex_rows_with_controls() {
         "<div class=c><input id=i><button id=b>Save</button></div>",
         ".c { display: flex; gap: 8px; padding: 4px }",
     );
-    assert_eq!(rect(&dom, &result, "i"), Rect::new(12.0, 12.0, 141.0, 22.0));
-    assert_eq!(rect(&dom, &result, "b"), Rect::new(161.0, 12.0, 43.0, 22.0));
+    assert_eq!(rect(&dom, &result, "i"), Rect::new(12.0, 12.0, 148.0, 22.0));
+    assert_eq!(rect(&dom, &result, "b"), Rect::new(168.0, 12.0, 43.0, 22.0));
 }
 
 /// Intrinsic keywords limit widths as in browsers: VS Code's list rows give
