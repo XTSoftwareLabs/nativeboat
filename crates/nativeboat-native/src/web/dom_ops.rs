@@ -681,6 +681,19 @@ pub(super) const OPERATIONS: &[(&str, DomOp)] = &[
         }
         unit()
     }),
+    // The class whose elements' geometry reads NATIVEBOAT_TRACE_READS asks
+    // to see, for finding what a script measured at a moment.
+    ("readTraceClass", |_, _, _| {
+        let name = JsStr::from("NATIVEBOAT_TRACE_READS");
+        Ok(crate::platform::environment_value(&name)
+            .filter(|class| !class.is_empty())
+            .map_or(Value::Null, Value::String))
+    }),
+    ("traceRead", |_, realm, args| {
+        let line = text(realm, args, 0)?;
+        crate::platform::write_stderr(&alloc::format!("nativeboat: read {line}\n"));
+        unit()
+    }),
     // The file NATIVEBOAT_DUMP_DOM names for the page's markup, for
     // comparing documents with Chromium's.
     ("dumpTarget", |_, _, _| {
