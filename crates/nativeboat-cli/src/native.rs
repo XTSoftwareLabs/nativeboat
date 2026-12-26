@@ -5921,8 +5921,13 @@ for renderer in _nativeboat_renderer_realms.iter_mut() {
     realm.deliver_electron_messages_to_page(renderer.0, page);
     wait = wait.merge(page.step_host()?, &mut signals);
     if let Some((_, view, _)) = _nativeboat_native_pages.iter().find(|(window, _, _)| *window == renderer.0) {
-        let viewport = ::nativeboat_native::app_host::client_size(::nativeboat_native::app_host::Window::from_raw(renderer.0)).unwrap_or((800.0, 600.0));
-        view.set_viewport(viewport.0, viewport.1);
+        // The page's viewport is its window's client area in CSS pixels at
+        // its zoom, as the window renders it: not the unzoomed area, which
+        // its scripts would otherwise see between renderings.
+        let host = ::nativeboat_native::app_host::Window::from_raw(renderer.0);
+        let viewport = ::nativeboat_native::app_host::client_size(host).unwrap_or((800.0, 600.0));
+        let zoom = ::nativeboat_native::app_host::zoom(host) as f32;
+        view.set_viewport(viewport.0 / zoom, viewport.1 / zoom);
         view.extend_stylesheets(page.take_native_stylesheets());
     }
     if _nativeboat_frame_failures.contains(&renderer.0) { return Ok(()); }

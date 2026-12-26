@@ -1238,7 +1238,13 @@ impl PageWindow {
                 false
             }
             Event::Resized { width, height } => {
-                let before = self.page.viewport();
+                // What the page last heard of its viewport: a rendering
+                // while it ran may have taken the new size without telling
+                // it, as a zoom VS Code sets does.
+                let before = self
+                    .rendered_viewport
+                    .get()
+                    .unwrap_or_else(|| self.page.viewport());
                 self.page.set_viewport(*width, *height);
                 self.update_titlebar_area();
                 self.page
@@ -1248,8 +1254,7 @@ impl PageWindow {
                 if before != (*width, *height) {
                     self.call("resize", &[]);
                 }
-                // The next rendering takes this size as the one it knew.
-                self.rendered_viewport.set(None);
+                self.rendered_viewport.set(Some((*width, *height)));
                 false
             }
             // Files dragged from Explorer: their paths while they hover,
