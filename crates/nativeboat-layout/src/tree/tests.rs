@@ -1614,6 +1614,32 @@ fn absolute_boxes_stretch_between_their_insets() {
 }
 
 #[test]
+fn flex_and_grid_scroll_containers_scroll_to_their_items_margins() {
+    // VS Code's editor tabs: the last tab's end margin leaves room for its
+    // shoulder, which the strip scrolls into view, as in Chromium.
+    let (dom, result) = lay_out(
+        "<div id=f><i></i><i id=last></i></div><div id=g><i id=cell></i></div>\
+         <div id=v><i id=margin></i></div>",
+        "body { margin: 0 } i { display: block; flex: none; width: 100px; height: 10px } \
+         #f { display: flex; width: 150px; overflow: hidden; padding-right: 4px; border-left: 2px solid } \
+         #last { margin-right: 8px } \
+         #g { display: grid; height: 20px; overflow: auto } #cell { margin-bottom: 15px } \
+         #v { overflow: hidden; width: 50px } #margin { margin-right: 8px }",
+    );
+    let content = |id: &str| {
+        let node = dom.get_element_by_id(Dom::DOCUMENT, id).unwrap();
+        (
+            result.boxes[&node].content_width,
+            result.boxes[&node].content_height,
+        )
+    };
+    assert_eq!(content("f").0, 212.0);
+    assert_eq!(content("g").1, 25.0);
+    // Block containers keep counting border boxes.
+    assert_eq!(content("v").0, 100.0);
+}
+
+#[test]
 fn intrinsic_widths_fit_the_content() {
     let words = "aa bbbb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz";
     let (dom, result) = lay_out(
