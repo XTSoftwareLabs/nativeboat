@@ -1,0 +1,11 @@
+c tick 0 | c tick 1 | await value = 7 | c tick 2 | c tick 3 | c tick 4 | c tick 5 | c tick 6 | c tick 7
+c tick 0 | c tick 1 | await resolved = 8 | c tick 2 | c tick 3 | c tick 4 | c tick 5 | c tick 6 | c tick 7
+c tick 0 | c tick 1 | await plain() = 1 | c tick 2 | c tick 3 | c tick 4 | c tick 5 | c tick 6 | c tick 7
+c tick 0 | c tick 1 | c tick 2 | await awaited() = 2 | c tick 3 | c tick 4 | c tick 5 | c tick 6 | c tick 7
+c tick 0 | c tick 1 | c tick 2 | c tick 3 | await returnsPromise() = 3 | c tick 4 | c tick 5 | c tick 6 | c tick 7
+c tick 0 | c tick 1 | c tick 2 | c tick 3 | await returnsAsync() = 2 | c tick 4 | c tick 5 | c tick 6 | c tick 7
+c tick 0 | finally ran | c tick 1 | c tick 2 | await finallyAwait() = 4 | c tick 3 | c tick 4 | c tick 5 | c tick 6 | c tick 7
+c tick 0 | c tick 1 | cleared | c tick 2 | c tick 3 | await tryFinallyAwait() = 5 | c tick 4 | c tick 5 | c tick 6 | c tick 7
+c tick 0 | c tick 1 | then chain = 9 | c tick 2 | c tick 3 | c tick 4 | c tick 5 | c tick 6 | c tick 7
+c tick 0 | c tick 1 | c tick 2 | thenable = 10 | c tick 3 | c tick 4 | c tick 5 | c tick 6 | c tick 7
+waiting for render | render | rendered | render | missing node is fine | highlight | done

@@ -4897,6 +4897,17 @@ fn async_delegation_matches_node_iterator_protocol_and_request_order() {
 }
 
 #[test]
+fn awaits_take_as_many_microtasks_as_in_node() {
+    // The expected text is Node 22's output: code that subscribes to an event
+    // one microtask before it fires, as VS Code's explorer refresh does,
+    // waits forever if an await takes a tick more or less.
+    assert_eq!(
+        result(include_str!("tests/microtask_order.mjs")),
+        include_str!("tests/microtask_order.expected.txt").trim_end()
+    );
+}
+
+#[test]
 fn async_generators_queue_requests_like_node() {
     // The expected text is Node 22's output for the same module.
     let output = result(
