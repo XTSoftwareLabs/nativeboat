@@ -357,6 +357,60 @@ fn boxes_lie_at_sixty_fourths_of_device_pixels_as_chromium_lays_them_out() {
     assert_eq!((lines.height, after.y), (67.0, 68.0));
 }
 
+/// Text fields are sized as Electron sizes them with Segoe UI at 12px: an
+/// `x` 5.508 pixels wide counts as 6 pixels, and the widest character, 31
+/// pixels, takes the place of one; text areas have room for a scrollbar
+/// only where they may show one.
+#[test]
+fn text_fields_take_the_average_and_widest_characters_of_their_font() {
+    struct Fields;
+    impl TextMeasurer for Fields {
+        fn width(&self, text: &str, font: &Font) -> f32 {
+            match text {
+                "x" => 5.508,
+                _ => Mono.width(text, font),
+            }
+        }
+        fn metrics(&self, font: &Font) -> crate::FontMetrics {
+            Mono.metrics(font)
+        }
+        fn max_char_width(&self, _: &Font) -> Option<f32> {
+            Some(31.0)
+        }
+        fn scrollbar_look(&self) -> nativeboat_ir::scrollbar::Look {
+            nativeboat_ir::scrollbar::Look::Fluent
+        }
+    }
+    let dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<input id=field><input id=one size=1><textarea id=area></textarea>\
+         <textarea id=bare style='overflow: hidden'></textarea>",
+    ));
+    let css = "* { padding: 0 !important; border: none !important; font-size: 12px }";
+    let (author, _) = parse_stylesheet(css);
+    let sheets = [
+        SheetRef {
+            sheet: user_agent_stylesheet(),
+            origin: Origin::UserAgent,
+        },
+        SheetRef {
+            sheet: &author,
+            origin: Origin::Author,
+        },
+    ];
+    let styles = Styles::compute(&dom, &sheets, &StyleEnvironment::default());
+    let options = LayoutOptions {
+        viewport: (400.0, 300.0),
+        measurer: &Fields,
+        image_size: &natural,
+    };
+    let result = layout(&dom, &styles, &options);
+    let width = |id: &str| rect(&dom, &result, id).width;
+    assert_eq!(width("field"), 145.0);
+    assert_eq!(width("one"), 31.0);
+    assert_eq!(width("area"), 135.0);
+    assert_eq!(width("bare"), 120.0);
+}
+
 fn rect(dom: &Dom, result: &LayoutResult, id: &str) -> Rect {
     let node = dom.get_element_by_id(Dom::DOCUMENT, id).unwrap();
     result.boxes[&node].rect
@@ -406,8 +460,8 @@ fn flex_rows_with_controls() {
         "<div class=c><input id=i><button id=b>Save</button></div>",
         ".c { display: flex; gap: 8px; padding: 4px }",
     );
-    assert_eq!(rect(&dom, &result, "i"), Rect::new(12.0, 12.0, 141.0, 22.0));
-    assert_eq!(rect(&dom, &result, "b"), Rect::new(161.0, 12.0, 43.0, 22.0));
+    assert_eq!(rect(&dom, &result, "i"), Rect::new(12.0, 12.0, 148.0, 22.0));
+    assert_eq!(rect(&dom, &result, "b"), Rect::new(168.0, 12.0, 43.0, 22.0));
 }
 
 /// Intrinsic keywords limit widths as in browsers: VS Code's list rows give
@@ -691,20 +745,22 @@ fn styled_buttons_lay_out_their_content() {
 #[test]
 fn control_sizes() {
     let (dom, result) = lay_out(
-        "<textarea id=ta cols=10 rows=3></textarea><input id=cb type=checkbox><input id=rd type=radio>\
+        "<textarea id=ta cols=10 rows=3></textarea><textarea id=bare cols=10 rows=3></textarea><input id=cb type=checkbox><input id=rd type=radio>\
          <select id=sel><option>short</option><option>a longer one</option></select>\
          <select id=list multiple><option>x</option></select><input id=range type=range>\
          <progress id=prog></progress><input id=sized size=5><input id=submit type=submit>\
          <input id=file type=file><input id=reset type=reset><input id=plain type=button>\
          <input id=valued type=button value=OK><input id=bad size=0>",
         "* { padding: 0 !important; margin: 0 !important; font-size: 10px !important; line-height: 10px !important } \
-         :not(#sel) { border: none !important }",
+         :not(#sel) { border: none !important } #bare { overflow: hidden }",
     );
     let size = |id: &str| {
         let rect = rect(&dom, &result, id);
         (rect.width, rect.height)
     };
     assert_eq!(size("ta"), (67.0, 30.0));
+    // No room for a scrollbar it never shows.
+    assert_eq!(size("bare"), (50.0, 30.0));
     assert_eq!(size("cb"), (13.0, 13.0));
     assert_eq!(size("rd"), (13.0, 13.0));
     // Its own border around the native drop-down.
