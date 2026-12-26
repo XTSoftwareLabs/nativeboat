@@ -992,11 +992,6 @@ pub(crate) fn cell_height(font: &Font, scale: f32) -> f32 {
     metrics.tmHeight as f32 / scale
 }
 
-/// A font's size in device pixels, as its GDI fonts are made.
-pub(crate) fn pixel_size(font: &Font, scale: f32) -> f32 {
-    (font.size * scale).round().max(1.0)
-}
-
 /// The system fonts that show emoji.
 const EMOJI_FONTS: &[&str] = &["Segoe UI Emoji", "Segoe UI Symbol"];
 
@@ -1804,12 +1799,13 @@ impl TextMeasurer for GdiMeasurer {
         for run in runs(self.dc, font, scale, false, false, &units) {
             let piece = &units[run.range];
             // Emoji and text with OpenType features are laid out as
-            // DirectWrite draws them.
+            // DirectWrite draws them, at the exact size as the rest: at a
+            // zoom such as 120%, 12px text is 14.4 device pixels, not 14.
             if let Some(width) = run.direct.and_then(|family| {
                 crate::dwrite::width(
                     piece,
                     &family,
-                    pixel_size(font, scale),
+                    size,
                     font.weight,
                     font.italic,
                     &font.features,

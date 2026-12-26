@@ -331,6 +331,18 @@ fn text_is_as_wide_as_its_face_says_at_its_exact_size() {
             );
         }
     }
+    // Text with OpenType features, which DirectWrite lays out, is as wide
+    // at a zoom: VS Code's status bar has tabular numbers, at 14.4 device
+    // pixels at 120%.
+    let tabular = Font {
+        features: vec![(u32::from_le_bytes(*b"tnum"), 1)],
+        ..request(&["Segoe UI"], 12.0)
+    };
+    measurer.set_scale(1.0);
+    let plain = measurer.width("Spaces: 2", &tabular);
+    measurer.set_scale(1.2);
+    let zoomed = measurer.width("Spaces: 2", &tabular);
+    assert!((zoomed - plain).abs() < 0.1, "{zoomed} at 120% for {plain}");
     // Pairs kern as Chromium kerns them: 137.8 pixels unkerned.
     measurer.set_scale(1.0);
     let kerned = measurer.width("AVATAR To Ty We", &request(&["Arial"], 16.0));
