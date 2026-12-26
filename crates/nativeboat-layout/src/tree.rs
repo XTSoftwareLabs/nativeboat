@@ -2525,6 +2525,27 @@ impl Builder<'_> {
                     atoms.push(Atom { node: child, align });
                     run.push(segment);
                 }
+                // A float among inline content sits at the top of the line
+                // it comes on, which goes on beside it, as browsers place
+                // one. With no forced break before it in the run, that is
+                // taken as the run's first line (as it is unless the text
+                // before it wraps), so it goes before the run.
+                Item::Block(child)
+                    if mode == Mode::Block
+                        && !run.is_empty()
+                        && self.box_style(child).is_some_and(|style| {
+                            style.float != nativeboat_css::types::Float::None
+                        })
+                        && !run.iter().any(|segment| {
+                            segment
+                                .pieces
+                                .iter()
+                                .any(|piece| matches!(piece, crate::text::Piece::Break))
+                        }) =>
+                {
+                    children.push(child);
+                    after_float = true;
+                }
                 Item::Atomic(child, _) | Item::Block(child) => {
                     let text = core::mem::take(&mut run);
                     let boxes = core::mem::take(&mut atoms);
