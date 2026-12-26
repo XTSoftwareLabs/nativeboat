@@ -201,9 +201,11 @@ public static class Snapshot {
             if (scan != -1 && (shift & ~1) == 0) {
                 Key(window, vk, shift == 1 ? new[] { 0x10 } : new int[0]);
             } else {
-                IntPtr target = Focused(window);
-                PostMessage(target, 0x0102, (IntPtr)c, (IntPtr)1);
+                // Sent after what is queued: posted characters outside the
+                // input code page arrive as `?`.
+                IntPtr target = Focused(window), result;
                 Drain(target);
+                SendMessageTimeout(target, 0x0102, (IntPtr)c, (IntPtr)1, 2, 5000, out result);
             }
             Thread.Sleep(90);
         }
