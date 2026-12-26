@@ -2303,6 +2303,24 @@ fn lines_beside_floats_shorten_and_widen_below_them() {
 }
 
 #[test]
+fn floats_among_inline_content_sit_on_its_line() {
+    // VS Code's token inspector: a right-floated length after the token's
+    // text shares its line, and text after a float goes on beside it.
+    let css = "body{margin:0} div{width:100px;font-size:10px;line-height:10px}";
+    let (dom, result) = lay_out(
+        "<div id=h>ab <span id=r style='float:right;width:20px;height:10px'></span>cd</div>\
+         <div id=k>ab<br>cd <span id=s style='float:right;width:20px;height:5px'></span></div>",
+        css,
+    );
+    let [h, r, k, s] = ["h", "r", "k", "s"].map(|id| rect(&dom, &result, id));
+    assert_eq!((r.x, r.y), (80.0, 0.0), "{r:?}");
+    assert_eq!(h.height, 10.0, "{h:?}");
+    // After a forced break it stays below the text before it.
+    assert_eq!((k.y, k.height), (10.0, 20.0), "{k:?}");
+    assert_eq!((s.x, s.y), (80.0, 30.0), "{s:?}");
+}
+
+#[test]
 fn tables_size_columns_by_their_cells_widths_and_layout() {
     let css = "body{margin:0} table{border-spacing:0} td{padding:0;font-size:10px}";
     let width = |dom: &Dom, result: &LayoutResult, id: &str| rect(dom, result, id).width;
