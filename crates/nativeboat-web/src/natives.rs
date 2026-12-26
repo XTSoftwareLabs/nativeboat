@@ -707,6 +707,8 @@ pub(crate) const DOM: &[(&str, DomOp)] = &[
     ("dumpTarget", |_, _, _| Ok(JsValue::null())),
     ("writeDump", |_, _, _| Ok(JsValue::undefined())),
     ("trace", |_, _, _| Ok(JsValue::undefined())),
+    ("readTraceClass", |_, _, _| Ok(JsValue::null())),
+    ("traceRead", |_, _, _| Ok(JsValue::undefined())),
     ("focusable", |dom, args, _| {
         let id = node(dom, args, 0)?;
         Ok(JsValue::from(dom.borrow().is_focusable(id)))

@@ -474,8 +474,19 @@ const insertAdjacent = (element, position, node) => {
   }
 };
 
+// The class NATIVEBOAT_TRACE_READS names: reads of its elements' boxes are
+// traced, with their classes at the time.
+let readTraceClass;
 const rectOf = (element) => {
   const rect = page.rect(element[ID]);
+  if (readTraceClass === undefined) readTraceClass = native.readTraceClass();
+  if (readTraceClass !== null) {
+    const classes = String(element.getAttribute('class') ?? '');
+    if (classes.split(' ').includes(readTraceClass)) {
+      const box = rect ? rect.map((value) => Math.round(value * 100) / 100).join(',') : 'none';
+      native.traceRead(`${Date.now()} <${element.localName} class="${classes}"> ${box}`);
+    }
+  }
   return rect ? new DOMRect(rect[0], rect[1], rect[2], rect[3]) : new DOMRect();
 };
 
