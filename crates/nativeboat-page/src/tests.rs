@@ -196,6 +196,23 @@ fn pseudo_elements_have_computed_styles_with_or_without_content() {
 }
 
 #[test]
+fn generated_boxes_resolve_their_sizes_against_their_layout() {
+    // As Chromium's: an automatic size is the used one, in pixels.
+    let (page, dom) = page(
+        "<style>#e { width: 130px } #e::after { content: ''; display: block; height: 3px } \
+         #e::before { content: 'ab'; width: 10px }</style><div id='e'></div>",
+    );
+    let e = dom.borrow().get_element_by_id(Dom::DOCUMENT, "e").unwrap();
+    let value = |pseudo: &str, name: &str| page.computed_pseudo_style_value(e, pseudo, name);
+    assert_eq!(value("::after", "width"), "130px");
+    assert_eq!(value("::after", "height"), "3px");
+    // An inline one has no box of its own: its specified width stands.
+    assert_eq!(value("::before", "width"), "10px");
+    // Nothing is generated without content.
+    assert_eq!(value("::marker", "width"), "auto");
+}
+
+#[test]
 fn reduced_motion_restyles_the_page() {
     let (page, dom) = page(
         "<style>body { margin: 0 } #box { height: 10px } @media (prefers-reduced-motion: reduce) { #box { height: 20px } }</style><div id='box'></div>",
