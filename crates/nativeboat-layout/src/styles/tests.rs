@@ -902,6 +902,50 @@ fn subject_has_matches_follow_their_subtrees() {
     assert_eq!(on.get(icon).unwrap().color, Color::rgb(0, 0, 255));
 }
 
+/// A `:has()` answer whose region, its anchor's parent's subtree and the
+/// elements above it, is unchanged stands without being asked again, and
+/// is kept for the next computation, which still sees it change.
+#[test]
+fn has_answers_stand_while_their_regions_are_unchanged() {
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div id=a><div id=box><i id=t></i></div></div><div id=b><p id=x></p></div>",
+    ));
+    let (sheet, diagnostics) = parse_stylesheet("#box:has(.on) i { color: blue }");
+    assert!(diagnostics.is_empty());
+    let sheets = [SheetRef {
+        sheet: &sheet,
+        origin: Origin::Author,
+    }];
+    let environment = StyleEnvironment::default();
+    let id = |dom: &Dom, name| dom.get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let (anchor, target, outside) = (id(&dom, "box"), id(&dom, "t"), id(&dom, "x"));
+    let blue = Color::rgb(0, 0, 255);
+    let first = Styles::compute(&dom, &sheets, &environment);
+    assert_ne!(first.get(target).unwrap().color, blue);
+    assert!(first.has_regions.contains_key(&anchor));
+    // A change outside the anchor's region keeps its answer.
+    dom.set_attribute(outside, "class", "elsewhere").unwrap();
+    let second = Styles::compute_reusing(&dom, &sheets, &environment, Some(&first));
+    assert!(
+        second
+            .has_answers
+            .iter()
+            .any(|((node, _), answer)| *node == anchor && !answer)
+    );
+    assert_eq!(
+        second.has_regions.get(&anchor),
+        first.has_regions.get(&anchor)
+    );
+    // A change in it is seen.
+    dom.set_attribute(target, "class", "on").unwrap();
+    let third = Styles::compute_reusing(&dom, &sheets, &environment, Some(&second));
+    assert_eq!(third.get(target).unwrap().color, blue);
+    assert_ne!(
+        third.has_regions.get(&anchor),
+        second.has_regions.get(&anchor)
+    );
+}
+
 /// With `@container` rules, pseudo-elements are matched every time, but an
 /// element that matches the same rules with the same style and attributes
 /// keeps its pseudo-elements' styles; `attr()` sees a changed attribute.
