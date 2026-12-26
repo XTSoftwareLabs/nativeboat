@@ -71,6 +71,11 @@ fn listeners_options_and_cancellation() {
         const mouse = new MouseEvent('click', { clientX: 3, clientY: 4, ctrlKey: true, button: 2 });
         eq([mouse.pageX, mouse.pageY, mouse.x, mouse.y, mouse.offsetX, mouse.offsetY, mouse.button, mouse.which], [3, 4, 3, 4, 3, 4, 2, 3], 'mouse');
         eq([new MouseEvent('mousedown').which, new PointerEvent('pointerdown', { button: 1 }).which], [1, 2], 'which');
+        let offsets; p.addEventListener('pointerdown', (event) => { offsets = [event.offsetX, event.offsetY]; }, { once: true });
+        const pressed = new PointerEvent('pointerdown', { clientX: 37, clientY: 6 }); p.dispatchEvent(pressed);
+        const bounds = p.getBoundingClientRect();
+        eq(offsets, [37 - bounds.left - p.clientLeft, 6 - bounds.top - p.clientTop], 'offsets from the target');
+        eq([pressed.offsetX, pressed.pageY], offsets.slice(0, 1).concat([6]), 'offsets after dispatch');
         assert(mouse.getModifierState('Control') && !mouse.getModifierState('Shift') && !mouse.getModifierState('Fn'), 'modifiers');
         const key = new KeyboardEvent('keydown', { key: 'a', shiftKey: true }); assert(key.getModifierState('Shift') && key.key === 'a', 'keyboard');
         assert(new PointerEvent('pointerdown').isPrimary && new WheelEvent('wheel', { deltaY: 3 }).deltaY === 3, 'pointer wheel');

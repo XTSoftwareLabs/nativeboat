@@ -187,16 +187,35 @@ const MouseEvent = eventClass('MouseEvent', UIEvent, {
   movementY: 0,
 });
 for (const [name, source] of [
-  ['pageX', 'clientX'],
-  ['pageY', 'clientY'],
   ['x', 'clientX'],
   ['y', 'clientY'],
-  ['offsetX', 'clientX'],
-  ['offsetY', 'clientY'],
 ]) {
   Object.defineProperty(MouseEvent.prototype, name, {
     get() {
       return this[source];
+    },
+    configurable: true,
+  });
+}
+// Page coordinates add the document's scroll; offsets are from the target's
+// padding edge, as Chromium gives them, or the page coordinates for an event
+// without a target. VS Code's minimap takes the line clicked from offsetY.
+for (const [page, offset, client, scroll, side, border] of [
+  ['pageX', 'offsetX', 'clientX', 'scrollX', 'left', 'clientLeft'],
+  ['pageY', 'offsetY', 'clientY', 'scrollY', 'top', 'clientTop'],
+]) {
+  Object.defineProperty(MouseEvent.prototype, page, {
+    get() {
+      const view = this.view || globalThis;
+      return this[client] + (Number(view[scroll]) || 0);
+    },
+    configurable: true,
+  });
+  Object.defineProperty(MouseEvent.prototype, offset, {
+    get() {
+      const target = this.target;
+      if (!target || typeof target.getBoundingClientRect !== 'function') return this[page];
+      return this[client] - target.getBoundingClientRect()[side] - (Number(target[border]) || 0);
     },
     configurable: true,
   });
