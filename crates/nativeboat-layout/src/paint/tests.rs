@@ -4151,6 +4151,29 @@ fn generated_boxes_paint_their_outlines() {
 }
 
 #[test]
+fn inline_elements_reach_over_their_text_at_their_own_font() {
+    // VS Code's quick open descriptions: a 13px span around 11.7px text is
+    // as tall as its own font's content area, as Chromium reports it.
+    let css = "body{margin:0} .c{font:13px Arial;line-height:22px} .d{font-size:11.7px}";
+    let page = render(
+        "<div class=c><span id=o><span id=d class=d>text</span></span></div>\
+         <div class=c><span id=p>text</span></div>",
+        css,
+    );
+    let rect = |id: &str| page.scene.client_rect(page.id(id)).unwrap();
+    let (plain, outer, inner) = (rect("p"), rect("o"), rect("d"));
+    assert!(
+        (outer.y - (plain.y - 22.0)).abs() < 0.01 && (outer.height - plain.height).abs() < 0.01,
+        "{outer:?} {plain:?}"
+    );
+    assert!(inner.height < outer.height, "{inner:?} {outer:?}");
+    assert!(
+        (outer.width - inner.width).abs() < 0.01,
+        "{outer:?} {inner:?}"
+    );
+}
+
+#[test]
 fn inline_elements_around_atoms_keep_their_text_rects() {
     // VS Code's quick pick labels: an inline-block codicon aligned
     // `text-bottom` inside the label's inline elements, in 22px rows of a

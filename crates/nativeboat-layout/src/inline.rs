@@ -37,6 +37,8 @@ pub struct InlineBox {
 /// element's inline box (CSS 2, section 10.8), as Chromium's inline box states do.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Strut {
+    /// The inline element.
+    pub element: NodeId,
     /// The element's font.
     pub font: Font,
     /// Its used line height in pixels.

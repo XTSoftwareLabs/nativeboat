@@ -2361,6 +2361,7 @@ impl Builder<'_> {
             // padding at its start and end, and its text is in its box.
             let boxed = inline_box(node, &style, self.shift);
             self.struts.push(crate::inline::Strut {
+                element: node,
                 font: font_of(&style),
                 line_height: line_height(&style, self.options.measurer),
                 shift: self.shift,
@@ -3616,6 +3617,33 @@ fn collect_results(
                         container,
                         element: segment.element,
                         outside: margin,
+                        rect: Rect::new(x + fragment.x, top + above, fragment.width, height),
+                    });
+                }
+            }
+            // The inline elements around text reach over it at their own
+            // font's content area, as Chromium's fragments of them do: a
+            // 13px span around 11.7px text is 17px tall, not 16.
+            for fragment in fragments {
+                let segment = &content.segments[fragment.segment];
+                if fragment.text.is_empty() {
+                    continue;
+                }
+                for strut in segment.struts.iter().filter(|strut| {
+                    strut.element != segment.element
+                        && strut.font.size > 0.0
+                        && (strut.font != segment.font || strut.shift != segment.shift)
+                }) {
+                    let metrics = tree.measurer.metrics(&strut.font);
+                    let height = metrics.ascent + metrics.descent;
+                    let above = crate::text::half_leading(tree.measurer, strut.line_height, height);
+                    let top = y + line.top + line.baseline
+                        - strut.shift
+                        - above_baseline(tree.measurer, &strut.font, strut.line_height);
+                    result.extents.push(Extent {
+                        container,
+                        element: strut.element,
+                        outside: false,
                         rect: Rect::new(x + fragment.x, top + above, fragment.width, height),
                     });
                 }
