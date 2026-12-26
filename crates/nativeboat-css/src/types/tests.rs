@@ -194,6 +194,7 @@ fn size_serialization() {
     assert_eq!(Size::MinContent.to_css(), "min-content");
     assert_eq!(Size::MaxContent.to_css(), "max-content");
     assert_eq!(Size::FitContent.to_css(), "fit-content");
+    assert_eq!(Size::Stretch.to_css(), "stretch");
     assert_eq!(MaxSize::default().to_css(), "none");
     assert_eq!(MaxSize::Length(LengthPercentage::Px(5.0)).to_css(), "5px");
     assert_eq!(MaxSize::MinContent.to_css(), "min-content");

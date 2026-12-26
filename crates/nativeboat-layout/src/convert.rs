@@ -60,7 +60,10 @@ impl CalcStore {
             CssSize::MinContent => Dimension::min_content(),
             CssSize::MaxContent => Dimension::max_content(),
             CssSize::FitContent => Dimension::fit_content(),
-            CssSize::Auto => Dimension::auto(),
+            // An in-flow box that stretches is sized as an automatic one,
+            // which fills its block's width; an absolutely positioned one
+            // takes its insets instead.
+            CssSize::Auto | CssSize::Stretch => Dimension::auto(),
         }
     }
 
@@ -241,7 +244,7 @@ pub fn convert(style: &ComputedStyle, mode: Mode, calcs: &mut CalcStore) -> Styl
             })
             .collect()
     };
-    Style {
+    let mut converted = Style {
         display,
         box_sizing: match style.box_sizing {
             BoxSizing::ContentBox => taffy::BoxSizing::ContentBox,
@@ -384,6 +387,33 @@ pub fn convert(style: &ComputedStyle, mode: Mode, calcs: &mut CalcStore) -> Styl
             end: placement(&style.grid_column_end),
         },
         ..Style::default()
+    };
+    if matches!(style.position, PositionKind::Absolute | PositionKind::Fixed) {
+        stretch_insets(&mut converted, style);
+    }
+    converted
+}
+
+/// An absolutely positioned box that stretches fills its containing block
+/// between its insets, an automatic one of the two counting as zero, as in
+/// Chromium: with its size automatic, layout fits it between both.
+fn stretch_insets(converted: &mut Style, style: &ComputedStyle) {
+    let zero = LengthPercentageAuto::length(0.0);
+    if style.width == CssSize::Stretch {
+        let inset = &mut converted.inset;
+        match (inset.left.is_auto(), inset.right.is_auto()) {
+            (true, false) => inset.left = zero,
+            (false, true) => inset.right = zero,
+            _ => {}
+        }
+    }
+    if style.height == CssSize::Stretch {
+        let inset = &mut converted.inset;
+        match (inset.top.is_auto(), inset.bottom.is_auto()) {
+            (true, false) => inset.top = zero,
+            (false, true) => inset.bottom = zero,
+            _ => {}
+        }
     }
 }
 

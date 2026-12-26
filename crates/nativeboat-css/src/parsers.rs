@@ -123,7 +123,8 @@ pub fn length_auto(values: &[ComponentValue], context: &Context) -> Option<Lengt
 pub fn size(values: &[ComponentValue], context: &Context) -> Option<Size> {
     let value = single(values)?;
     Some(match value.ident().as_deref() {
-        Some("auto" | "content" | "stretch" | "-webkit-fill-available") => Size::Auto,
+        Some("auto" | "content") => Size::Auto,
+        Some("stretch" | "-webkit-fill-available") => Size::Stretch,
         Some("min-content" | "-webkit-min-content") => Size::MinContent,
         Some("max-content" | "-webkit-max-content") => Size::MaxContent,
         Some("fit-content" | "-webkit-fit-content") => Size::FitContent,
@@ -138,7 +139,7 @@ pub fn max_size(values: &[ComponentValue], context: &Context) -> Option<MaxSize>
         return Some(MaxSize::None);
     }
     Some(match size(values, context)? {
-        Size::Auto => return None,
+        Size::Auto | Size::Stretch => return None,
         Size::Length(length) => MaxSize::Length(length),
         Size::MinContent => MaxSize::MinContent,
         Size::MaxContent => MaxSize::MaxContent,
