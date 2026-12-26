@@ -1413,22 +1413,12 @@ fn component_text(values: &[ComponentValue]) -> String {
 /// stays. A property the engine does not know keeps any value, as the
 /// platform may read it: windows read `-webkit-app-region`.
 pub fn accepts_declaration(name: &str, value: &str) -> bool {
-    if name.starts_with("--") {
+    if name.starts_with("--") || uses_variables(value) {
         return true;
     }
-    let bare = unprefixed(name);
-    if PropertyId::from_name(bare)
-        .or_else(|| alias(bare))
-        .is_none()
-        && longhands_of(bare).is_none()
-    {
-        return true;
-    }
-    let value = value.trim();
-    ["inherit", "initial", "unset", "revert", "revert-layer"]
-        .iter()
-        .any(|keyword| value.eq_ignore_ascii_case(keyword))
-        || declaration_supported(name, &parse_component_values(value))
+    // The cascade's own test, so a value kept here is one it applies.
+    let name = unprefixed(name);
+    property_ids(name).is_none_or(|ids| declared_values(name, &ids, value).is_some())
 }
 
 fn declaration_supported(name: &str, value: &[ComponentValue]) -> bool {
