@@ -184,6 +184,9 @@ pub struct TextRun {
     /// The pseudo-element of generated content with a box of its own that
     /// paints as a layer, which paints the run.
     pub pseudo: Option<PseudoElement>,
+    /// Whether it is the ellipsis of a line cut short, which no element's
+    /// client rect reaches over, as in Chromium.
+    pub ellipsis: bool,
     /// Whether the text runs right to left: its first character is on the
     /// right.
     pub rtl: bool,
@@ -3422,7 +3425,11 @@ fn collect_results(
                 // An inline box's margin lies in its parent.
                 let margin =
                     fragment.text.is_empty() && segment.edge.is_some() && fragment.width > 0.0;
-                let cut = ellipsized.is_some() && !fragment.text.is_empty();
+                // Text the ellipsis may hide, and empty elements, which
+                // have their place on the line all the same.
+                let empty = segment.edge.is_none()
+                    && matches!(segment.pieces.as_slice(), [crate::text::Piece::Gap(_)]);
+                let cut = ellipsized.is_some() && (!fragment.text.is_empty() || empty);
                 if (margin || cut) && segment.font.size > 0.0 {
                     let metrics = tree.measurer.metrics(&segment.font);
                     let height = metrics.ascent + metrics.descent;
@@ -3510,6 +3517,7 @@ fn collect_results(
                         .symbol
                         .map(|symbol| (symbol, symbol_rect(tree.measurer, segment, symbol))),
                     pseudo: pseudo.cloned(),
+                    ellipsis: generated,
                     rtl: fragment.level % 2 == 1,
                     // Generated content with a box of its own fades with
                     // its layer.

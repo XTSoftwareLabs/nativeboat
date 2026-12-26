@@ -2563,7 +2563,8 @@ impl Painter<'_> {
         let boxless = core::iter::successors(Some(run.element), |element| {
             self.dom.parent_element(*element)
         })
-        .take_while(|element| *element != container && !self.layout.boxes.contains_key(element));
+        .take_while(|element| *element != container && !self.layout.boxes.contains_key(element))
+        .filter(|_| !run.ellipsis);
         for element in boxless {
             let rect = self
                 .scene
