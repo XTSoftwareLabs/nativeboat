@@ -1096,6 +1096,9 @@ pub enum Size {
     MaxContent,
     /// `fit-content`
     FitContent,
+    /// `stretch`, or `-webkit-fill-available`: the margin box fills the
+    /// containing block.
+    Stretch,
 }
 
 impl ToCss for Size {
@@ -1106,6 +1109,7 @@ impl ToCss for Size {
             Size::MinContent => "min-content".to_owned(),
             Size::MaxContent => "max-content".to_owned(),
             Size::FitContent => "fit-content".to_owned(),
+            Size::Stretch => "stretch".to_owned(),
         }
     }
 }

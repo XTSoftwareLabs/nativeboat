@@ -1592,6 +1592,28 @@ fn static_boxes_ignore_their_insets() {
 }
 
 #[test]
+fn absolute_boxes_stretch_between_their_insets() {
+    // VS Code's find widget toggle: `height: -webkit-fill-available` with
+    // `top: 0` fills its widget down to its bottom edge, margins aside.
+    let (dom, result) = lay_out(
+        "<div id=w><div id=t></div><div id=b></div><div id=s></div></div><div id=f></div>",
+        "body { margin: 0 } #w { position: relative; width: 200px; height: 62px } \
+         #t { position: absolute; top: 0; left: 0; width: 18px; height: -webkit-fill-available; \
+              margin: 5px 0; padding: 2px; box-sizing: content-box } \
+         #b { position: absolute; bottom: 10px; right: 20px; width: stretch; height: 4px } \
+         #s { position: absolute; width: stretch; height: stretch } \
+         #f { width: stretch; height: 3px }",
+    );
+    let [t, b, s, f] = ["t", "b", "s", "f"].map(|id| rect(&dom, &result, id));
+    assert_eq!((t.y, t.height), (5.0, 52.0), "{t:?}");
+    assert_eq!((b.x, b.width, b.y), (0.0, 180.0, 48.0), "{b:?}");
+    // Without insets on an axis, it is sized as an automatic box.
+    assert_eq!((s.width, s.height), (0.0, 0.0), "{s:?}");
+    // In flow, it fills its block as an automatic box does.
+    assert_eq!((f.x, f.width), (0.0, 400.0), "{f:?}");
+}
+
+#[test]
 fn intrinsic_widths_fit_the_content() {
     let words = "aa bbbb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz";
     let (dom, result) = lay_out(

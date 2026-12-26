@@ -233,7 +233,10 @@ fn lengths_sizes_and_auto() {
     );
     assert_eq!(run(length_auto, "x"), None);
     assert_eq!(run(size, "auto"), Some(Size::Auto));
-    assert_eq!(run(size, "-webkit-fill-available"), Some(Size::Auto));
+    assert_eq!(run(size, "-webkit-fill-available"), Some(Size::Stretch));
+    assert_eq!(run(size, "stretch"), Some(Size::Stretch));
+    assert_eq!(run(size, "content"), Some(Size::Auto));
+    assert_eq!(run(max_size, "stretch"), None);
     assert_eq!(run(size, "min-content"), Some(Size::MinContent));
     assert_eq!(run(size, "max-content"), Some(Size::MaxContent));
     assert_eq!(run(size, "fit-content"), Some(Size::FitContent));
