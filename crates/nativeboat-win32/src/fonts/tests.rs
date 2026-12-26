@@ -350,6 +350,21 @@ fn text_is_as_wide_as_its_face_says_at_its_exact_size() {
 }
 
 #[test]
+fn the_widest_character_spans_the_font_bounding_box() {
+    let measurer = GdiMeasurer::new();
+    // Arial's `head` box: -1361 to 4096 of 2048 units, at 13px 34.64.
+    assert_eq!(
+        measurer.max_char_width(&request(&["Arial"], 13.0)),
+        Some(35.0)
+    );
+    measurer.set_scale(2.0);
+    assert_eq!(
+        measurer.max_char_width(&request(&["Arial"], 13.0)),
+        Some(34.5)
+    );
+}
+
+#[test]
 fn normal_lines_take_the_metrics_of_the_fonts_their_text_uses() {
     let measurer = GdiMeasurer::new();
     // Arial at 100px: Windows ascent 1854, descent 434 and the 67 units

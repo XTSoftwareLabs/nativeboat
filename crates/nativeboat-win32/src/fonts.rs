@@ -1191,6 +1191,9 @@ pub(crate) fn simple_glyphs(dc: HDC, units: &[u16]) -> Option<Vec<u16>> {
 /// kerning.
 struct Design {
     em: f32,
+    /// How far the bounding box of all its glyphs reaches across, from
+    /// `head`.
+    span: f32,
     advances: Vec<u16>,
     kerning: kerning::Kerning,
     /// Ascent, descent and line gap in font units, as DirectWrite reports
@@ -1259,6 +1262,7 @@ fn design(dc: HDC) -> Option<Rc<Design>> {
         let hhea = font_table(dc, b"hhea", Some(36))?;
         let hmtx = font_table(dc, b"hmtx", None)?;
         let em = word(&head, 18).filter(|em| *em > 0)?;
+        let span = f32::from(word(&head, 40)? as i16) - f32::from(word(&head, 36)? as i16);
         let count = usize::from(word(&hhea, 34)?).min(hmtx.len() / 4);
         let advances: Vec<u16> = (0..count)
             .filter_map(|index| word(&hmtx, index * 4))
@@ -1286,6 +1290,7 @@ fn design(dc: HDC) -> Option<Rc<Design>> {
         (!advances.is_empty()).then(|| {
             Rc::new(Design {
                 em: f32::from(em),
+                span,
                 line,
                 gasp,
                 hinted,
@@ -1877,6 +1882,13 @@ impl TextMeasurer for GdiMeasurer {
             }
         });
         Some(extent)
+    }
+
+    fn max_char_width(&self, font: &Font) -> Option<f32> {
+        let _scope = FontScope::enter(self.scope.get());
+        self.select(font);
+        let scale = self.scale.get();
+        design(self.dc).map(|design| (design.span * font.size * scale / design.em).round() / scale)
     }
 
     fn metrics(&self, font: &Font) -> FontMetrics {

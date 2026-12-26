@@ -2590,7 +2590,17 @@ impl Builder<'_> {
         let font = font_of(style);
         let measurer = self.options.measurer;
         let line = line_height(style, measurer);
-        let digit = measurer.width("0", &font);
+        // Text fields are as wide as their characters at the font's average
+        // width, which Chromium on Windows takes from the advance of `x`,
+        // up to the next whole pixel when that is the nearer one, as
+        // Electron measures across fonts and sizes; a text box has room for
+        // the font's widest character in place of one of them.
+        let average = {
+            let x = measurer.width("x", &font);
+            x.max(crate::math::round(x))
+        };
+        // Up to whole pixels, past float noise.
+        let whole = |width: f32| crate::math::ceil(width - 1e-3);
         let number = |name: &str, default: f32| {
             self.dom
                 .get_attribute(element, name)
@@ -2616,15 +2626,20 @@ impl Builder<'_> {
                 (measurer.width(&caption, &font), line)
             }
             ControlKind::TextBox | ControlKind::Password => (
-                number("size", 20.0) * digit,
+                whole(
+                    number("size", 20.0) * average
+                        + measurer
+                            .max_char_width(&font)
+                            .map_or(0.0, |widest| widest - average),
+                ),
                 field_line_height(style, measurer),
             ),
             // Room for a vertical scrollbar where one may show: a text
             // area with `overflow: hidden`, as VS Code's IME area, has none.
             ControlKind::TextArea => (
-                number("cols", 20.0) * digit
+                whole(number("cols", 20.0) * average)
                     + if matches!(style.overflow_y, Overflow::Auto | Overflow::Scroll) {
-                        17.0
+                        measurer.scrollbar_look().thickness(measurer.device_pixel())
                     } else {
                         0.0
                     },

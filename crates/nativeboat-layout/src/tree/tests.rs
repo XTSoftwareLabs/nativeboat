@@ -357,6 +357,60 @@ fn boxes_lie_at_sixty_fourths_of_device_pixels_as_chromium_lays_them_out() {
     assert_eq!((lines.height, after.y), (67.0, 68.0));
 }
 
+/// Text fields are sized as Electron sizes them with Segoe UI at 12px: an
+/// `x` 5.508 pixels wide counts as 6 pixels, and the widest character, 31
+/// pixels, takes the place of one; text areas have room for a scrollbar
+/// only where they may show one.
+#[test]
+fn text_fields_take_the_average_and_widest_characters_of_their_font() {
+    struct Fields;
+    impl TextMeasurer for Fields {
+        fn width(&self, text: &str, font: &Font) -> f32 {
+            match text {
+                "x" => 5.508,
+                _ => Mono.width(text, font),
+            }
+        }
+        fn metrics(&self, font: &Font) -> crate::FontMetrics {
+            Mono.metrics(font)
+        }
+        fn max_char_width(&self, _: &Font) -> Option<f32> {
+            Some(31.0)
+        }
+        fn scrollbar_look(&self) -> nativeboat_ir::scrollbar::Look {
+            nativeboat_ir::scrollbar::Look::Fluent
+        }
+    }
+    let dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<input id=field><input id=one size=1><textarea id=area></textarea>\
+         <textarea id=bare style='overflow: hidden'></textarea>",
+    ));
+    let css = "* { padding: 0 !important; border: none !important; font-size: 12px }";
+    let (author, _) = parse_stylesheet(css);
+    let sheets = [
+        SheetRef {
+            sheet: user_agent_stylesheet(),
+            origin: Origin::UserAgent,
+        },
+        SheetRef {
+            sheet: &author,
+            origin: Origin::Author,
+        },
+    ];
+    let styles = Styles::compute(&dom, &sheets, &StyleEnvironment::default());
+    let options = LayoutOptions {
+        viewport: (400.0, 300.0),
+        measurer: &Fields,
+        image_size: &natural,
+    };
+    let result = layout(&dom, &styles, &options);
+    let width = |id: &str| rect(&dom, &result, id).width;
+    assert_eq!(width("field"), 145.0);
+    assert_eq!(width("one"), 31.0);
+    assert_eq!(width("area"), 135.0);
+    assert_eq!(width("bare"), 120.0);
+}
+
 fn rect(dom: &Dom, result: &LayoutResult, id: &str) -> Rect {
     let node = dom.get_element_by_id(Dom::DOCUMENT, id).unwrap();
     result.boxes[&node].rect

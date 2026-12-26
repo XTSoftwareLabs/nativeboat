@@ -40,6 +40,13 @@ pub trait TextMeasurer {
     fn normal_extent(&self, _text: &str, _font: &Font) -> Option<(f32, f32)> {
         None
     }
+    /// The width of the font's bounding box, from its leftmost to its
+    /// rightmost reach over all glyphs, rounded to whole device pixels, as
+    /// Chromium takes a font's widest character to size text fields with.
+    /// `None` leaves text fields without it.
+    fn max_char_width(&self, _font: &Font) -> Option<f32> {
+        None
+    }
     /// The size of a device pixel in CSS pixels, to which Chromium rounds
     /// the leading above text; `0` lays text out unrounded.
     fn device_pixel(&self) -> f32 {
