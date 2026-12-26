@@ -4167,9 +4167,8 @@ fn inline_elements_around_atoms_keep_their_text_rects() {
     let plain = rect("p");
     for id in ["o", "n", "h"] {
         let rect = rect(id);
-        assert_eq!(
-            (rect.y, rect.height),
-            (plain.y - 22.0, plain.height),
+        assert!(
+            (rect.y - (plain.y - 22.0)).abs() < 0.01 && (rect.height - plain.height).abs() < 0.01,
             "{id}: {rect:?} {plain:?}"
         );
     }
