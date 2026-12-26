@@ -1584,9 +1584,14 @@ impl DocumentPage {
                                 | "x"
                                 | "y"
                         ) {
-                            // Class lists stay whole: comparisons pair
-                            // elements by them.
-                            let limit = if attribute == "class" { usize::MAX } else { 80 };
+                            // Class lists stay whole, as comparisons pair
+                            // elements by them, and inline styles, which
+                            // tell what scripts set.
+                            let limit = if matches!(attribute, "class" | "style") {
+                                usize::MAX
+                            } else {
+                                80
+                            };
                             let value: String = value.chars().take(limit).collect();
                             let _ = fmt::Write::write_fmt(
                                 &mut text,
