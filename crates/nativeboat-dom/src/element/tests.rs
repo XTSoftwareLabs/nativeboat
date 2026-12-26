@@ -77,6 +77,26 @@ fn inline_styles() {
     let declarations = style.declarations();
     assert_eq!(declarations.len(), 1);
     assert_eq!(declarations[0].name, "--Brand");
+    // A value the property cannot take changes nothing, as in Chromium: VS
+    // Code's edit context keeps its width when it is set to -8px. A
+    // property the engine does not know keeps any value.
+    style.set("width", "340px", false);
+    style.set("width", "-8px", false);
+    style.set("width", "bogus", false);
+    style.set("margin", "1px nonsense", false);
+    assert_eq!(
+        (style.get("width"), style.get("margin")),
+        ("340px".into(), "".into())
+    );
+    style.set("width", "Inherit", false);
+    style.set("-webkit-app-region", "drag", false);
+    style.set("--any", "{ anything }", false);
+    assert_eq!(style.get("width"), "Inherit");
+    assert_eq!(style.get("-webkit-app-region"), "drag");
+    assert_eq!(style.get("--any"), "{ anything }");
+    style.remove("width");
+    style.remove("-webkit-app-region");
+    style.remove("--any");
     let border = InlineStyle::parse("border: 1px solid rgb(1, 2, 3); grid-area: 1 / 2");
     assert_eq!(border.get("border-top-color"), "rgb(1, 2, 3)");
     assert_eq!(border.get("grid-column-start"), "2");
