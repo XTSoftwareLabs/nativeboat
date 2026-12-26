@@ -430,7 +430,7 @@ const adoptSheets = (root, sheets) => {
     const sheetState = sheet[SHEET];
     let style = sheetState.adopters.get(root);
     if (!style) {
-      style = (root.nodeType === 9 ? root : root.ownerDocument).createElement('style');
+      style = elementIn(root.nodeType === 9 ? root : root.ownerDocument, 'style');
       style.textContent = sheetState.rules.join('\n');
       sheetState.adopters.set(root, style);
     }
@@ -614,8 +614,8 @@ const setRenderedText = (element, value) => {
   const lines = String(value ?? '').split(/\r\n|\r|\n/);
   element.textContent = '';
   lines.forEach((line, index) => {
-    if (index) element.appendChild(element.ownerDocument.createElement('br'));
-    if (line) element.appendChild(element.ownerDocument.createTextNode(line));
+    if (index) element.appendChild(elementIn(element.ownerDocument, 'br'));
+    if (line) element.appendChild(textIn(element.ownerDocument, line));
   });
 };
 
@@ -1136,7 +1136,7 @@ class HTMLOptionsCollection extends HTMLCollection {
     const length = Number(value) >>> 0;
     const options = optionsOf(select);
     for (const option of options.slice(length)) option.remove();
-    for (let added = options.length; added < length; added++) select.appendChild(select.ownerDocument.createElement('option'));
+    for (let added = options.length; added < length; added++) select.appendChild(elementIn(select.ownerDocument, 'option'));
   }
 
   get selectedIndex() {
@@ -1193,7 +1193,7 @@ class HTMLSelectElement extends HTMLElement {
         options[index].replaceWith(option);
         return;
       }
-      for (let added = options.length; added < index; added++) select.appendChild(select.ownerDocument.createElement('option'));
+      for (let added = options.length; added < index; added++) select.appendChild(elementIn(select.ownerDocument, 'option'));
       select.appendChild(option);
     });
     hidden(list, OPTIONS_OWNER, select);

@@ -155,3 +155,24 @@ fn window_load_events_target_the_document() {
     page.settle();
     page.check("eq(seen.join(),'true,true','load targets the document');");
 }
+
+/// What the runtime makes in a document itself does not go through the
+/// document's `createElement`, which a page may replace: VS Code's
+/// auxiliary windows make theirs throw.
+#[test]
+fn documents_whose_create_methods_throw_still_take_titles_text_and_options() {
+    let mut page = fixture("<p>page</p>");
+    page.check(r#"
+      const doc=document.implementation.createHTMLDocument('');
+      doc.createElement=()=>{throw new Error('not here');};doc.createTextNode=()=>{throw new Error('not here');};
+      doc.querySelector('title').remove();doc.title='Second window';eq(doc.title,'Second window','title made');
+      eq(doc.querySelector('title').ownerDocument,doc,'title owner');
+      const div=doc.importNode(document.createElement('div'));doc.body.appendChild(div);div.innerText='a\nb';
+      eq(div.childNodes.length,3,'lines and a break');eq(div.childNodes[1].localName,'br','break');eq(div.firstChild.ownerDocument,doc,'text owner');
+      const select=doc.importNode(document.createElement('select'));doc.body.appendChild(select);select.options.length=2;
+      eq(select.options.length,2,'options made');eq(select.options[0].ownerDocument,doc,'option owner');
+      select.options[3]=doc.importNode(document.createElement('option'));eq(select.options.length,4,'options up to the index');
+      const sheet=new CSSStyleSheet();sheet.replaceSync('p { color: red }');doc.adoptedStyleSheets=[sheet];
+      eq(doc.head.querySelector('style').ownerDocument,doc,'adopted sheet element');
+    "#);
+}
