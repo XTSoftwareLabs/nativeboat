@@ -323,6 +323,26 @@ fn rendering_tells_pages_their_viewport_changed() {
     assert!(!fixture.take().iter().any(|call| call == "resize"));
     fixture.window.render();
     assert!(fixture.take().iter().any(|call| call == "resize"));
+    // A size a rendering took while the page ran, which the window then
+    // reports, is told then, and only once.
+    nativeboat_win32::set_client_size(fixture.window.window, 450.0, 350.0);
+    fixture.window.enter();
+    fixture.window.render();
+    fixture.window.leave();
+    assert!(!fixture.window.handle(&Event::Resized {
+        width: 450.0,
+        height: 350.0,
+    }));
+    assert_eq!(
+        fixture
+            .take()
+            .iter()
+            .filter(|call| *call == "resize")
+            .count(),
+        1
+    );
+    fixture.window.render();
+    assert!(!fixture.take().iter().any(|call| call == "resize"));
 }
 
 #[test]
