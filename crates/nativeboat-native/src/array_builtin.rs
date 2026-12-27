@@ -977,7 +977,7 @@ struct Sorter<'a> {
 
 /// Moves `length` values within an array, from the back when they move
 /// right, so that overlapping ranges stay whole.
-fn shift(values: &mut [Value], from: usize, to: usize, length: usize) {
+fn move_values(values: &mut [Value], from: usize, to: usize, length: usize) {
     if from < to {
         for index in (0..length).rev() {
             values[to + index] = values[from + index].clone();
@@ -1045,7 +1045,8 @@ impl Sorter<'_> {
                 Some((start, previous)) => {
                     let power = node_power(start, previous, run, length);
                     while runs.len() > 1 && powers[runs.len() - 2] > power {
-                        self.merge_at(values, &mut runs, runs.len() - 2)?;
+                        let last = runs.len() - 2;
+                        self.merge_at(values, &mut runs, last)?;
                     }
                     powers.truncate(runs.len() - 1);
                     powers.push(power);
@@ -1337,7 +1338,7 @@ impl Sorter<'_> {
                     let key = temp[cursor_temp].clone();
                     wins_b = self.gallop_left(values, &key, cursor_b, length_b, 0)?;
                     if wins_b > 0 {
-                        shift(values, cursor_b, dest, wins_b);
+                        move_values(values, cursor_b, dest, wins_b);
                         dest += wins_b;
                         cursor_b += wins_b;
                         length_b -= wins_b;
@@ -1359,7 +1360,7 @@ impl Sorter<'_> {
             }
         };
         if a_last {
-            shift(values, cursor_b, dest, length_b);
+            move_values(values, cursor_b, dest, length_b);
             values[dest + length_b] = temp[cursor_temp].clone();
         } else if length_a > 0 {
             values[dest..dest + length_a]
@@ -1439,7 +1440,7 @@ impl Sorter<'_> {
                     if wins_a > 0 {
                         dest -= wins_a as isize;
                         cursor_a -= wins_a as isize;
-                        shift(values, at(cursor_a + 1), at(dest + 1), wins_a);
+                        move_values(values, at(cursor_a + 1), at(dest + 1), wins_a);
                         length_a -= wins_a;
                         if length_a == 0 {
                             break 'merge false;
@@ -1484,7 +1485,7 @@ impl Sorter<'_> {
         if b_first {
             dest -= length_a as isize;
             cursor_a -= length_a as isize;
-            shift(values, at(cursor_a + 1), at(dest + 1), length_a);
+            move_values(values, at(cursor_a + 1), at(dest + 1), length_a);
             values[at(dest)] = temp[at(cursor_temp)].clone();
         } else if length_b > 0 {
             let to = at(dest - (length_b as isize - 1));
