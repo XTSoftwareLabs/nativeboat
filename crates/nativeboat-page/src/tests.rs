@@ -61,6 +61,14 @@ fn svg_elements_have_client_rects_from_their_geometry() {
     // A nested `<svg>` doubles its content again.
     assert_eq!(bounds("nested"), Some((5.0, 29.0, 4.0, 4.0)));
     assert_eq!(bounds("hidden"), None);
+    // The page's description shows them there too.
+    let described = page.describe();
+    assert!(
+        described
+            .lines()
+            .any(|line| line.contains("id=\"outer\"") && line.contains("> @5,5 14x14")),
+        "{described}"
+    );
 }
 
 #[test]
