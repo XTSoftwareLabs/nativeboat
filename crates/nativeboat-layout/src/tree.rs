@@ -2844,7 +2844,8 @@ impl Builder<'_> {
             return None;
         }
         let src = self.dom.get_attribute(element, "src")?;
-        (self.options.image_failed)(src)
+        // Asking for its size tries to load it first.
+        ((self.options.image_size)(src).is_none() && (self.options.image_failed)(src))
             .then(|| self.dom.get_attribute(element, "alt").map(str::to_owned))
     }
 
@@ -2869,7 +2870,10 @@ impl Builder<'_> {
         let width_given = style.width != nativeboat_css::types::Size::Auto || width.is_some();
         let height_given = style.height != nativeboat_css::types::Size::Auto || height.is_some();
         let collapsed = alt.as_deref() == Some("");
-        let sized = !collapsed && (display != Display::Inline || (width_given && height_given));
+        // Images are inline-blocks in the user agent style sheet, where
+        // Chromium's are inline.
+        let inline = matches!(display, Display::Inline | Display::InlineBlock);
+        let sized = !collapsed && (!inline || (width_given && height_given));
         let mut taffy = convert(style, Mode::Flex, &mut self.calcs);
         taffy.display = TaffyDisplay::Flex;
         taffy.flex_direction = taffy::FlexDirection::Row;
