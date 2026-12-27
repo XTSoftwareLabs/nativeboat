@@ -2676,8 +2676,11 @@ impl Page for DocumentPage {
     }
     fn measure_text(&self, font: &str, text: &str) -> [f32; 3] {
         let font = json::from_str::<Font>(font).unwrap_or_default();
-        let (width, ascent, descent) = nativeboat_win32::measure_text(&font, text);
-        [width, ascent, descent]
+        let (_, ascent, descent) = nativeboat_win32::measure_text(&font, text);
+        // Chromium measures canvas text by the font's advances, unhinted,
+        // as text lays out in the page; GDI+ fits them to whole pixels,
+        // which made xterm's cells 7 pixels wide for Consolas at 14, not 7.7.
+        [self.measurer.width(text, &font), ascent, descent]
     }
     fn path_data(&self, data: &str) -> String {
         path_json(&nativeboat_layout::svg::path_data(data)).text()

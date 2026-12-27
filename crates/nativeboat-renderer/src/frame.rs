@@ -802,8 +802,10 @@ impl Page for PageView {
 
     fn measure_text(&self, font: &str, text: &str) -> [f32; 3] {
         let font: Font = serde_json::from_str(font).unwrap_or_default();
-        let (width, ascent, descent) = nativeboat_win32::measure_text(&font, text);
-        [width, ascent, descent]
+        let (_, ascent, descent) = nativeboat_win32::measure_text(&font, text);
+        // Canvas text measures by the font's advances, as page text does.
+        let measurer = self.0.borrow().measurer.clone();
+        [measurer.width(text, &font), ascent, descent]
     }
 
     fn path_data(&self, data: &str) -> String {

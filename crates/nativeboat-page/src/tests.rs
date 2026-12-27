@@ -1413,3 +1413,15 @@ fn class_changes_reach_the_next_size_read() {
         .unwrap();
     assert_eq!(width(), room);
 }
+
+#[test]
+fn canvas_text_measures_as_page_text_does() {
+    // Chromium's `measureText` gives the font's advances, as text in the
+    // page takes them: xterm sizes its cells by them.
+    let (page, _) = page("<p>x</p>");
+    let font = page.parse_font("14px Consolas, monospace").unwrap();
+    let [width, ascent, descent] = page.measure_text(&font, "WWW");
+    assert_eq!(width, 24.0);
+    assert!(ascent > 0.0 && descent > 0.0);
+    assert_eq!(page.measure_text("not json", "ab")[0], 16.0);
+}
