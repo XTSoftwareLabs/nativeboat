@@ -8502,8 +8502,8 @@ process.on('disconnect', () => process.exit(7));
 
 /// Native addons the runtime provides load from their packages' requests,
 /// by relative path or through `bindings`, and run on the event loop: a
-/// registry read, an spdlog file, the process list and a parcel watcher
-/// that sees a new file.
+/// registry read, an spdlog file, the process list, a parcel watcher that
+/// sees a new file and a terminal, which only conpty.dll would reparent.
 #[test]
 fn compiles_and_runs_runtime_native_addons() {
     let fixture = app(r#"import registry from '@vscode/windows-registry';
@@ -8528,8 +8528,12 @@ const seen = (error, events) => {
   watcher.unsubscribe(dir, seen, {}).then(() => {
     rmSync(dir, { recursive: true, force: true });
     let text = '';
-    const pty = spawn('cmd.exe', ['/c', 'echo native-pty'], { cols: 100, rows: 30 });
+    // Without node-pty's conpty.dll in the application, Windows' serves.
+    const pty = spawn('cmd.exe', ['/c', 'echo native-pty'], { cols: 100, rows: 30, useConptyDll: true });
     pty.onData((data) => { text += data; });
+    pty.clear();
+    out.push(pty.setParentWindow(Buffer.alloc(8)));
+    try { pty.setParentWindow(Buffer.alloc(3)); } catch (error) { out.push(error.message); }
     pty.onExit(({ exitCode }) => {
       out.push(typeof pty.pid, pty.cols, text.includes('native-pty'), exitCode);
       console.log(out.join('|'));
@@ -8578,7 +8582,7 @@ setTimeout(() => console.log('timeout', out.join('|')), 10000).unref();
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        r#"string|hello|true||[["\\new.txt","create"]]|number|100|true|0
+        r#"string|hello|true||[["\\new.txt","create"]]|false|pty.reparent: hwnd must be a Buffer the size of an HWND|number|100|true|0
 "#
     );
 }
