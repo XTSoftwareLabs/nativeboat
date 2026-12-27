@@ -1615,6 +1615,70 @@ impl DocumentPage {
         None
     }
 
+    /// Why an SVG element has no client rect, for the page's description:
+    /// the first of the things its rect needs that is missing.
+    fn svg_rect_gap(rendered: &Rendered, dom: &nativeboat_dom::Dom, node: NodeId) -> String {
+        let outer =
+            core::iter::successors(dom.parent_element(node), |node| dom.parent_element(*node))
+                .find(|ancestor| rendered.scene.client_rect(*ancestor).is_some());
+        let Some(outer) = outer else {
+            return "no-ancestor-rect".into();
+        };
+        let name = dom.local_name(outer).unwrap_or("");
+        if name != "svg" {
+            return alloc::format!("nearest-rect-{name}");
+        }
+        if !rendered.layout.boxes.contains_key(&outer) {
+            return "svg-without-box".into();
+        }
+        let chain = core::iter::successors(Some(node), |node| dom.parent_element(*node))
+            .take_while(|element| *element != outer);
+        for element in chain {
+            let name = dom.local_name(element).unwrap_or("");
+            match rendered.styles.get(element) {
+                None => return alloc::format!("unstyled-{name}"),
+                Some(style) if style.display == nativeboat_css::types::Display::None => {
+                    return alloc::format!("undisplayed-{name}");
+                }
+                Some(_) => {}
+            }
+        }
+        "unplaced".into()
+    }
+
+    /// Why a table row or row group has no client rect, for the page's
+    /// description: its cells' rects make it, as paint finds them.
+    fn table_part_rect_gap(rendered: &Rendered, dom: &nativeboat_dom::Dom, node: NodeId) -> String {
+        let presented = match rendered.styles.get(node) {
+            None => return "unstyled".into(),
+            Some(style) => style.display,
+        };
+        let cells: Vec<NodeId> =
+            dom.descendants(node)
+                .into_iter()
+                .filter(|cell| {
+                    rendered.styles.get(*cell).is_some_and(|style| {
+                        style.display == nativeboat_css::types::Display::TableCell
+                    })
+                })
+                .collect();
+        if cells.is_empty() {
+            return alloc::format!("no-cells-{presented:?}");
+        }
+        let painted = cells
+            .iter()
+            .filter(|cell| rendered.scene.client_rect(**cell).is_some())
+            .count();
+        let boxed = cells
+            .iter()
+            .filter(|cell| rendered.layout.boxes.contains_key(*cell))
+            .count();
+        alloc::format!(
+            "{presented:?}-cells-{}-boxed-{boxed}-painted-{painted}",
+            cells.len()
+        )
+    }
+
     /// The document the page shows, once attached.
     /// The page for diagnosing rendering: each element with its border box
     /// and the computed styles that most affect what it shows, and each
@@ -1696,6 +1760,27 @@ impl DocumentPage {
                             format_args!(
                                 " @{:.0},{:.0} {:.0}x{:.0}",
                                 area.x, area.y, area.width, area.height
+                            ),
+                        );
+                    } else if dom.namespace(node) == Some(nativeboat_dom::Namespace::Svg) {
+                        let _ = fmt::Write::write_fmt(
+                            &mut text,
+                            format_args!(" norect:{}", Self::svg_rect_gap(&rendered, &dom, node)),
+                        );
+                    } else if styled.styles.get(node).is_some_and(|style| {
+                        matches!(
+                            style.display,
+                            nativeboat_css::types::Display::TableRow
+                                | nativeboat_css::types::Display::TableRowGroup
+                                | nativeboat_css::types::Display::TableHeaderGroup
+                                | nativeboat_css::types::Display::TableFooterGroup
+                        )
+                    }) {
+                        let _ = fmt::Write::write_fmt(
+                            &mut text,
+                            format_args!(
+                                " norect:{}",
+                                Self::table_part_rect_gap(&rendered, &dom, node)
                             ),
                         );
                     }

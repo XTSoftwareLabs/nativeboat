@@ -85,6 +85,69 @@ fn absolute_boxes_in_transformed_boxes_report_rects_in_their_corner() {
 }
 
 #[test]
+fn table_rows_built_after_layout_have_client_rects() {
+    // VS Code's token inspector builds its table of rows in a widget laid
+    // out already; the rows and their group span their cells, as
+    // Chromium's row boxes do.
+    let (page, dom) = page(
+        "<div id=widget style='position: absolute; z-index: 50; padding: 10px; left: 20px; top: 30px'>\
+         <table><tbody id=static-group><tr id=static-row>\
+         <td id=static-cell style='width: 1px; min-width: 150px; white-space: nowrap'>a</td><td>b</td>\
+         </tr></tbody></table></div>",
+    );
+    page.extend_stylesheets(vec!["body { margin: 0 }".to_string()]);
+    let id = |name: &str| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let widget = id("widget");
+    let cell = page.rect(id("static-cell")).unwrap();
+    let row = page.rect(id("static-row")).unwrap();
+    assert_eq!((row.x, row.y, row.height), (cell.x, cell.y, cell.height));
+    assert!(page.rect(id("static-group")).is_some());
+    // The same table, built by scripts.
+    let element = |name: &str| dom.borrow_mut().create_element(name).unwrap();
+    let table = element("table");
+    let group = element("tbody");
+    let row = element("tr");
+    let mut cells = Vec::new();
+    for text in ["language", "markdown"] {
+        let cell = element("td");
+        let content = dom.borrow_mut().create_text(text);
+        dom.borrow_mut().append_child(cell, content).unwrap();
+        dom.borrow_mut().append_child(row, cell).unwrap();
+        cells.push(cell);
+    }
+    dom.borrow_mut().append_child(group, row).unwrap();
+    dom.borrow_mut().append_child(table, group).unwrap();
+    dom.borrow_mut().append_child(widget, table).unwrap();
+    let cell = page.rect(cells[0]).unwrap();
+    let built = page.rect(row);
+    assert_eq!(
+        built.map(|row| (row.x, row.y, row.height)),
+        Some((cell.x, cell.y, cell.height))
+    );
+    assert!(page.rect(group).is_some());
+    // The page's description shows them there too.
+    let described = page.describe();
+    assert!(
+        described
+            .lines()
+            .filter(|line| line.trim_start().starts_with("<tr"))
+            .all(|line| line.contains(" @")),
+        "{described}"
+    );
+    // A row group without cells has no rect, and its description says so.
+    let empty = element("tbody");
+    dom.borrow_mut().append_child(table, empty).unwrap();
+    assert_eq!(page.rect(empty), None);
+    let described = page.describe();
+    assert!(
+        described
+            .lines()
+            .any(|line| line.trim_start().starts_with("<tbody> norect:no-cells")),
+        "{described}"
+    );
+}
+
+#[test]
 fn svg_elements_have_client_rects_from_their_geometry() {
     // As Chromium gives them: VS Code's source control graph measures its
     // circles, whose bounding boxes leave their strokes out.
@@ -120,6 +183,13 @@ fn svg_elements_have_client_rects_from_their_geometry() {
         described
             .lines()
             .any(|line| line.contains("id=\"outer\"") && line.contains("> @5,5 14x14")),
+        "{described}"
+    );
+    // It tells why an SVG element has none.
+    assert!(
+        described
+            .lines()
+            .any(|line| line.contains("id=\"hidden\"") && line.contains(" norect:")),
         "{described}"
     );
 }
