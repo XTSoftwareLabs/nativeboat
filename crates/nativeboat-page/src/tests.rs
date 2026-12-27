@@ -174,6 +174,13 @@ fn svg_elements_have_client_rects_from_their_geometry() {
             .any(|line| line.contains("id=\"outer\"") && line.contains("> @5,5 14x14")),
         "{described}"
     );
+    // It tells why an SVG element has none.
+    assert!(
+        described
+            .lines()
+            .any(|line| line.contains("id=\"hidden\"") && line.contains(" norect:")),
+        "{described}"
+    );
 }
 
 #[test]

@@ -1607,6 +1607,37 @@ impl DocumentPage {
         None
     }
 
+    /// Why an SVG element has no client rect, for the page's description:
+    /// the first of the things its rect needs that is missing.
+    fn svg_rect_gap(rendered: &Rendered, dom: &nativeboat_dom::Dom, node: NodeId) -> String {
+        let outer =
+            core::iter::successors(dom.parent_element(node), |node| dom.parent_element(*node))
+                .find(|ancestor| rendered.scene.client_rect(*ancestor).is_some());
+        let Some(outer) = outer else {
+            return "no-ancestor-rect".into();
+        };
+        let name = dom.local_name(outer).unwrap_or("");
+        if name != "svg" {
+            return alloc::format!("nearest-rect-{name}");
+        }
+        if !rendered.layout.boxes.contains_key(&outer) {
+            return "svg-without-box".into();
+        }
+        let chain = core::iter::successors(Some(node), |node| dom.parent_element(*node))
+            .take_while(|element| *element != outer);
+        for element in chain {
+            let name = dom.local_name(element).unwrap_or("");
+            match rendered.styles.get(element) {
+                None => return alloc::format!("unstyled-{name}"),
+                Some(style) if style.display == nativeboat_css::types::Display::None => {
+                    return alloc::format!("undisplayed-{name}");
+                }
+                Some(_) => {}
+            }
+        }
+        "unplaced".into()
+    }
+
     /// The document the page shows, once attached.
     /// The page for diagnosing rendering: each element with its border box
     /// and the computed styles that most affect what it shows, and each
@@ -1689,6 +1720,11 @@ impl DocumentPage {
                                 " @{:.0},{:.0} {:.0}x{:.0}",
                                 area.x, area.y, area.width, area.height
                             ),
+                        );
+                    } else if dom.namespace(node) == Some(nativeboat_dom::Namespace::Svg) {
+                        let _ = fmt::Write::write_fmt(
+                            &mut text,
+                            format_args!(" norect:{}", Self::svg_rect_gap(&rendered, &dom, node)),
                         );
                     }
                     if let Some(style) = styled.styles.get(node) {
