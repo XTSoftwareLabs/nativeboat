@@ -187,6 +187,7 @@ public static class Snapshot {
     }
 
     [DllImport("user32.dll")] static extern IntPtr RealChildWindowFromPoint(IntPtr parent, POINT point);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, System.Text.StringBuilder name, int size);
 
     // The window a mouse message at a client point goes to, as Windows
     // routes the mouse: the child there, unless its hit test is transparent
@@ -199,6 +200,9 @@ public static class Snapshot {
         ClientToScreen(window, ref screen);
         IntPtr hit;
         SendMessageTimeout(child, 0x0084, IntPtr.Zero, (IntPtr)((screen.Y << 16) | (screen.X & 0xFFFF)), 2, 5000, out hit);
+        var name = new System.Text.StringBuilder(64);
+        GetClassNameW(child, name, 64);
+        Console.WriteLine("mouse at " + point.X + "," + point.Y + ": child " + name + " hit " + hit);
         return hit == (IntPtr)(-1) ? window : child;
     }
 
