@@ -1415,6 +1415,18 @@ fn class_changes_reach_the_next_size_read() {
 }
 
 #[test]
+fn canvas_text_measures_as_page_text_does() {
+    // Chromium's `measureText` gives the font's advances, as text in the
+    // page takes them: xterm sizes its cells by them.
+    let (page, _) = page("<p>x</p>");
+    let font = page.parse_font("14px Consolas, monospace").unwrap();
+    let [width, ascent, descent] = page.measure_text(&font, "WWW");
+    assert_eq!(width, 24.0);
+    assert!(ascent > 0.0 && descent > 0.0);
+    assert_eq!(page.measure_text("not json", "ab")[0], 16.0);
+}
+
+#[test]
 fn positioned_pseudo_elements_report_widths_from_variables() {
     // VS Code's connected editor tab: an absolutely positioned `::after`
     // past its fill's right edge, sized by a radius variable with a
