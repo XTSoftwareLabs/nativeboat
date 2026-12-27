@@ -490,6 +490,25 @@ fn intrinsic_min_and_max_widths_limit_flex_items() {
 /// content takes each item's size limited by its `min-height`, plus its
 /// margins, as Chromium adds them; the message is 22 tall with 14 of
 /// margins, so the column is 56 tall and does not overflow.
+/// As VS Code's empty editor shows its letterpress: a flex item's height
+/// comes through its aspect ratio from its width limited by `max-width`,
+/// as in Chromium.
+#[test]
+fn flex_items_transfer_their_limited_sizes_through_aspect_ratios() {
+    let (dom, result) = lay_out(
+        "<div id=column><div id=letterpress></div></div>",
+        "body { margin: 0 } \
+         #column { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 320px } \
+         #letterpress { width: 100%; max-width: 256px; max-height: 100%; aspect-ratio: 1 / 1 }",
+    );
+    let [column, letterpress] = ["column", "letterpress"].map(|id| rect(&dom, &result, id));
+    assert_eq!(
+        (letterpress.x, letterpress.width, letterpress.height),
+        (32.0, 256.0, 256.0)
+    );
+    assert_eq!(column.height, 256.0);
+}
+
 #[test]
 fn flex_items_add_their_margins_to_their_limited_contributions() {
     let (dom, result) = lay_out(

@@ -19,5 +19,12 @@ dependency, with these changes:
   14px of margins contributed 32px instead of 36px. Upstream main has the
   same code.
 
+- `src/geometry.rs`, `src/compute/flexbox.rs`: a flex item's preferred size
+  transfers through its `aspect-ratio` after the size it transfers is
+  limited by the item's min and max sizes, as browsers transfer it. Upstream
+  transferred the unlimited size, so an item with `width: 100%;
+  max-width: 256px; aspect-ratio: 1` in a 320px column was 320 tall (VS
+  Code's empty editor letterpress).
+
 `Cargo.toml` keeps the published features and dependencies and leaves out
 the examples, dev-dependencies and docs.rs metadata.

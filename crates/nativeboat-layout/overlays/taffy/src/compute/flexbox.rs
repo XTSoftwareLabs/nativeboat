@@ -674,13 +674,19 @@ fn generate_anonymous_flex_items(
             let pb_sum = (padding + border).sum_axes();
             let box_sizing_adjustment =
                 if child_style.box_sizing() == BoxSizing::ContentBox { pb_sum } else { Size::ZERO };
+            // nativeboat: the size the aspect ratio transfers is limited by the item's min and max
+            // sizes first.
+            let ratio_limits = (
+                child_style.min_size().maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis)),
+                child_style.max_size().maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis)),
+            );
             FlexItem {
                 node: child,
                 order: index as u32,
                 size: child_style
                     .size()
                     .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
-                    .maybe_apply_aspect_ratio(aspect_ratio)
+                    .maybe_apply_limited_aspect_ratio(aspect_ratio, ratio_limits.0, ratio_limits.1)
                     .maybe_add(box_sizing_adjustment),
                 size_style: child_style.size(),
                 min_size: child_style
