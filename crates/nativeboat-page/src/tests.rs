@@ -412,6 +412,28 @@ fn app_regions_mark_the_parts_of_a_frameless_window_that_drag_it() {
 }
 
 #[test]
+fn content_painted_over_a_native_control_takes_the_pointer() {
+    // VS Code's editor keeps a transparent text area of `z-index: -10`
+    // under its lines of text: a press on the text reaches the page.
+    let (page, dom) = page(
+        "<div id=editor><textarea id=hidden></textarea><span id=line>text</span></div>\
+         <textarea id=field></textarea>",
+    );
+    page.extend_stylesheets(vec![
+        "body { margin: 0 } #editor { position: relative; z-index: 0; height: 40px } \
+         #hidden { position: absolute; left: 0; top: 0; width: 100px; height: 30px; z-index: -10 } \
+         #line { position: absolute; left: 0; top: 0; width: 60px; height: 20px; display: block } \
+         #field { display: block; width: 100px; height: 30px }"
+            .to_string(),
+    ]);
+    let id = |name: &str| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    assert!(!page.drags(5.0, 5.0));
+    assert!(page.above_control(id("hidden"), 10.0, 10.0));
+    assert!(!page.above_control(id("hidden"), 80.0, 10.0));
+    assert!(!page.above_control(id("field"), 10.0, 50.0));
+}
+
+#[test]
 fn selections_and_the_caret_paint_over_editable_text() {
     let (page, dom) = page("<div id='editor' contenteditable>hello world</div>");
     page.extend_stylesheets(vec!["body { margin: 0 }".to_string()]);
