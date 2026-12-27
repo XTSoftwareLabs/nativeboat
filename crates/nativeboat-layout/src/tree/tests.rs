@@ -486,6 +486,31 @@ fn intrinsic_min_and_max_widths_limit_flex_items() {
 /// limited by their `max-width`, as browsers size it: VS Code's source
 /// control graph sizes a row's ref labels, whose description is at most
 /// 100px of a longer branch name, to their content beside the message.
+/// As VS Code's dialogs lay out their message: a column sized by its
+/// content takes each item's size limited by its `min-height`, plus its
+/// margins, as Chromium adds them; the message is 22 tall with 14 of
+/// margins, so the column is 56 tall and does not overflow.
+#[test]
+fn flex_items_add_their_margins_to_their_limited_contributions() {
+    let (dom, result) = lay_out(
+        "<div id=row><div id=icon></div><div id=column>\
+         <div id=message><div id=text></div></div>\
+         <div id=detail><div id=line></div></div></div></div>",
+        "body { margin: 0 } \
+         #row { display: flex; align-items: center; width: 440px } \
+         #icon { flex: 0 0 24px; height: 24px } \
+         #column { display: flex; flex-direction: column; overflow: hidden auto; padding: 0 20px 0 8px } \
+         #message { display: flex; flex: 1 1 auto; min-height: 22px; margin: 2px 0 12px } \
+         #text { width: 50px; height: 18px } \
+         #detail { flex: 1 1 0% } #line { width: 40px; height: 20px }",
+    );
+    let column = rect(&dom, &result, "column");
+    assert_eq!((column.width, column.height), (78.0, 56.0), "{column:?}");
+    let [message, detail] = ["message", "detail"].map(|id| rect(&dom, &result, id));
+    assert_eq!((message.y - column.y, message.height), (2.0, 22.0));
+    assert_eq!(detail.y - column.y, 36.0);
+}
+
 #[test]
 fn flex_containers_take_their_items_limited_contributions() {
     let (dom, result) = lay_out(
