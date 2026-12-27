@@ -76,6 +76,7 @@ fn content(segments: Vec<Segment>, align: TextAlign) -> InlineContent {
         strut: 10.0,
         ellipsis: false,
         clamp: None,
+        mark: None,
     }
 }
 

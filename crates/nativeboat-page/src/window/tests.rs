@@ -456,6 +456,44 @@ fn input_is_traced_with_nativeboat_trace_input() {
     // SAFETY: as above.
     unsafe { std::env::remove_var("NATIVEBOAT_TRACE_INPUT") };
     assert!(fixture.window.traced);
+    // So are the hit queries of native controls, before and after a render.
+    let editor = {
+        let document = fixture.window.page().document().unwrap();
+        let dom = document.borrow();
+        dom.get_element_by_id(nativeboat_dom::Dom::DOCUMENT, "editor")
+            .unwrap()
+    };
+    let page = fixture.window.page().clone();
+    let blank = DocumentPage::new(
+        Rc::new(BlankPage {
+            url: "file:///editor.html".to_string(),
+            viewport: (300.0, 200.0),
+        }),
+        Rc::new(Measurer),
+    );
+    assert_eq!(
+        blank.describe_control_hit(editor, 10.0, 10.0),
+        "not rendered"
+    );
+    windows.add(fixture.window.clone());
+    let id = fixture.window.id();
+    assert!(!windows.above_control(id, u64::from(editor.0), 10.0, 10.0));
+    assert!(!windows.above_control(id, u64::MAX, 10.0, 10.0));
+    fixture.window.render();
+    assert!(!windows.above_control(id, u64::from(editor.0), 10.0, 10.0));
+    assert!(
+        page.describe_control_hit(editor, 10.0, 10.0)
+            .starts_with("control rect ")
+    );
+    assert!(
+        page.describe_control_hit(editor, -5.0, -5.0)
+            .ends_with("hit nothing")
+    );
+    assert!(
+        page.describe_control_hit(nativeboat_dom::NodeId(u32::MAX), 10.0, 10.0)
+            .contains("rect none")
+    );
+    let _ = nativeboat_win32::take_handler();
     // So is input that waits for the page.
     fixture.window.run(|_| {
         assert!(!fixture.window.handle(&Event::Text("later".into())));
@@ -816,4 +854,65 @@ fn animation_events_of_frames_rendered_while_the_page_runs_wait_for_it() {
     assert!(kinds(fixture.take()).is_empty());
     fixture.window.render();
     assert_eq!(kinds(fixture.take()), ["animationstart", "animationend"]);
+}
+
+#[test]
+fn a_still_pointer_hovers_what_comes_under_it_when_the_page_changes() {
+    let fixture = Fixture::new();
+    fixture.window.render();
+    let page = fixture.window.page();
+    let document = page.document().unwrap();
+    let editor = page.element_from_point(10.0, 10.0).unwrap();
+    let still = |buttons| {
+        fixture.window.handle(&Event::Pointer {
+            kind: PointerKind::Move,
+            button: 0,
+            buttons,
+            count: 0,
+            x: 10.0,
+            y: 10.0,
+            modifiers: Modifiers::default(),
+        })
+    };
+    // Held buttons keep the hover where the press is when bold text at
+    // the start of the editor comes under the pointer.
+    assert!(!still(1));
+    assert_eq!(document.borrow().hovered(), Some(editor));
+    let bold = document.borrow_mut().create_element("b").unwrap();
+    let text = document.borrow_mut().create_text("bold words ");
+    document.borrow_mut().append_child(bold, text).unwrap();
+    let first = document.borrow().first_child(editor);
+    document
+        .borrow_mut()
+        .insert_before(editor, bold, first)
+        .unwrap();
+    fixture.window.render();
+    assert_eq!(page.element_from_point(10.0, 10.0), Some(bold));
+    assert_eq!(document.borrow().hovered(), Some(editor));
+    assert!(!still(0));
+    assert_eq!(document.borrow().hovered(), Some(bold));
+    fixture.take();
+    // Removing the hovered element hovers what is under the pointer now,
+    // with boundary events and no move.
+    document.borrow_mut().remove(bold);
+    fixture.window.render();
+    assert_eq!(document.borrow().hovered(), Some(editor));
+    assert_eq!(
+        fixture.take(),
+        [alloc::format!("pointer hover {} detail=0", editor.0)]
+    );
+    // Nothing changes under it: nothing more.
+    fixture.window.render();
+    assert!(fixture.take().is_empty());
+    // A pointer that left hovers nothing again.
+    assert!(!fixture.pointer(PointerKind::Leave, 0, 0.0, 0.0));
+    fixture.take();
+    let paragraph = document.borrow_mut().create_element("p").unwrap();
+    document
+        .borrow_mut()
+        .append_child(editor, paragraph)
+        .unwrap();
+    fixture.window.render();
+    assert_eq!(document.borrow().hovered(), None);
+    assert!(fixture.take().is_empty());
 }

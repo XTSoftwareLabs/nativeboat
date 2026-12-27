@@ -1921,6 +1921,36 @@ impl DocumentPage {
                 .is_some_and(|target| !dom.contains(control, target))
     }
 
+    /// What `above_control` sees at a point, for input traces: the control's
+    /// rendered rectangle and the element hit there.
+    pub fn describe_control_hit(&self, control: NodeId, x: f32, y: f32) -> String {
+        let rendered = self.rendered.try_borrow();
+        let Some(rendered) = rendered
+            .as_ref()
+            .ok()
+            .and_then(|rendered| rendered.as_ref())
+        else {
+            return String::from("not rendered");
+        };
+        let rect = rendered.scene.client_rect(control).map_or_else(
+            || String::from("none"),
+            |rect| {
+                alloc::format!(
+                    "{:.0},{:.0} {:.0}x{:.0}",
+                    rect.x,
+                    rect.y,
+                    rect.width,
+                    rect.height
+                )
+            },
+        );
+        let hit = rendered.scene.hit_test(x, y).map_or_else(
+            || String::from("nothing"),
+            |node| alloc::format!("{}", node.0),
+        );
+        alloc::format!("control rect {rect}, hit {hit}")
+    }
+
     /// Whether a point of the page drags its frameless window: the nearest
     /// element at the point, or around it, with an `app-region` decides.
     pub fn drags(&self, x: f32, y: f32) -> bool {

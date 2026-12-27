@@ -2464,7 +2464,7 @@ impl Builder<'_> {
     }
 
     fn inline_leaf(&mut self, segments: Vec<Segment>, style: &ComputedStyle) -> Option<usize> {
-        self.inline_content(segments, Vec::new(), style)
+        self.inline_content(segments, Vec::new(), style, None)
     }
 
     /// Inline content of text and atomic boxes, which become its children.
@@ -2473,6 +2473,7 @@ impl Builder<'_> {
         segments: Vec<Segment>,
         atoms: Vec<Atom>,
         style: &ComputedStyle,
+        mark: Option<&Rc<Segment>>,
     ) -> Option<usize> {
         let children = atoms.iter().map(|atom| atom.node).collect();
         let content = InlineContent {
@@ -2489,6 +2490,7 @@ impl Builder<'_> {
                 .then_some(style.line_clamp.0)
                 .flatten()
                 .filter(|_| style.box_orient == nativeboat_css::types::BoxOrient::Vertical),
+            mark: mark.cloned(),
         };
         if content.is_blank() {
             return None;
@@ -2580,6 +2582,7 @@ impl Builder<'_> {
         mode: Mode,
         style: &ComputedStyle,
         owner: Option<usize>,
+        mark: Option<&Rc<Segment>>,
     ) -> Vec<usize> {
         let mut children = Vec::new();
         let mut run: Vec<Segment> = Vec::new();
@@ -2624,7 +2627,7 @@ impl Builder<'_> {
                 Item::Atomic(child, _) | Item::Block(child) => {
                     let text = core::mem::take(&mut run);
                     let boxes = core::mem::take(&mut atoms);
-                    children.extend(self.inline_content(text, boxes, style));
+                    children.extend(self.inline_content(text, boxes, style, mark));
                     children.push(child);
                     after_float |= self
                         .box_style(child)
@@ -2733,7 +2736,7 @@ impl Builder<'_> {
                         run.clear();
                     } else {
                         let text = core::mem::take(&mut run);
-                        children.extend(self.inline_content(text, Vec::new(), style));
+                        children.extend(self.inline_content(text, Vec::new(), style, mark));
                     }
                     let beside = after_float && self.originally_inline(child);
                     let marker = self.static_marker(beside);
@@ -2742,7 +2745,7 @@ impl Builder<'_> {
                 }
             }
         }
-        children.extend(self.inline_content(run, atoms, style));
+        children.extend(self.inline_content(run, atoms, style, mark));
         children
     }
 
@@ -3214,6 +3217,22 @@ impl Builder<'_> {
                     taffy::Dimension::auto(),
                 ));
             }
+            // Its height is the least its rows give it: a cell fills the
+            // rows it spans, as tall as the tallest cell of each.
+            if across != 0 {
+                let least = match taffy.size.height.expand() {
+                    taffy::ExpandedDimension::Length(px) => Some(LengthPercentageAuto::length(px)),
+                    taffy::ExpandedDimension::Percent(part) => {
+                        Some(LengthPercentageAuto::percent(part))
+                    }
+                    taffy::ExpandedDimension::Calc(calc) => Some(LengthPercentageAuto::calc(calc)),
+                    _ => None,
+                };
+                if let Some(least) = least {
+                    taffy.min_size.height = least;
+                    taffy.size.height = taffy::Dimension::auto();
+                }
+            }
             taffy.grid_row = Line {
                 start: GridPlacement::from_line_index(row),
                 end: GridPlacement::from_span(down),
@@ -3321,7 +3340,12 @@ impl Builder<'_> {
                     VerticalAlign::Middle | VerticalAlign::Bottom
                 );
         let owner = (!wrapped).then_some(index);
-        let mut all = self.group(items, mode, style, owner);
+        // A box that may cut its lines short ends them in an ellipsis of
+        // its own style.
+        let mark = (style.text_overflow == nativeboat_css::types::TextOverflow::Ellipsis
+            || style.line_clamp.0.is_some())
+        .then(|| Rc::new(self.segment("\u{2026}", style, node, node, lines, &mut false)));
+        let mut all = self.group(items, mode, style, owner, mark.as_ref());
         all.extend(marker);
         if name == "button" && mode == Mode::Block {
             all = vec![self.center_button(index, all)];
@@ -3697,7 +3721,14 @@ fn collect_results(
                 .map(|fragment| (fragment, false))
                 .chain(mark.map(|mark| (mark, true)))
             {
-                let segment = &content.segments[fragment.segment];
+                let cut = &content.segments[fragment.segment];
+                // The ellipsis is styled and placed on the baseline as its
+                // container says; it belongs to the element it follows.
+                let segment = if generated {
+                    content.mark_style(fragment.segment)
+                } else {
+                    cut
+                };
                 // Gaps show no glyphs; an empty element's place is a run
                 // without text, for its rectangle. Text at `font-size: 0`
                 // has no glyphs either, but its place is an empty rectangle
@@ -3742,12 +3773,8 @@ fn collect_results(
                     letter_spacing: segment.letter_spacing,
                     // The ellipsis is no text of the node's: like generated
                     // content, it belongs to the element.
-                    node: if generated {
-                        segment.element
-                    } else {
-                        segment.node
-                    },
-                    element: segment.element,
+                    node: if generated { cut.element } else { cut.node },
+                    element: cut.element,
                     container,
                     symbol: segment
                         .symbol

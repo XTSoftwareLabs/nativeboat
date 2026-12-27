@@ -1096,6 +1096,7 @@ fn leaf_and_inline_measurement() {
         strut: 1.0,
         ellipsis: false,
         clamp: None,
+        mark: None,
     };
     let _ = dom;
     let available = |width: AvailableSpace| Size {
@@ -1924,6 +1925,34 @@ fn transformed_boxes_contain_absolute_and_fixed_boxes() {
     assert_eq!((b.x, b.y), (queried.x + 1.0, queried.y + 2.0));
 }
 
+#[test]
+fn flex_boxes_with_a_transform_contain_their_absolute_boxes() {
+    // VS Code's dialog box is a reversed flex column, centred in a fixed
+    // flex overlay and translated by nothing: its toolbar row sits in its
+    // top right corner.
+    let css = "body{margin:0} \
+               #block{position:fixed;left:0;top:0;width:100%;height:100%;display:flex;\
+               justify-content:center;align-items:center} \
+               #box{display:flex;flex-direction:column-reverse;width:min-content;min-width:200px;\
+               padding:8px;transform:translate3d(0px,0px,0px)} \
+               #message{height:40px} \
+               #toolbar{position:absolute;top:8px;right:8px;height:20px} \
+               #action{width:22px;height:20px}";
+    let (dom, result) = lay_out(
+        "<div id=block><div id=shadow><div id=box><div id=message></div>\
+         <div id=toolbar><div id=action></div></div></div></div></div>",
+        css,
+    );
+    let r#box = rect(&dom, &result, "box");
+    assert_eq!((r#box.width, r#box.height), (216.0, 56.0));
+    assert_eq!((r#box.x, r#box.y), (92.0, 122.0));
+    let toolbar = rect(&dom, &result, "toolbar");
+    assert_eq!(
+        (toolbar.x, toolbar.y, toolbar.width),
+        (r#box.x + 216.0 - 8.0 - 22.0, r#box.y + 8.0, 22.0)
+    );
+}
+
 fn styles_of(dom: &Dom, css: &str) -> Styles {
     let (author, _) = parse_stylesheet(css);
     let sheets = [
@@ -2076,6 +2105,33 @@ fn clipped_text_ends_in_an_ellipsis() {
             ("abcdefghijkl", 8.0, 27.0),
         ]
     );
+}
+
+#[test]
+fn an_ellipsis_takes_its_blocks_font_color_and_decorations() {
+    // As Chromium styles it: the block's, not those of the text it follows.
+    let (_, result) = lay_out(
+        "<p style='width:60px;margin:0;overflow:hidden;white-space:nowrap;\
+         text-overflow:ellipsis;color:blue;text-decoration:underline'>ab\
+         <span style='color:red;font-size:20px'>cdefghijkl</span></p>",
+        "body { margin: 0 }",
+    );
+    let mark = result.runs.iter().find(|run| run.ellipsis).unwrap();
+    let cut = result
+        .runs
+        .iter()
+        .find(|run| run.text.starts_with("cd"))
+        .unwrap();
+    assert_eq!(mark.color, Color::rgb(0, 0, 255));
+    assert_eq!(cut.color, Color::rgb(255, 0, 0));
+    assert_eq!((mark.font.size, cut.font.size), (16.0, 20.0));
+    // The block's underline is in its own color, which the span is not.
+    assert!(mark.underline && !cut.underline);
+    // The mark sits on the block's baseline, after the cut text, and
+    // belongs to the element it follows.
+    assert_eq!(mark.element, cut.element);
+    assert!(mark.rect.x >= cut.rect.x + cut.rect.width - 0.01);
+    assert!(mark.rect.x + mark.rect.width <= 60.01);
 }
 
 #[test]

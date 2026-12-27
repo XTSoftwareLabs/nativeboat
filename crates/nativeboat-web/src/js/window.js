@@ -3030,6 +3030,8 @@ const web = {
       return false;
     }
     updateHover(target, event);
+    // What is under a still pointer changed: boundary events only.
+    if (kind === 'hover') return false;
     const options = { ...event, bubbles: true, cancelable: true, composed: true };
     switch (kind) {
       case 'move': {
@@ -3351,8 +3353,11 @@ const web = {
         visible: windowControlsOverlay.visible,
       });
     }
+    const tracing = native.tracing();
+    if (tracing) native.trace(`resize to ${viewport().join(' ')}, ${mediaLists.size} media lists`);
     for (const list of keptMediaLists()) {
       const matches = list.matches;
+      if (tracing) native.trace(`media ${list.media}: ${list._last} -> ${matches}`);
       if (matches !== list._last) {
         list._last = matches;
         fire(list, Event, 'change');
