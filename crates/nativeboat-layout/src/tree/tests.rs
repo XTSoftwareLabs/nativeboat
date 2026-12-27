@@ -1577,6 +1577,7 @@ fn failed_images_lay_out_as_broken_images() {
          <div><img id=block src=bad.png width=300 style='display: block'></div>\
          <div><img id=small src=bad.png width=10 height=10></div>\
          <div><img id=text-both src=bad.png alt=CI width=300 height=40></div>\
+         <div><img id=inline-block src=bad.png width=300 style='display: inline-block'></div>\
          <div><img id=fine src=ok.png width=300></div>",
     ));
     let sheets = [SheetRef {
@@ -1609,6 +1610,8 @@ fn failed_images_lay_out_as_broken_images() {
     let text_both = size("text-both");
     assert_eq!(text_both.0, 32.0);
     assert!(text_both.1 < 40.0, "{text_both:?}");
+    // An inline-block takes its width, as a block does.
+    assert_eq!(size("inline-block"), (300.0, 16.0));
     assert_eq!(size("fine"), (300.0, 150.0));
 }
 

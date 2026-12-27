@@ -2871,9 +2871,7 @@ impl Builder<'_> {
         let width_given = style.width != nativeboat_css::types::Size::Auto || width.is_some();
         let height_given = style.height != nativeboat_css::types::Size::Auto || height.is_some();
         let collapsed = alt.as_deref() == Some("");
-        // Images are inline-blocks in the user agent style sheet, where
-        // Chromium's are inline.
-        let inline = matches!(display, Display::Inline | Display::InlineBlock);
+        let inline = display == Display::Inline;
         // Given both sizes and no alternative text, it is a replaced box of
         // that size; alternative text flows as text, as Chromium shows it in
         // standards mode.
