@@ -3213,9 +3213,19 @@ impl Builder<'_> {
             }
             // Its height is the least its rows give it: a cell fills the
             // rows it spans, as tall as the tallest cell of each.
-            if across != 0 && !taffy.size.height.is_auto() {
-                taffy.min_size.height =
-                    core::mem::replace(&mut taffy.size.height, taffy::Dimension::auto());
+            if across != 0 {
+                let least = match taffy.size.height.expand() {
+                    taffy::ExpandedDimension::Length(px) => Some(LengthPercentageAuto::length(px)),
+                    taffy::ExpandedDimension::Percent(part) => {
+                        Some(LengthPercentageAuto::percent(part))
+                    }
+                    taffy::ExpandedDimension::Calc(calc) => Some(LengthPercentageAuto::calc(calc)),
+                    _ => None,
+                };
+                if let Some(least) = least {
+                    taffy.min_size.height = least;
+                    taffy.size.height = taffy::Dimension::auto();
+                }
             }
             taffy.grid_row = Line {
                 start: GridPlacement::from_line_index(row),
