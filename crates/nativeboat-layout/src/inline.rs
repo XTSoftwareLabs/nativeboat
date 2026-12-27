@@ -177,7 +177,7 @@ pub struct InlineContent {
     /// The ellipsis of a line cut short, in the container's font, color and
     /// decorations, as Chromium styles it; without one, it takes the style
     /// of the text it follows.
-    pub mark: Option<Segment>,
+    pub mark: Option<Rc<Segment>>,
 }
 
 /// An atomic inline-level box in inline content.
@@ -304,7 +304,7 @@ pub struct Lines {
 impl InlineContent {
     /// The segment whose style the ellipsis after text of `segment` takes.
     pub(crate) fn mark_style(&self, segment: usize) -> &Segment {
-        self.mark.as_ref().unwrap_or(&self.segments[segment])
+        self.mark.as_deref().unwrap_or(&self.segments[segment])
     }
 
     /// Whether the content has no visible text: line boxes with nothing but

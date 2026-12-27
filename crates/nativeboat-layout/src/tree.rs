@@ -2473,7 +2473,7 @@ impl Builder<'_> {
         segments: Vec<Segment>,
         atoms: Vec<Atom>,
         style: &ComputedStyle,
-        mark: Option<&Segment>,
+        mark: Option<&Rc<Segment>>,
     ) -> Option<usize> {
         let children = atoms.iter().map(|atom| atom.node).collect();
         let content = InlineContent {
@@ -2582,7 +2582,7 @@ impl Builder<'_> {
         mode: Mode,
         style: &ComputedStyle,
         owner: Option<usize>,
-        mark: Option<&Segment>,
+        mark: Option<&Rc<Segment>>,
     ) -> Vec<usize> {
         let mut children = Vec::new();
         let mut run: Vec<Segment> = Vec::new();
@@ -3325,7 +3325,7 @@ impl Builder<'_> {
         // its own style.
         let mark = (style.text_overflow == nativeboat_css::types::TextOverflow::Ellipsis
             || style.line_clamp.0.is_some())
-        .then(|| self.segment("\u{2026}", style, node, node, lines, &mut false));
+        .then(|| Rc::new(self.segment("\u{2026}", style, node, node, lines, &mut false)));
         let mut all = self.group(items, mode, style, owner, mark.as_ref());
         all.extend(marker);
         if name == "button" && mode == Mode::Block {
