@@ -1638,6 +1638,38 @@ impl DocumentPage {
         "unplaced".into()
     }
 
+    /// Why a table row or row group has no client rect, for the page's
+    /// description: its cells' rects make it, as paint finds them.
+    fn table_part_rect_gap(rendered: &Rendered, dom: &nativeboat_dom::Dom, node: NodeId) -> String {
+        let presented = match rendered.styles.get(node) {
+            None => return "unstyled".into(),
+            Some(style) => style.display,
+        };
+        let cells: Vec<NodeId> =
+            dom.descendants(node)
+                .filter(|cell| {
+                    rendered.styles.get(*cell).is_some_and(|style| {
+                        style.display == nativeboat_css::types::Display::TableCell
+                    })
+                })
+                .collect();
+        if cells.is_empty() {
+            return alloc::format!("no-cells-{presented:?}");
+        }
+        let painted = cells
+            .iter()
+            .filter(|cell| rendered.scene.client_rect(**cell).is_some())
+            .count();
+        let boxed = cells
+            .iter()
+            .filter(|cell| rendered.layout.boxes.contains_key(*cell))
+            .count();
+        alloc::format!(
+            "{presented:?}-cells-{}-boxed-{boxed}-painted-{painted}",
+            cells.len()
+        )
+    }
+
     /// The document the page shows, once attached.
     /// The page for diagnosing rendering: each element with its border box
     /// and the computed styles that most affect what it shows, and each
@@ -1725,6 +1757,22 @@ impl DocumentPage {
                         let _ = fmt::Write::write_fmt(
                             &mut text,
                             format_args!(" norect:{}", Self::svg_rect_gap(&rendered, &dom, node)),
+                        );
+                    } else if styled.styles.get(node).is_some_and(|style| {
+                        matches!(
+                            style.display,
+                            nativeboat_css::types::Display::TableRow
+                                | nativeboat_css::types::Display::TableRowGroup
+                                | nativeboat_css::types::Display::TableHeaderGroup
+                                | nativeboat_css::types::Display::TableFooterGroup
+                        )
+                    }) {
+                        let _ = fmt::Write::write_fmt(
+                            &mut text,
+                            format_args!(
+                                " norect:{}",
+                                Self::table_part_rect_gap(&rendered, &dom, node)
+                            ),
                         );
                     }
                     if let Some(style) = styled.styles.get(node) {
