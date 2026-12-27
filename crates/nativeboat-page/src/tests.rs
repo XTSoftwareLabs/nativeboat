@@ -1425,7 +1425,7 @@ fn zoomed_elements_report_geometry_in_their_own_coordinates() {
     page.extend_stylesheets(vec![
         "body { margin: 0 } #plain { margin: 0 } #bar { height: 42px } \
          #counter { zoom: 1.2; height: 100%; width: 50%; display: flex } \
-         #item { display: block; width: 35px; height: 22px; margin-top: 7px; padding: 0 5px } \
+         #item { display: block; width: 35px; height: 20px; margin-top: 5px; padding: 0 5px } \
          #frame { zoom: 2; border: 0 }"
             .to_string(),
     ]);
@@ -1445,18 +1445,20 @@ fn zoomed_elements_report_geometry_in_their_own_coordinates() {
     // zoomed bar is as tall as its parent: 42 laid out, 35 its own.
     assert_eq!(bounds("bar"), Some((0.0, 0.0, 800.0, 42.0)));
     assert_eq!(bounds("counter"), Some((0.0, 0.0, 333.33, 35.0)));
-    assert_eq!(bounds("item"), Some((0.0, 7.0, 45.0, 22.0)));
+    // Boxes lay out in whole device pixels, so these sizes scale to whole
+    // pixels: 5 and 20 by 1.2 are 6 and 24.
+    assert_eq!(bounds("item"), Some((0.0, 5.0, 45.0, 20.0)));
     assert_eq!(
         page.client(id("item")),
         Some(Rect {
             x: 0.0,
             y: 0.0,
             width: 45.0,
-            height: 22.0
+            height: 20.0
         })
     );
     assert_eq!(page.computed_style_value(id("item"), "width"), "35px");
-    assert_eq!(page.computed_style_value(id("item"), "margin-top"), "7px");
+    assert_eq!(page.computed_style_value(id("item"), "margin-top"), "5px");
     assert_eq!(page.computed_style_value(id("counter"), "zoom"), "1.2");
     assert_eq!(bounds("plain").map(|bounds| bounds.1), Some(42.0));
     // Zoom multiplies a replaced element's natural size, so in its own
@@ -1469,7 +1471,7 @@ fn zoomed_elements_report_geometry_in_their_own_coordinates() {
     assert!(
         described
             .lines()
-            .any(|line| line.contains("id=\"item\"") && line.contains("> @0,7 45x22")),
+            .any(|line| line.contains("id=\"item\"") && line.contains("> @0,5 45x20")),
         "{described}"
     );
 }
