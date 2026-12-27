@@ -42,6 +42,9 @@ pub struct LayoutOptions<'a> {
     pub measurer: &'a dyn TextMeasurer,
     /// Returns the natural size of an image URL, if it is known.
     pub image_size: &'a dyn Fn(&str) -> Option<(f32, f32)>,
+    /// Whether the image at a URL failed to load, or its request was
+    /// cancelled: an `<img>` showing it is a broken image.
+    pub image_failed: &'a dyn Fn(&str) -> bool,
 }
 
 impl core::fmt::Debug for LayoutOptions<'_> {
@@ -2835,6 +2838,95 @@ impl Builder<'_> {
 
     /// The `alt` text of an image that did not load and has no size of its
     /// own.
+    /// An `<img>` whose picture failed to load, with its `alt` attribute.
+    fn broken_image(&self, element: NodeId) -> Option<Option<String>> {
+        if self.dom.local_name(element) != Some("img") {
+            return None;
+        }
+        let src = self.dom.get_attribute(element, "src")?;
+        (self.options.image_failed)(src)
+            .then(|| self.dom.get_attribute(element, "alt").map(str::to_owned))
+    }
+
+    /// A broken image as Chromium lays it out: with an empty `alt` it shows
+    /// nothing; otherwise its 16 by 16 icon, then its alternative text. It
+    /// is a box sized by that content, as an inline box is, unless it is
+    /// not inline or both its width and height are given, which size it.
+    fn broken_image_box(
+        &mut self,
+        node: NodeId,
+        style: &ComputedStyle,
+        display: Display,
+        alt: Option<String>,
+        outer_lines: Lines,
+    ) -> usize {
+        let attribute = |name: &str| {
+            self.dom
+                .get_attribute(node, name)
+                .and_then(|value| value.trim().trim_end_matches("px").parse::<f32>().ok())
+        };
+        let (width, height) = (attribute("width"), attribute("height"));
+        let width_given = style.width != nativeboat_css::types::Size::Auto || width.is_some();
+        let height_given = style.height != nativeboat_css::types::Size::Auto || height.is_some();
+        let collapsed = alt.as_deref() == Some("");
+        let sized = !collapsed && (display != Display::Inline || (width_given && height_given));
+        let mut taffy = convert(style, Mode::Flex, &mut self.calcs);
+        taffy.display = TaffyDisplay::Flex;
+        taffy.flex_direction = taffy::FlexDirection::Row;
+        taffy.align_items = Some(AlignItems::CENTER);
+        taffy.aspect_ratio = None;
+        if sized {
+            // The attributes size it where its style does not.
+            let zoom = style.effective_zoom;
+            if style.width == nativeboat_css::types::Size::Auto
+                && let Some(width) = width
+            {
+                taffy.size.width = taffy::Dimension::length(width * zoom);
+            }
+            if style.height == nativeboat_css::types::Size::Auto
+                && let Some(height) = height
+            {
+                taffy.size.height = taffy::Dimension::length(height * zoom);
+            }
+        } else {
+            taffy.size = Style::DEFAULT.size;
+            taffy.min_size = Style::DEFAULT.min_size;
+            taffy.max_size = Style::DEFAULT.max_size;
+        }
+        let index = self.add(Some(node), Kind::Container(Mode::Flex), taffy);
+        if collapsed {
+            return index;
+        }
+        let icon = self.add(
+            None,
+            Kind::Leaf {
+                width: 16.0,
+                height: 16.0,
+                ratio: None,
+                compressible: false,
+            },
+            Style {
+                flex_shrink: 0.0,
+                ..Style::DEFAULT
+            },
+        );
+        self.nodes[index].children.push(icon);
+        if let Some(alt) = alt.filter(|alt| !alt.trim().is_empty()) {
+            let mut after_space = true;
+            let segment = self.segment(
+                &alt,
+                style,
+                node,
+                node,
+                self.decorate(outer_lines, style),
+                &mut after_space,
+            );
+            let text = self.inline_leaf(vec![segment], style);
+            self.nodes[index].children.extend(text);
+        }
+        index
+    }
+
     fn alternative(&self, element: NodeId) -> Option<String> {
         if self.dom.local_name(element) != Some("img")
             || self.dom.get_attribute(element, "width").is_some()
@@ -3053,6 +3145,9 @@ impl Builder<'_> {
                 self.deferred.retain(|(target, _)| *target != index);
             }
             return index;
+        }
+        if let Some(alt) = self.broken_image(node) {
+            return self.broken_image_box(node, style, display, alt, outer_lines);
         }
         if let Some(alt) = self.alternative(node) {
             // A broken image shows its alternative text, as browsers do.

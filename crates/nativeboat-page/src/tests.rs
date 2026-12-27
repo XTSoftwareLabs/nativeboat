@@ -668,6 +668,26 @@ fn descriptions_tell_the_containing_blocks_of_out_of_flow_boxes() {
 }
 
 #[test]
+fn images_that_fail_to_load_lay_out_broken() {
+    // A local picture that does not load is broken at once; a network one
+    // waits for its download, which may fail or be cancelled, as VS Code's
+    // main process cancels remote SVG images.
+    let (page, dom) = page(
+        "<img id=local src=missing.png width=300>\
+         <img id=remote src='https://host/badge.svg' width=300>",
+    );
+    page.extend_stylesheets(vec!["body { margin: 0 }".to_string()]);
+    let id = |name: &str| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let size = |name: &str| page.rect(id(name)).map(|rect| (rect.width, rect.height));
+    assert_eq!(size("local"), Some((16.0, 16.0)));
+    assert_eq!(size("remote"), Some((300.0, 0.0)));
+    nativeboat_native::web::Page::image_failed(&page, "https://host/badge.svg");
+    // Learning it again changes nothing.
+    nativeboat_native::web::Page::image_failed(&page, "https://host/badge.svg");
+    assert_eq!(size("remote"), Some((16.0, 16.0)));
+}
+
+#[test]
 fn style_queries_skip_layout_and_new_style_elements_parse_alone() {
     let (page, dom) = page("<head><style>p { color: red }</style></head><p id='p'>text</p>");
     page.extend_stylesheets(vec!["body { margin: 0 }".to_string()]);

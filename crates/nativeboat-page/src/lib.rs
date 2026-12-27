@@ -251,6 +251,9 @@ pub struct DocumentPage {
     indexed: RefCell<Option<IndexedSheets>>,
     /// URLs whose images did not load, so layout does not try again.
     missing: RefCell<alloc::collections::BTreeSet<String>>,
+    /// URLs whose images failed to load or were cancelled, which `<img>`
+    /// elements show broken.
+    failed: RefCell<alloc::collections::BTreeSet<String>>,
     /// Network images layout asked for, which the page downloads.
     wanted: RefCell<Vec<String>>,
     /// The `@font-face` sources loaded or tried: family, weight, style and
@@ -369,6 +372,7 @@ impl DocumentPage {
             parsed: RefCell::new(None),
             indexed: RefCell::new(None),
             missing: RefCell::new(alloc::collections::BTreeSet::new()),
+            failed: RefCell::new(alloc::collections::BTreeSet::new()),
             wanted: RefCell::new(Vec::new()),
             fonts: RefCell::new(alloc::collections::BTreeSet::new()),
             font_data: RefCell::new(BTreeMap::new()),
@@ -732,6 +736,7 @@ impl DocumentPage {
     /// Lays out again what a newly added image sizes.
     fn image_added(&self, url: &str) {
         self.missing.borrow_mut().remove(url);
+        self.failed.borrow_mut().remove(url);
         // Boxes the image sizes are laid out again: the layout cache does
         // not know image sizes.
         *self.layout_cache.borrow_mut() = LayoutCache::default();
@@ -764,6 +769,7 @@ impl DocumentPage {
             .and_then(|bytes| nativeboat_win32::add_image(url, &bytes));
         if loaded.is_none() {
             self.missing.borrow_mut().insert(url.into());
+            self.failed.borrow_mut().insert(url.into());
         }
         loaded
     }
@@ -1381,6 +1387,7 @@ impl DocumentPage {
         let parsed = self.parsed.borrow();
         let layout = {
             let image_size = |url: &str| self.image_size_of(url);
+            let image_failed = |url: &str| self.failed.borrow().contains(url);
             let started = nativeboat_native::platform::now();
             let mut cache = self.layout_cache.borrow_mut();
             let layout = layout_cached(
@@ -1390,6 +1397,7 @@ impl DocumentPage {
                     viewport,
                     measurer: self.measurer.as_ref(),
                     image_size: &image_size,
+                    image_failed: &image_failed,
                 },
                 &mut cache,
             );
@@ -2404,6 +2412,16 @@ impl Page for DocumentPage {
         }
         self.image_added(url);
         true
+    }
+    fn image_failed(&self, url: &str) {
+        if !self.failed.borrow_mut().insert(url.into()) {
+            return;
+        }
+        // Its `<img>` elements lay out as broken images now.
+        *self.layout_cache.borrow_mut() = LayoutCache::default();
+        if let Some(document) = self.document.borrow().clone() {
+            document.borrow_mut().resource_loaded();
+        }
     }
     fn media_source(&self, url: &str) -> Option<MediaSource> {
         if assets::is_network(url) {
