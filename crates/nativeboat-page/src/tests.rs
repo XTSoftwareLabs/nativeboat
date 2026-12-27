@@ -134,6 +134,17 @@ fn table_rows_built_after_layout_have_client_rects() {
             .all(|line| line.contains(" @")),
         "{described}"
     );
+    // A row group without cells has no rect, and its description says so.
+    let empty = element("tbody");
+    dom.borrow_mut().append_child(table, empty).unwrap();
+    assert_eq!(page.rect(empty), None);
+    let described = page.describe();
+    assert!(
+        described
+            .lines()
+            .any(|line| line.trim_start().starts_with("<tbody> norect:no-cells")),
+        "{described}"
+    );
 }
 
 #[test]

@@ -1647,6 +1647,7 @@ impl DocumentPage {
         };
         let cells: Vec<NodeId> =
             dom.descendants(node)
+                .into_iter()
                 .filter(|cell| {
                     rendered.styles.get(*cell).is_some_and(|style| {
                         style.display == nativeboat_css::types::Display::TableCell
