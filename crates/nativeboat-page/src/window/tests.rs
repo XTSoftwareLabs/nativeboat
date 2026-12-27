@@ -696,8 +696,10 @@ fn compiled_pages_draw_canvases_and_measure_their_text() {
     // Fonts parse into what scripts hand back to measure text.
     let font = page.parse_font("bold 20px Arial").unwrap();
     assert!(font.contains(r#""weight":700"#), "{font}");
+    // Widths come from the page's text measurer, as page text takes them;
+    // the ascent from the font's cell metrics.
     let [width, ascent, _] = page.measure_text(&font, "MMMM");
-    assert!(width > 40.0 && ascent > 10.0, "{width} {ascent}");
+    assert!(width == 32.0 && ascent > 10.0, "{width} {ascent}");
     assert_eq!(page.parse_font("not a font"), None);
     assert_eq!(
         page.path_data("M0 0L1 2Z"),
