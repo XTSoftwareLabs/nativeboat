@@ -2889,9 +2889,10 @@ impl Builder<'_> {
                 taffy.size.height = taffy::Dimension::length(height * zoom);
             }
         } else {
-            taffy.size = Style::DEFAULT.size;
-            taffy.min_size = Style::DEFAULT.min_size;
-            taffy.max_size = Style::DEFAULT.max_size;
+            let auto: Style = Style::DEFAULT;
+            taffy.size = auto.size;
+            taffy.min_size = auto.min_size;
+            taffy.max_size = auto.max_size;
         }
         let index = self.add(Some(node), Kind::Container(Mode::Flex), taffy);
         if collapsed {
