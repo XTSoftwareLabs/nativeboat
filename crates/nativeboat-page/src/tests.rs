@@ -1413,3 +1413,37 @@ fn class_changes_reach_the_next_size_read() {
         .unwrap();
     assert_eq!(width(), room);
 }
+
+#[test]
+fn positioned_pseudo_elements_report_widths_from_variables() {
+    // VS Code's connected editor tab: an absolutely positioned `::after`
+    // past its fill's right edge, sized by a radius variable with a
+    // fallback plus the stroke thickness; it reveals the tab by that width.
+    let css = "body { margin: 0 } \
+               :root { --radius-medium: 6px; --radius-small: 4px; --stroke: 1px } \
+               #strip { --tab-radius: var(--radius-medium, var(--radius-small)); \
+               --shoulder: calc(var(--tab-radius) + var(--stroke)); display: flex; width: 402px; overflow: hidden } \
+               .tab { position: relative; flex: none; width: 130px; height: 31px } \
+               .fill { position: absolute; inset: 0 } \
+               .tab.active > .fill::after { content: ''; position: absolute; bottom: 0; left: 100%; \
+               width: var(--shoulder); height: var(--shoulder); box-sizing: border-box; \
+               border-left: var(--stroke) solid red; border-bottom: var(--stroke) solid red; \
+               border-bottom-left-radius: var(--shoulder); clip-path: inset(0); pointer-events: none; \
+               box-shadow: calc(var(--shoulder) / -2) calc(var(--shoulder) / 2) 0 calc(var(--shoulder) / 2) blue }";
+    let (page, dom) = page(&alloc::format!(
+        "<style>{css}</style><div id='strip'><div class='tab'><div class='fill'></div></div>\
+         <div class='tab active'><div class='fill' id='fill'></div></div></div>"
+    ));
+    let fill = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "fill")
+        .unwrap();
+    assert_eq!(
+        page.computed_pseudo_style_value(fill, "::after", "width"),
+        "7px"
+    );
+    assert_eq!(
+        page.computed_pseudo_style_value(fill, "::after", "height"),
+        "7px"
+    );
+}
