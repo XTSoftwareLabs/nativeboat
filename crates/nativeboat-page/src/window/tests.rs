@@ -345,6 +345,35 @@ fn rendering_tells_pages_their_viewport_changed() {
     assert!(!fixture.take().iter().any(|call| call == "resize"));
 }
 
+/// A zoom changes the window's scale and reports its new size before the
+/// rendering that took it goes on: the page's `resize` already sees the
+/// new device pixel ratio, which its resolution queries change with.
+#[test]
+fn a_resize_sees_the_scale_the_window_has_then() {
+    let fixture = Fixture::new();
+    let page = fixture.window.page().clone();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let record = seen.clone();
+    let resize = fixture.realm.function("resize", 0, false, move |_, _, _| {
+        record.borrow_mut().push(page.device_pixel_ratio());
+        Ok(Value::Undefined)
+    });
+    let web = fixture.realm.object();
+    web.define(Key::name("resize"), Property::data(Value::Object(resize)));
+    fixture
+        .host
+        .define(Key::name("web"), Property::data(Value::Object(web)));
+    let before = nativeboat_win32::scale(fixture.window.window);
+    nativeboat_win32::set_zoom(fixture.window.window, 1.5);
+    let zoomed = nativeboat_win32::scale(fixture.window.window);
+    assert_ne!(zoomed, before);
+    assert!(!fixture.window.handle(&Event::Resized {
+        width: 200.0,
+        height: 100.0,
+    }));
+    assert_eq!(*seen.borrow(), [zoomed]);
+}
+
 #[test]
 fn rendering_applies_only_changed_scenes() {
     let fixture = Fixture::new();
