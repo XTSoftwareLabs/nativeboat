@@ -85,6 +85,63 @@ fn absolute_boxes_in_transformed_boxes_report_rects_in_their_corner() {
 }
 
 #[test]
+fn rows_of_a_token_inspector_table_have_client_rects() {
+    // VS Code's token inspector, with its style: a widget in an editor's
+    // overflowing widgets, then a table of key and value cells built by
+    // script.
+    let (page, dom) = page(
+        "<div class=editor style='position: relative; overflow: visible'>\
+         <div class=guard style='position: absolute; overflow: hidden; contain: strict; width: 300px; height: 200px'></div>\
+         <div class=overflowing style='position: absolute; top: 0; left: 0'>\
+         <div id=widget style='position: absolute; z-index: 50; padding: 10px; top: 40px; left: 60px; max-width: 500px'>\
+         <h2>Text</h2><hr></div></div></div>",
+    );
+    page.extend_stylesheets(vec![
+        "body { margin: 0 } table { width: 100% } \
+         .key { width: 1px; min-width: 150px; padding-right: 10px; white-space: nowrap; vertical-align: top } \
+         .value { font-family: monospace; word-break: break-word }"
+            .to_string(),
+    ]);
+    let id = |name: &str| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let widget = id("widget");
+    assert!(page.rect(widget).is_some());
+    let element = |name: &str| dom.borrow_mut().create_element(name).unwrap();
+    let table = element("table");
+    dom.borrow_mut()
+        .set_attribute(table, "class", "tiw-metadata-table")
+        .unwrap();
+    let group = element("tbody");
+    let mut rows = Vec::new();
+    for (key, value) in [("language", "markdown"), ("standard token type", "Other")] {
+        let row = element("tr");
+        for (class, text) in [("key", key), ("value", value)] {
+            let cell = element("td");
+            dom.borrow_mut()
+                .set_attribute(cell, "class", class)
+                .unwrap();
+            let content = dom.borrow_mut().create_text(text);
+            dom.borrow_mut().append_child(cell, content).unwrap();
+            dom.borrow_mut().append_child(row, cell).unwrap();
+        }
+        dom.borrow_mut().append_child(group, row).unwrap();
+        rows.push(row);
+    }
+    dom.borrow_mut().append_child(table, group).unwrap();
+    dom.borrow_mut().append_child(widget, table).unwrap();
+    for row in rows {
+        let cell = dom.borrow().first_child(row).unwrap();
+        let cell = page.rect(cell).unwrap();
+        assert_eq!(
+            page.rect(row).map(|row| (row.x, row.y, row.height)),
+            Some((cell.x, cell.y, cell.height)),
+            "{}",
+            page.describe()
+        );
+    }
+    assert!(page.rect(group).is_some());
+}
+
+#[test]
 fn table_rows_built_after_layout_have_client_rects() {
     // VS Code's token inspector builds its table of rows in a widget laid
     // out already; the rows and their group span their cells, as
