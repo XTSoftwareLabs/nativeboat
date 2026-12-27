@@ -1925,6 +1925,34 @@ fn transformed_boxes_contain_absolute_and_fixed_boxes() {
     assert_eq!((b.x, b.y), (queried.x + 1.0, queried.y + 2.0));
 }
 
+#[test]
+fn flex_boxes_with_a_transform_contain_their_absolute_boxes() {
+    // VS Code's dialog box is a reversed flex column, centred in a fixed
+    // flex overlay and translated by nothing: its toolbar row sits in its
+    // top right corner.
+    let css = "body{margin:0} \
+               #block{position:fixed;left:0;top:0;width:100%;height:100%;display:flex;\
+               justify-content:center;align-items:center} \
+               #box{display:flex;flex-direction:column-reverse;width:min-content;min-width:200px;\
+               padding:8px;transform:translate3d(0px,0px,0px)} \
+               #message{height:40px} \
+               #toolbar{position:absolute;top:8px;right:8px;height:20px} \
+               #action{width:22px;height:20px}";
+    let (dom, result) = lay_out(
+        "<div id=block><div id=shadow><div id=box><div id=message></div>\
+         <div id=toolbar><div id=action></div></div></div></div></div>",
+        css,
+    );
+    let r#box = rect(&dom, &result, "box");
+    assert_eq!((r#box.width, r#box.height), (216.0, 56.0));
+    assert_eq!((r#box.x, r#box.y), (92.0, 122.0));
+    let toolbar = rect(&dom, &result, "toolbar");
+    assert_eq!(
+        (toolbar.x, toolbar.y, toolbar.width),
+        (r#box.x + 216.0 - 8.0 - 22.0, r#box.y + 8.0, 22.0)
+    );
+}
+
 fn styles_of(dom: &Dom, css: &str) -> Styles {
     let (author, _) = parse_stylesheet(css);
     let sheets = [
