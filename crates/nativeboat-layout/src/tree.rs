@@ -260,6 +260,9 @@ pub struct LayoutResult {
     /// How scrollbars no author CSS styles look, and the size of the
     /// device pixels they fit (`0` when it is not known).
     pub scrollbars: (nativeboat_ir::scrollbar::Look, f32),
+    /// The containing blocks of absolutely positioned and fixed elements:
+    /// the element whose box places them, or `None` for the viewport's.
+    pub containers: HashMap<NodeId, Option<NodeId>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1396,6 +1399,9 @@ struct Builder<'a> {
     calcs: CalcStore,
     nodes: Vec<Node>,
     deferred: Vec<(usize, usize)>,
+    /// Every out-of-flow element's box and its containing block's, as
+    /// `deferred` held them.
+    containers: Vec<(usize, usize)>,
     /// Absolutely positioned boxes and the positioned inline element they
     /// are placed against, instead of their containing block's box.
     anchored: HashMap<usize, NodeId>,
@@ -2346,6 +2352,7 @@ impl Builder<'_> {
                 self.anchored.insert(child, anchor);
             }
             self.deferred.push((target, child));
+            self.containers.push((target, child));
             items.push(Item::Absolute(child));
             return;
         }
@@ -4505,6 +4512,7 @@ fn layout_pass(
         // About as many boxes as last time: growing moves every box.
         nodes: Vec::with_capacity(cache.nodes.len() + cache.nodes.len() / 8),
         deferred: Vec::new(),
+        containers: Vec::new(),
         cells: HashMap::new(),
         anonymous_cells: HashSet::new(),
         generated: HashMap::new(),
@@ -4597,6 +4605,11 @@ fn layout_pass(
     let mut result = LayoutResult {
         images: core::mem::take(&mut builder.images),
         scrollbars,
+        containers: builder
+            .containers
+            .iter()
+            .filter_map(|&(target, child)| Some((tree.nodes[child].dom?, tree.nodes[target].dom)))
+            .collect(),
         ..LayoutResult::default()
     };
     collect_results(

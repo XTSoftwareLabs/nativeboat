@@ -578,6 +578,34 @@ fn uncommon_queries_and_scroll_positions_follow_the_document() {
 }
 
 #[test]
+fn descriptions_tell_the_containing_blocks_of_out_of_flow_boxes() {
+    // Which box placed an absolutely positioned one, for finding why it
+    // sits where it does in an application's page.
+    let (page, _) = page(
+        "<style>body { margin: 0 } .dialog, .plain { transform: translateX(0) } \
+         .row, #bare, #fixed, #unclassed { position: absolute; top: 0; width: 4px; height: 4px } \
+         #fixed { position: fixed }</style>\
+         <div class='dialog box'><div class=row id=row></div></div>\
+         <div><div id=bare></div></div><div id=fixed></div>\
+         <section><div class=plain><div id=plain></div></div></section>\
+         <p style='position: relative'><span id=unclassed></span></p>",
+    );
+    let described = page.describe();
+    let line = |id: &str| {
+        described
+            .lines()
+            .find(|line| line.contains(&alloc::format!("id=\"{id}\"")))
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(line("row").ends_with(" in:div.dialog.box"), "{described}");
+    assert!(line("bare").ends_with(" in:viewport"), "{described}");
+    assert!(line("fixed").ends_with(" in:viewport"), "{described}");
+    assert!(line("unclassed").ends_with(" in:p"), "{described}");
+    assert!(!line("plain").contains(" in:"), "{described}");
+}
+
+#[test]
 fn style_queries_skip_layout_and_new_style_elements_parse_alone() {
     let (page, dom) = page("<head><style>p { color: red }</style></head><p id='p'>text</p>");
     page.extend_stylesheets(vec!["body { margin: 0 }".to_string()]);
