@@ -610,6 +610,68 @@ fn style_queries_skip_layout_and_new_style_elements_parse_alone() {
 }
 
 #[test]
+fn zoomed_elements_report_geometry_in_their_own_coordinates() {
+    // VS Code counter-zooms its title bar in a zoomed window: the bar's
+    // content lays out larger, and scripts measure it unzoomed.
+    let (page, dom) = page(
+        "<div id=bar><div id=counter><span id=item>File</span></div></div><p id=plain>x</p>\
+         <iframe id=frame></iframe>",
+    );
+    page.extend_stylesheets(vec![
+        "body { margin: 0 } #plain { margin: 0 } #bar { height: 42px } \
+         #counter { zoom: 1.2; height: 100%; width: 50%; display: flex } \
+         #item { display: block; width: 35px; height: 20px; margin-top: 5px; padding: 0 5px } \
+         #frame { zoom: 2; border: 0 }"
+            .to_string(),
+    ]);
+    let id = |name: &str| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let bounds = |name: &str| {
+        page.rect(id(name)).map(|rect| {
+            let round = |value: f32| (value * 100.0).round() / 100.0;
+            (
+                round(rect.x),
+                round(rect.y),
+                round(rect.width),
+                round(rect.height),
+            )
+        })
+    };
+    // Percentages take the parent's size as laid out, so the counter
+    // zoomed bar is as tall as its parent: 42 laid out, 35 its own.
+    assert_eq!(bounds("bar"), Some((0.0, 0.0, 800.0, 42.0)));
+    assert_eq!(bounds("counter"), Some((0.0, 0.0, 333.33, 35.0)));
+    // Boxes lay out in whole device pixels, so these sizes scale to whole
+    // pixels: 5 and 20 by 1.2 are 6 and 24.
+    assert_eq!(bounds("item"), Some((0.0, 5.0, 45.0, 20.0)));
+    assert_eq!(
+        page.client(id("item")),
+        Some(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 45.0,
+            height: 20.0
+        })
+    );
+    assert_eq!(page.computed_style_value(id("item"), "width"), "35px");
+    assert_eq!(page.computed_style_value(id("item"), "margin-top"), "5px");
+    assert_eq!(page.computed_style_value(id("counter"), "zoom"), "1.2");
+    assert_eq!(bounds("plain").map(|bounds| bounds.1), Some(42.0));
+    // Zoom multiplies a replaced element's natural size, so in its own
+    // coordinates a frame keeps its 300 by 150.
+    assert_eq!(
+        bounds("frame").map(|bounds| (bounds.2, bounds.3)),
+        Some((300.0, 150.0))
+    );
+    let described = page.describe();
+    assert!(
+        described
+            .lines()
+            .any(|line| line.contains("id=\"item\"") && line.contains("> @0,5 45x20")),
+        "{described}"
+    );
+}
+
+#[test]
 fn printing_lays_out_print_styles_between_margins_and_breaks_between_lines() {
     let lines: String = (0..10)
         .map(|index| alloc::format!("<p>line {index}</p>"))

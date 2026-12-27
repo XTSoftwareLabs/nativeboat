@@ -455,19 +455,33 @@ pub fn opacity(values: &[ComponentValue], context: &Context) -> Option<f32> {
     Some(value.clamp(0.0, 1.0))
 }
 
+/// `zoom`: a number or a percentage, where zero is one, as Chromium keeps
+/// it for compatibility, as is `normal`.
+pub fn zoom(values: &[ComponentValue], context: &Context) -> Option<f32> {
+    let value = single(values)?;
+    let zoom = match value {
+        ComponentValue::Token(Token::Percentage(percent)) => *percent as f32 / 100.0,
+        other if other.is_ident("normal") => 1.0,
+        other => number(other, &context.length)?,
+    };
+    (zoom >= 0.0).then_some(if zoom == 0.0 { 1.0 } else { zoom })
+}
+
 /// `font-size`; relative units resolve against the parent's font size.
+/// Keywords take the element's zoom, as lengths do.
 pub fn font_size(values: &[ComponentValue], context: &Context) -> Option<Px> {
     let value = single(values)?;
     let parent = context.parent_font_size;
+    let zoom = context.length.zoom;
     let size = match value.ident().as_deref() {
-        Some("xx-small") => 9.0,
-        Some("x-small") => 10.0,
-        Some("small") => 13.0,
-        Some("medium") => 16.0,
-        Some("large") => 18.0,
-        Some("x-large") => 24.0,
-        Some("xx-large") => 32.0,
-        Some("xxx-large") => 48.0,
+        Some("xx-small") => 9.0 * zoom,
+        Some("x-small") => 10.0 * zoom,
+        Some("small") => 13.0 * zoom,
+        Some("medium") => 16.0 * zoom,
+        Some("large") => 18.0 * zoom,
+        Some("x-large") => 24.0 * zoom,
+        Some("xx-large") => 32.0 * zoom,
+        Some("xxx-large") => 48.0 * zoom,
         Some("smaller") => parent / 1.2,
         Some("larger") => parent * 1.2,
         Some(_) => return None,

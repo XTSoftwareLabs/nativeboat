@@ -285,6 +285,12 @@ pub struct ComputedStyle {
     pub mask_position: BackgroundPosition,
     /// `opacity`
     pub opacity: f32,
+    /// `zoom`
+    pub zoom: f32,
+    /// The product of the element's `zoom` and its ancestors': what its
+    /// lengths are multiplied by, and what `getComputedStyle` and element
+    /// geometry divide them by again.
+    pub effective_zoom: f32,
     /// `visibility`
     pub visibility: Visibility,
     /// `overflow-x`
@@ -517,6 +523,7 @@ impl ComputedStyle {
         self.display == other.display
             && self.box_orient == other.box_orient
             && self.query_size == other.query_size
+            && self.effective_zoom == other.effective_zoom
             && (Rc::ptr_eq(&self.custom, &other.custom) || self.custom == other.custom)
             && PropertyId::ALL
                 .iter()
@@ -601,6 +608,8 @@ impl Default for ComputedStyle {
                 y: LengthPercentage::Percent(0.0),
             },
             opacity: 1.0,
+            zoom: 1.0,
+            effective_zoom: 1.0,
             visibility: Visibility::Visible,
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
@@ -797,6 +806,7 @@ longhands! {
     MaskSize => "mask-size", false, parsers::background_size, mask_size;
     MaskPosition => "mask-position", false, parsers::background_position, mask_position;
     Opacity => "opacity", false, parsers::opacity, opacity;
+    Zoom => "zoom", false, parsers::zoom, zoom;
     Visibility => "visibility", true, parsers::keyword::<Visibility>, visibility;
     OverflowX => "overflow-x", false, parsers::keyword::<Overflow>, overflow_x;
     OverflowY => "overflow-y", false, parsers::keyword::<Overflow>, overflow_y;
@@ -1002,6 +1012,7 @@ impl ComputedStyle {
                 viewport_width: environment.media.width as f32,
                 viewport_height: environment.media.height as f32,
                 container: parent.query_size,
+                zoom: parent.effective_zoom,
             },
             parent_font_size: parent.font_size.0,
             parent_font_weight: parent.font_weight.0,
@@ -1009,6 +1020,18 @@ impl ComputedStyle {
             system: &environment.system,
         };
         let get = |id: PropertyId| specified.values.get(&id);
+        // Zoom comes first: the element's lengths take it, and what it
+        // inherits, which carries its parent's zoom, takes its own.
+        if let Some(value) = get(PropertyId::Zoom) {
+            style.set(PropertyId::Zoom, value, &parent, &initial, &context);
+        }
+        style.effective_zoom = parent.effective_zoom * style.zoom;
+        context.length.zoom = style.effective_zoom;
+        if style.zoom != 1.0 {
+            style.rezoom_inherited(style.zoom);
+            context.length.font_size = style.font_size.0;
+            context.parent_font_size = style.font_size.0;
+        }
         if let Some(value) = get(PropertyId::FontSize) {
             style.set(PropertyId::FontSize, value, &parent, &initial, &context);
         }
@@ -1023,7 +1046,10 @@ impl ComputedStyle {
             if matches!(value, Specified::Inherit) && !id.inherited() {
                 style.inherits_explicitly = true;
             }
-            if !matches!(id, PropertyId::FontSize | PropertyId::Color) {
+            if !matches!(
+                id,
+                PropertyId::FontSize | PropertyId::Color | PropertyId::Zoom
+            ) {
                 style.set(*id, value, &parent, &initial, &context);
             }
         }
@@ -1166,6 +1192,7 @@ impl ComputedStyle {
                 viewport_width: environment.media.width as f32,
                 viewport_height: environment.media.height as f32,
                 container: self.query_size,
+                zoom: self.effective_zoom,
             },
             parent_font_size: self.font_size.0,
             parent_font_weight: self.font_weight.0,
@@ -1178,6 +1205,18 @@ impl ComputedStyle {
         }
         style.snap_to_device_pixels(environment.media.resolution as f32);
         style
+    }
+
+    /// Scales the inherited lengths, which carry the parent's zoom, by the
+    /// element's own.
+    fn rezoom_inherited(&mut self, factor: f32) {
+        self.font_size.0 *= factor;
+        if let LineHeight::Px(height) = &mut self.line_height {
+            *height *= factor;
+        }
+        self.letter_spacing.0 *= factor;
+        self.border_spacing.horizontal.0 *= factor;
+        self.border_spacing.vertical.0 *= factor;
     }
 
     /// Chromium keeps border and outline widths, the outline offset and
@@ -1264,8 +1303,8 @@ impl ComputedStyle {
         if let Some(id) = PropertyId::from_name(name).or_else(|| crate::shorthand::alias(name)) {
             return Some(self.resolved_value_of(id, used));
         }
-        let four = |ids: [PropertyId; 4]| sides(ids.map(|id| self.resolved_value_of(id, used)));
-        Some(match name {
+        let four = |ids: [PropertyId; 4]| sides(ids.map(|id| self.zoomed_value_of(id, used)));
+        let value = match name {
             "margin" => four([
                 PropertyId::MarginTop,
                 PropertyId::MarginRight,
@@ -1342,9 +1381,6 @@ impl ComputedStyle {
                 self.flex_wrap.to_css()
             ),
             "text-decoration" => self.text_decoration_line.to_css(),
-            // Layout does not scale boxes by `zoom`, so their zoom is 1;
-            // pages multiply the zoom of an element's ancestors.
-            "zoom" => "1".into(),
             "white-space" => self.white_space.to_css(),
             // Chromium leaves out what is initial.
             "text-wrap" => match (self.white_space.wrap, self.text_wrap_style) {
@@ -1356,14 +1392,58 @@ impl ComputedStyle {
             | "inset-block" | "inset-inline" => {
                 let start = self.resolved_value(&format!("{name}-start"), used)?;
                 let end = self.resolved_value(&format!("{name}-end"), used)?;
-                if start == end {
+                return Some(if start == end {
                     start
                 } else {
                     format!("{start} {end}")
-                }
+                });
             }
             _ => return None,
-        })
+        };
+        Some(self.unzoomed(value))
+    }
+
+    /// A serialized value with its pixel lengths divided by the element's
+    /// effective zoom, as CSS Viewport has computed style report them.
+    fn unzoomed(&self, value: String) -> String {
+        if self.effective_zoom == 1.0 || !value.contains("px") {
+            return value;
+        }
+        let bytes = value.as_bytes();
+        let mut out = String::with_capacity(value.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            // A number starts after a separator, not inside a name.
+            let after_name = index > 0
+                && (bytes[index - 1].is_ascii_alphanumeric()
+                    || matches!(bytes[index - 1], b'_' | b'#' | b'-'));
+            let starts = byte.is_ascii_digit()
+                || ((byte == b'-' || byte == b'.')
+                    && bytes.get(index + 1).is_some_and(u8::is_ascii_digit));
+            if !starts || after_name {
+                let next = index + value[index..].chars().next().map_or(1, char::len_utf8);
+                out.push_str(&value[index..next]);
+                index = next;
+                continue;
+            }
+            let mut end = index + 1;
+            while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'.') {
+                end += 1;
+            }
+            let unit_ends = bytes[end..].starts_with(b"px")
+                && !bytes
+                    .get(end + 2)
+                    .is_some_and(|next| next.is_ascii_alphanumeric() || *next == b'-');
+            match value[index..end].parse::<f32>() {
+                Ok(number) if unit_ends => {
+                    out.push_str(&crate::values::format_float(number / self.effective_zoom));
+                }
+                _ => out.push_str(&value[index..end]),
+            }
+            index = end;
+        }
+        out
     }
 
     /// Whether a property's resolved value can depend on layout, which
@@ -1376,8 +1456,14 @@ impl ComputedStyle {
 
     /// One longhand's resolved value. Line heights are in pixels; for a box
     /// layout placed (`used`), so are `width` and `height` when they apply,
-    /// and margins and paddings that are not fixed lengths.
+    /// and margins and paddings that are not fixed lengths. Lengths are
+    /// unzoomed.
     pub fn resolved_value_of(&self, id: PropertyId, used: Option<&UsedBox>) -> String {
+        self.unzoomed(self.zoomed_value_of(id, used))
+    }
+
+    /// One longhand's resolved value with the lengths layout uses.
+    fn zoomed_value_of(&self, id: PropertyId, used: Option<&UsedBox>) -> String {
         if id == PropertyId::LineHeight && self.line_height != LineHeight::Normal {
             return Px(self.used_line_height()).to_css();
         }

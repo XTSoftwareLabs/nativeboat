@@ -3066,6 +3066,9 @@ impl Builder<'_> {
         }
         if matches!(name, "img" | "svg" | "canvas" | "video" | "iframe") {
             let (width, height, ratio) = self.image_size(node);
+            // Zoom multiplies natural sizes, as it does lengths.
+            let zoom = style.effective_zoom;
+            let (width, height) = (width * zoom, height * zoom);
             let mut taffy = convert(style, Mode::Block, &mut self.calcs);
             taffy.item_is_replaced = true;
             let index = self.add(

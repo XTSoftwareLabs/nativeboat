@@ -65,6 +65,7 @@ fn absolute_and_relative_units() {
         viewport_width: 1000.0,
         viewport_height: 500.0,
         container: None,
+        zoom: 1.0,
     };
     let cases = [
         ("px", 1.0),

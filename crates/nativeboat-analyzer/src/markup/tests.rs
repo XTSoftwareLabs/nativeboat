@@ -174,7 +174,6 @@ fn stylesheets() {
             ("css:variables".to_owned(), 1),
             ("css:flexbox".to_owned(), 2),
             ("css:transform".to_owned(), 2),
-            ("css:property:zoom".to_owned(), 2),
             ("css:appearance".to_owned(), 2),
             ("css:selector:state".to_owned(), 3),
             ("css:filter".to_owned(), 3),
@@ -192,7 +191,8 @@ fn stylesheets() {
     assert!(known_property("margin-inline-start"));
     assert!(known_property("all"));
     assert!(known_property("--x"));
-    assert!(!known_property("zoom"));
+    assert!(known_property("zoom"));
+    assert!(!known_property("initial-letter"));
 }
 
 #[test]
