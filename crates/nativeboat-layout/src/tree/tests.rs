@@ -1228,6 +1228,7 @@ fn generated_content_needs_items() {
         calcs: CalcStore::default(),
         nodes: Vec::new(),
         deferred: Vec::new(),
+        containers: Vec::new(),
         cells: HashMap::new(),
         anonymous_cells: HashSet::new(),
         generated: HashMap::new(),
