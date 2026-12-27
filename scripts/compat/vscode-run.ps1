@@ -28,7 +28,9 @@ $executable = Get-ChildItem $Out -Filter *.exe | Where-Object { $_.Name -notlike
 if (-not $executable) { throw "No executable in $Out" }
 $user = Join-Path $OutputDirectory 'data\User'
 New-Item -ItemType Directory -Force $user | Out-Null
-$values = @{
+# Ordered, so every run writes the same file: a hashtable's order follows
+# string hashes, which differ from process to process.
+$values = [ordered]@{
     'workbench.startupEditor' = 'none'
     'chat.disableAIFeatures' = $true
     'telemetry.telemetryLevel' = 'off'
@@ -43,14 +45,14 @@ if ($Settings) {
 $values | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $user 'settings.json')
 $tasks = Join-Path $Folder '.vscode'
 New-Item -ItemType Directory -Force $tasks | Out-Null
-@{
+[ordered]@{
     version = '2.0.0'
-    tasks = @(@{
+    tasks = @([ordered]@{
         label = 'native terminal'
         type = 'shell'
         command = 'echo native terminal works; Get-Location'
-        runOptions = @{ runOn = 'folderOpen' }
-        presentation = @{ reveal = 'always' }
+        runOptions = [ordered]@{ runOn = 'folderOpen' }
+        presentation = [ordered]@{ reveal = 'always' }
     })
 } | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $tasks 'tasks.json')
 $arguments = "--user-data-dir=$OutputDirectory\data", "--extensions-dir=$OutputDirectory\extensions",
