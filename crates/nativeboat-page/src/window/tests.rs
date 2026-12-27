@@ -817,3 +817,58 @@ fn animation_events_of_frames_rendered_while_the_page_runs_wait_for_it() {
     fixture.window.render();
     assert_eq!(kinds(fixture.take()), ["animationstart", "animationend"]);
 }
+
+#[test]
+fn a_still_pointer_hovers_what_comes_under_it_when_the_page_changes() {
+    let fixture = Fixture::new();
+    fixture.window.render();
+    let page = fixture.window.page();
+    let document = page.document().unwrap();
+    let editor = page.element_from_point(10.0, 10.0).unwrap();
+    let still = |buttons| {
+        fixture.window.handle(&Event::Pointer {
+            kind: PointerKind::Move,
+            button: 0,
+            buttons,
+            count: 0,
+            x: 10.0,
+            y: 10.0,
+            modifiers: Modifiers::default(),
+        })
+    };
+    // Held buttons keep the hover where the press is.
+    assert!(!still(1));
+    let pressed = document.borrow_mut().create_element("p").unwrap();
+    document.borrow_mut().append_child(editor, pressed).unwrap();
+    fixture.window.render();
+    assert_eq!(document.borrow().hovered(), Some(editor));
+    assert!(!still(0));
+    fixture.take();
+    // Removing the hovered element hovers what is under the pointer now,
+    // with boundary events and no move.
+    document.borrow_mut().remove(editor);
+    fixture.window.render();
+    let under = page.element_from_point(10.0, 10.0);
+    assert_ne!(under, Some(editor));
+    assert_eq!(document.borrow().hovered(), under);
+    let id = match node(under) {
+        Value::Number(id) => alloc::format!("{id}"),
+        _ => "null".to_string(),
+    };
+    assert_eq!(
+        fixture.take(),
+        [alloc::format!("pointer hover {id} detail=0")]
+    );
+    // Nothing changes under it: nothing more.
+    fixture.window.render();
+    assert!(fixture.take().is_empty());
+    // A pointer that left hovers nothing again.
+    assert!(!fixture.pointer(PointerKind::Leave, 0, 0.0, 0.0));
+    fixture.take();
+    let body = under.unwrap();
+    let paragraph = document.borrow_mut().create_element("p").unwrap();
+    document.borrow_mut().append_child(body, paragraph).unwrap();
+    fixture.window.render();
+    assert_eq!(document.borrow().hovered(), None);
+    assert!(fixture.take().is_empty());
+}

@@ -32,6 +32,9 @@ pub struct PageWindow {
     rendered: Cell<Option<(RenderState, [f32; 4])>>,
     /// The target, button and click count of the last press.
     pressed: Cell<Option<(Option<NodeId>, i16, u32)>>,
+    /// Where the pointer last was over the page, with the buttons and
+    /// modifiers held then; none once it left.
+    pointed: Cell<Option<(f32, f32, u16, Modifiers)>>,
     /// The drag of a resize grip under way.
     resizing: Cell<Option<Resizing>>,
     /// Whether a scrollbar the page paints is pressed, and the drag of its
@@ -408,6 +411,7 @@ impl PageWindow {
             resizing: Cell::new(None),
             scrollbar: Cell::new(None),
             holding: Cell::new(None),
+            pointed: Cell::new(None),
             cursor: Cell::new(Cursor::Auto),
             busy: Cell::new(false),
             queued: RefCell::new(Vec::new()),
@@ -623,6 +627,7 @@ impl PageWindow {
             self.observed.set(Some(revision));
             self.busy.set(true);
             self.call("rendered", &[]);
+            self.rehover();
             self.busy.set(false);
         }
         self.page.refresh_spelling();
@@ -1308,6 +1313,39 @@ impl PageWindow {
         }
     }
 
+    /// Hovers what is under a still pointer now that the page changed, as
+    /// Chromium recomputes its hover state after layout, scrolling and
+    /// removals: boundary events, without a move. A pressed button keeps
+    /// what it pressed, as do a dragged scrollbar and a resize.
+    fn rehover(&self) {
+        let Some((x, y, buttons, modifiers)) = self.pointed.get() else {
+            return;
+        };
+        if buttons != 0 || self.scrollbar.get().is_some() || self.resizing.get().is_some() {
+            return;
+        }
+        let Some(document) = self.page.document() else {
+            return;
+        };
+        let target = self.page.element_from_point(x, y);
+        if document.borrow().hovered() == target {
+            return;
+        }
+        document.borrow_mut().set_hovered(target);
+        self.update_cursor(target, (x, y));
+        let numbers = [
+            ("clientX", x),
+            ("clientY", y),
+            ("screenX", x),
+            ("screenY", y),
+            ("button", 0.0),
+            ("buttons", 0.0),
+            ("detail", 0.0),
+        ];
+        let init = self.init(&numbers, &[], &modifiers);
+        self.call("pointer", &[Value::str("hover"), node(target), init]);
+    }
+
     fn pointer(
         &self,
         kind: PointerKind,
@@ -1317,6 +1355,8 @@ impl PageWindow {
         (x, y): (f32, f32),
         modifiers: &Modifiers,
     ) -> bool {
+        self.pointed
+            .set((kind != PointerKind::Leave).then_some((x, y, buttons, *modifiers)));
         let target = if kind == PointerKind::Leave {
             None
         } else {

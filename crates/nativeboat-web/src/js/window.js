@@ -3030,6 +3030,8 @@ const web = {
       return false;
     }
     updateHover(target, event);
+    // What is under a still pointer changed: boundary events only.
+    if (kind === 'hover') return false;
     const options = { ...event, bubbles: true, cancelable: true, composed: true };
     switch (kind) {
       case 'move': {
