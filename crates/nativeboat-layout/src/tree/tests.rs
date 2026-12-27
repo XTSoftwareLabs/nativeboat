@@ -479,6 +479,22 @@ fn intrinsic_min_and_max_widths_limit_flex_items() {
     assert_eq!(rect(&dom, &result, "wide").width, 60.0);
 }
 
+/// A flex container's max-content width takes its items' contributions
+/// limited by their `max-width`, as browsers size it: VS Code's source
+/// control graph sizes a row's ref labels, whose description is at most
+/// 100px of a longer branch name, to their content beside the message.
+#[test]
+fn flex_containers_take_their_items_limited_contributions() {
+    let (dom, result) = lay_out(
+        "<div id=row><div id=name></div><div id=labels><div id=first class=label><div class=icon></div><div id=description>ci/electron-reference</div></div><div class=label><div class=icon></div></div></div></div>",
+        "#row { display: flex; width: 245px; white-space: nowrap } #name { flex-grow: 1 } #labels { display: flex; flex-shrink: 0; margin-left: 4px; gap: 4px } .label { display: flex; align-items: center } .icon { width: 18px; height: 18px } #description { font-size: 12px; padding-right: 4px; overflow: hidden; text-overflow: ellipsis; max-width: 100px }",
+    );
+    assert_eq!(rect(&dom, &result, "description").width, 104.0);
+    assert_eq!(rect(&dom, &result, "first").width, 122.0);
+    assert_eq!(rect(&dom, &result, "labels").width, 144.0);
+    assert_eq!(rect(&dom, &result, "name").width, 97.0);
+}
+
 /// The intrinsic keywords name the sizes of a box's content, whatever its
 /// own `width`: VS Code's title bar gives its title `width: 60%;
 /// max-width: fit-content` and its actions `width: 20%; min-width:

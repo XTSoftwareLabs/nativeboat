@@ -101,6 +101,15 @@ appended to `nativeboat_regexp_build::NOTICES`. Generator commit, input and
 output digests and the two local generator edits are in
 `overlays/regress/UNICODE-PINS.json`.
 
+### Layout engine
+
+`crates/nativeboat-layout/overlays/taffy` is taffy 0.14.0 (MIT) as published
+on crates.io, built as a path dependency with one change to
+`src/compute/flexbox.rs`: a flex container's intrinsic size limits a scroll
+container item's contribution by the item's own minimum and maximum sizes,
+as browsers do. `overlays/taffy/OVERLAY.md` describes it; the MIT notice is
+the one listed for taffy in `THIRD-PARTY-LICENSES.txt`.
+
 ### URL parser and text encodings
 
 `crates/nativeboat-url-build/vendor` retains rust-url 2.5.8, idna 1.1.0 and
