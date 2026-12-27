@@ -1245,6 +1245,12 @@ impl PageWindow {
                     .rendered_viewport
                     .get()
                     .unwrap_or_else(|| self.page.viewport());
+                // A zoom reports the window's new size before the rendering
+                // that took it tells the page its new scale: the page has
+                // it first, as media queries and `devicePixelRatio` read
+                // during `resize` see it in Chromium (Monaco sizes its
+                // canvases by the ratio a resolution query's change gives).
+                self.page.set_scale(nativeboat_win32::scale(self.window));
                 self.page.set_viewport(*width, *height);
                 self.update_titlebar_area();
                 self.page
