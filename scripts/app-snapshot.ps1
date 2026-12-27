@@ -187,6 +187,21 @@ public static class Snapshot {
     }
 
     [DllImport("user32.dll")] static extern IntPtr RealChildWindowFromPoint(IntPtr parent, POINT point);
+
+    // The window a mouse message at a client point goes to, as Windows
+    // routes the mouse: the child there, unless its hit test is transparent
+    // at the point (a control under page content), which passes it to the
+    // window itself.
+    static IntPtr Under(IntPtr window, POINT point) {
+        IntPtr child = RealChildWindowFromPoint(window, point);
+        if (child == IntPtr.Zero || child == window) return window;
+        var screen = point;
+        ClientToScreen(window, ref screen);
+        IntPtr hit;
+        SendMessageTimeout(child, 0x0084, IntPtr.Zero, (IntPtr)((screen.Y << 16) | (screen.X & 0xFFFF)), 2, 5000, out hit);
+        return hit == (IntPtr)(-1) ? window : child;
+    }
+
     [DllImport("user32.dll")] static extern int MapWindowPoints(IntPtr from, IntPtr to, ref POINT point, uint count);
     public struct POINT { public int X, Y; }
 
@@ -195,8 +210,7 @@ public static class Snapshot {
     // click, rclick or dclick.
     public static void Mouse(IntPtr window, string kind, int x, int y) {
         var point = new POINT { X = x, Y = y };
-        IntPtr target = RealChildWindowFromPoint(window, point);
-        if (target == IntPtr.Zero) target = window;
+        IntPtr target = Under(window, point);
         Place(window, x, y);
         Drain(target);
         MapWindowPoints(window, target, ref point, 1);
@@ -222,8 +236,7 @@ public static class Snapshot {
     // window or control under the press gets it all, as the mouse captured.
     public static void Drag(IntPtr window, int x1, int y1, int x2, int y2) {
         var start = new POINT { X = x1, Y = y1 };
-        IntPtr target = RealChildWindowFromPoint(window, start);
-        if (target == IntPtr.Zero) target = window;
+        IntPtr target = Under(window, start);
         Func<int, int, IntPtr> at = (x, y) => {
             var point = new POINT { X = x, Y = y };
             MapWindowPoints(window, target, ref point, 1);
