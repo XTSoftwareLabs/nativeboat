@@ -39,6 +39,20 @@ public static class Snapshot {
         SetCursorPos(GetSystemMetrics(0) - 1, GetSystemMetrics(1) - 1);
     }
 
+    // Whether mouse steps put the cursor where they post their messages,
+    // as a mouse would be: the moves Windows sends where the cursor is,
+    // over windows that change under it, then come from that point too.
+    public static bool Follow;
+
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref POINT point);
+
+    static void Place(IntPtr window, int x, int y) {
+        if (!Follow) return;
+        var point = new POINT { X = x, Y = y };
+        ClientToScreen(window, ref point);
+        SetCursorPos(point.X, point.Y);
+    }
+
     delegate bool EnumProc(IntPtr h, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr data);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -183,6 +197,8 @@ public static class Snapshot {
         var point = new POINT { X = x, Y = y };
         IntPtr target = RealChildWindowFromPoint(window, point);
         if (target == IntPtr.Zero) target = window;
+        Place(window, x, y);
+        Drain(target);
         MapWindowPoints(window, target, ref point, 1);
         IntPtr at = (IntPtr)((point.Y << 16) | (point.X & 0xFFFF));
         PostMessage(target, 0x0200, IntPtr.Zero, at);
@@ -280,9 +296,12 @@ $env:APPDATA = "$profileDir\Roaming"
 $env:LOCALAPPDATA = "$profileDir\Local"
 $start = @{ FilePath = $Executable; RedirectStandardOutput = "$OutputDirectory\stdout.log"; RedirectStandardError = "$OutputDirectory\stderr.log"; PassThru = $true }
 if ($Arguments.Count) { $start.ArgumentList = $Arguments }
-# Drags park the cursor, on a CI runner, where nobody's cursor is moved;
-# other steps keep it over the window, where posted moves do not leave it.
-if ($env:GITHUB_ACTIONS -and ($Steps | Where-Object { $_ -match '^\s*drag:' })) { [Snapshot]::Park() }
+# On a CI runner, where nobody's cursor is moved, mouse steps put the
+# cursor where they act. Drags park it off the window instead: moving it
+# with no button down would send moves with none held into the drag.
+if ($env:GITHUB_ACTIONS) {
+    if ($Steps | Where-Object { $_ -match '^\s*drag:' }) { [Snapshot]::Park() } else { [Snapshot]::Follow = $true }
+}
 $process = Start-Process @start
 Start-Sleep -Milliseconds ([int]($WaitSeconds * 1000))
 $process.Refresh()
