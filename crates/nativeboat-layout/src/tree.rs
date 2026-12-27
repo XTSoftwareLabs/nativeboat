@@ -2852,7 +2852,8 @@ impl Builder<'_> {
     /// A broken image as Chromium lays it out: with an empty `alt` it shows
     /// nothing; otherwise its 16 by 16 icon, then its alternative text. It
     /// is a box sized by that content, as an inline box is, unless it is
-    /// not inline or both its width and height are given, which size it.
+    /// not inline, or both its width and height are given and it has no
+    /// alternative text, which size it.
     fn broken_image_box(
         &mut self,
         node: NodeId,
@@ -2870,10 +2871,12 @@ impl Builder<'_> {
         let width_given = style.width != nativeboat_css::types::Size::Auto || width.is_some();
         let height_given = style.height != nativeboat_css::types::Size::Auto || height.is_some();
         let collapsed = alt.as_deref() == Some("");
-        // Images are inline-blocks in the user agent style sheet, where
-        // Chromium's are inline.
-        let inline = matches!(display, Display::Inline | Display::InlineBlock);
-        let sized = !collapsed && (!inline || (width_given && height_given));
+        let inline = display == Display::Inline;
+        // Given both sizes and no alternative text, it is a replaced box of
+        // that size; alternative text flows as text, as Chromium shows it in
+        // standards mode.
+        let replaced = width_given && height_given && alt.is_none();
+        let sized = !collapsed && (!inline || replaced);
         let mut taffy = convert(style, Mode::Flex, &mut self.calcs);
         taffy.display = TaffyDisplay::Flex;
         taffy.flex_direction = taffy::FlexDirection::Row;

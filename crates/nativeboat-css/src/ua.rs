@@ -63,7 +63,7 @@ col { display: table-column; }
 colgroup { display: table-column-group; }
 fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px groove ThreeDFace; }
 legend { padding: 0 2px; }
-img, video, canvas, svg, iframe, embed, object { display: inline-block; }
+embed, object { display: inline-block; }
 video { object-fit: contain; }
 iframe { border: 2px inset; }
 audio:not([controls]) { display: none; }
