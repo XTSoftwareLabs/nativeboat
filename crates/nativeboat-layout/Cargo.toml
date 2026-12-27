@@ -13,7 +13,7 @@ nativeboat-dom = { path = "../nativeboat-dom", default-features = false }
 nativeboat-ir = { path = "../nativeboat-ir", default-features = false }
 nativeboat-html = { path = "../nativeboat-html", default-features = false }
 libm = { version = "=0.2.16", default-features = false }
-taffy = { version = "0.14", default-features = false, features = ["alloc", "taffy_tree", "flexbox", "flexbox_balance", "grid", "block_layout", "float_layout", "calc", "content_size"] }
+taffy = { path = "overlays/taffy", version = "0.14", default-features = false, features = ["alloc", "taffy_tree", "flexbox", "flexbox_balance", "grid", "block_layout", "float_layout", "calc", "content_size"] }
 
 [lints]
 workspace = true
