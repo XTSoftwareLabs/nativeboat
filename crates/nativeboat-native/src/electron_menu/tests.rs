@@ -667,6 +667,38 @@ fn popups_find_the_window_a_browser_window_records() {
 }
 
 #[test]
+fn popups_call_their_callback_once_the_opening_code_has_run() {
+    let mut realm = Realm::new();
+    let calls = Rc::new(Cell::new(0));
+    let counted = calls.clone();
+    let callback = realm.function("callback", 0, false, move |_, this, args| {
+        assert!(matches!(this, Value::Undefined));
+        assert!(args.is_empty());
+        counted.set(counted.get() + 1);
+        Ok(Value::Undefined)
+    });
+    let options = realm.object();
+    options.define(
+        Key::name("callback"),
+        Property::data(Value::Object(callback)),
+    );
+    closed(&mut realm, &Value::Object(options)).unwrap();
+    // Electron's popup returns before the menu closes.
+    assert_eq!(calls.get(), 0);
+    realm.run_jobs().unwrap();
+    assert_eq!(calls.get(), 1);
+    // Options without a callback, or none at all, queue nothing.
+    let bare = Value::Object(realm.object());
+    let other = realm.object();
+    other.define(Key::name("callback"), Property::data(Value::Number(1.0)));
+    for options in [bare, Value::Object(other), Value::Undefined] {
+        closed(&mut realm, &options).unwrap();
+    }
+    realm.run_jobs().unwrap();
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
 fn popups_drop_bracketed_mnemonics_as_chromium_shows_them() {
     let item = |label: &str, children: Vec<app_host::NativeMenuItem>| {
         let mut units: Vec<u16> = label.encode_utf16().collect();

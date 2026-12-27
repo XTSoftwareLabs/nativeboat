@@ -201,21 +201,24 @@ pub fn module(realm: &mut Realm) -> Object {
                         native.len()
                     )
                 });
-                if let Some(command) = chosen.map_err(|code| {
+                let chosen = chosen.map_err(|code| {
                     realm.throw(
                         ErrorKind::Error,
                         &format!("native menu failed (Win32 error {code})"),
                     )
-                })? {
-                    dispatch(
+                })?;
+                let clicked = match chosen {
+                    Some(command) => dispatch(
                         realm,
                         command,
                         &items,
                         owner.map(app_host::Window::raw),
                         false,
-                    )?;
-                }
-                Ok(Value::Undefined)
+                    ),
+                    None => Ok(()),
+                };
+                closed(realm, &options)?;
+                clicked.map(|()| Value::Undefined)
             },
         ))),
     );
@@ -754,6 +757,23 @@ fn integer_property(
         }
         _ => default,
     })
+}
+
+/// Queues a popup's `callback` option, which Electron calls once the menu
+/// has closed, chosen or not. It runs after the chosen item's click and
+/// after the code that opened the menu, as Electron's `popup` returns while
+/// the menu is still open.
+fn closed(realm: &mut Realm, options: &Value) -> Result<(), Thrown> {
+    if !matches!(options, Value::Object(_)) {
+        return Ok(());
+    }
+    let callback = ops::get_named(realm, options, "callback")?;
+    if crate::array_builtin::is_callable(&callback) {
+        realm.enqueue(alloc::boxed::Box::new(move |realm| {
+            ops::call(realm, &callback, Value::Undefined, &[]).map(drop)
+        }));
+    }
+    Ok(())
 }
 
 fn window_option(realm: &mut Realm, options: &Value) -> Result<Option<app_host::Window>, Thrown> {
