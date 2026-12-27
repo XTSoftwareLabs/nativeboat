@@ -205,7 +205,9 @@ pub fn cancels(url: &str, resource_type: &str, frames: &[String]) -> bool {
 }
 
 /// The request's frames as the main process sees them: each with its URL
-/// and the frame it is inside as `parent`, the innermost returned.
+/// and the frame it is inside as `parent`, the innermost returned. They
+/// are live while their request runs: VS Code asks `isDestroyed()` before
+/// it reads a frame's URL.
 fn request_frame(realm: &mut Realm, frames: &[String]) -> Value {
     let process = Value::Number(f64::from(crate::platform::process_id()));
     let mut frame = Value::Null;
@@ -221,6 +223,9 @@ fn request_frame(realm: &mut Realm, frames: &[String]) -> Value {
         ] {
             object.define(Key::name(name), Property::data(value));
         }
+        crate::electron_window::define(realm, &object, "isDestroyed", 0, |_, _, _| {
+            Ok(Value::Boolean(false))
+        });
         frame = Value::Object(object);
     }
     frame
