@@ -1096,6 +1096,7 @@ fn leaf_and_inline_measurement() {
         strut: 1.0,
         ellipsis: false,
         clamp: None,
+        mark: None,
     };
     let _ = dom;
     let available = |width: AvailableSpace| Size {
@@ -2076,6 +2077,33 @@ fn clipped_text_ends_in_an_ellipsis() {
             ("abcdefghijkl", 8.0, 27.0),
         ]
     );
+}
+
+#[test]
+fn an_ellipsis_takes_its_blocks_font_color_and_decorations() {
+    // As Chromium styles it: the block's, not those of the text it follows.
+    let (_, result) = lay_out(
+        "<p style='width:60px;margin:0;overflow:hidden;white-space:nowrap;\
+         text-overflow:ellipsis;color:blue;text-decoration:underline'>ab\
+         <span style='color:red;font-size:20px'>cdefghijkl</span></p>",
+        "",
+    );
+    let mark = result.runs.iter().find(|run| run.ellipsis).unwrap();
+    let cut = result
+        .runs
+        .iter()
+        .find(|run| run.text.starts_with("cd"))
+        .unwrap();
+    assert_eq!(mark.color, Color::rgb(0, 0, 255));
+    assert_eq!(cut.color, Color::rgb(255, 0, 0));
+    assert_eq!((mark.font.size, cut.font.size), (16.0, 20.0));
+    // The block's underline is in its own color, which the span is not.
+    assert!(mark.underline && !cut.underline);
+    // The mark sits on the block's baseline, after the cut text, and
+    // belongs to the element it follows.
+    assert_eq!(mark.element, cut.element);
+    assert!(mark.rect.x >= cut.rect.x + cut.rect.width - 0.01);
+    assert!(mark.rect.x + mark.rect.width <= 60.01);
 }
 
 #[test]

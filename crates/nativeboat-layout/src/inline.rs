@@ -174,6 +174,10 @@ pub struct InlineContent {
     /// The lines shown at most, the last ending in an ellipsis when more
     /// follow (`-webkit-line-clamp`).
     pub clamp: Option<u32>,
+    /// The ellipsis of a line cut short, in the container's font, color and
+    /// decorations, as Chromium styles it; without one, it takes the style
+    /// of the text it follows.
+    pub mark: Option<Segment>,
 }
 
 /// An atomic inline-level box in inline content.
@@ -298,6 +302,11 @@ pub struct Lines {
 }
 
 impl InlineContent {
+    /// The segment whose style the ellipsis after text of `segment` takes.
+    pub(crate) fn mark_style(&self, segment: usize) -> &Segment {
+        self.mark.as_ref().unwrap_or(&self.segments[segment])
+    }
+
     /// Whether the content has no visible text: line boxes with nothing but
     /// collapsible spaces and inline boxes without margins, borders or
     /// padding have no height, so `<div><span></span></div>` is empty.
@@ -379,8 +388,8 @@ fn measure(measurer: &dyn TextMeasurer, segment: &Segment, text: &str) -> f32 {
 }
 
 /// A line's fragments cut to end in an ellipsis within `available` pixels,
-/// and the ellipsis, in the font of the text it follows: text that does not
-/// fit before the mark is left out, as Chromium truncates
+/// and the ellipsis, after the text it follows: text that does not fit
+/// before the mark is left out, as Chromium truncates
 /// `text-overflow: ellipsis` and clamped lines.
 pub(crate) fn ellipsize(
     content: &InlineContent,
@@ -402,14 +411,14 @@ pub(crate) fn ellipsize(
     let mark = |segment: usize, x: f32| Fragment {
         segment,
         x,
-        width: measure(measurer, &content.segments[segment], MARK),
+        width: mark_width(content, segment, measurer),
         text: MARK.into(),
         level: 0,
     };
     let mut kept: Vec<Fragment> = Vec::new();
     for fragment in fragments {
         let segment = &content.segments[fragment.segment];
-        let room = available - measure(measurer, segment, MARK);
+        let room = available - mark_width(content, fragment.segment, measurer);
         if fragment.x + fragment.width <= room {
             kept.push(fragment.clone());
             continue;
@@ -446,6 +455,11 @@ pub(crate) fn ellipsize(
     (kept, Some(mark(segment, x)))
 }
 
+/// The width of the ellipsis after text of `segment`.
+fn mark_width(content: &InlineContent, segment: usize, measurer: &dyn TextMeasurer) -> f32 {
+    measure(measurer, content.mark_style(segment), "\u{2026}")
+}
+
 /// The ellipsis of a right-to-left line, whose text ends on the left: the
 /// mark is at the content box's left edge, and text left of it is cut off,
 /// from the end of right-to-left text and the start of left-to-right text.
@@ -467,7 +481,7 @@ fn ellipsize_left(
     let mut leftmost: Option<&Fragment> = None;
     for fragment in fragments {
         let segment = &content.segments[fragment.segment];
-        let room = measure(measurer, segment, MARK);
+        let room = mark_width(content, fragment.segment, measurer);
         if fragment.x >= room - 0.01 {
             if leftmost.is_none_or(|left| fragment.x < left.x) {
                 leftmost = Some(fragment);
@@ -510,7 +524,7 @@ fn ellipsize_left(
     }
     let left = kept.iter().map(|fragment| fragment.x).reduce(f32::min);
     let segment = leftmost.map_or(last.segment, |fragment| fragment.segment);
-    let width = measure(measurer, &content.segments[segment], MARK);
+    let width = mark_width(content, segment, measurer);
     // A clamped line that fits: the mark is left of its text.
     let x = if cut {
         0.0
