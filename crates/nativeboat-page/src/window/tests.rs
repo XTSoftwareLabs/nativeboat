@@ -456,6 +456,44 @@ fn input_is_traced_with_nativeboat_trace_input() {
     // SAFETY: as above.
     unsafe { std::env::remove_var("NATIVEBOAT_TRACE_INPUT") };
     assert!(fixture.window.traced);
+    // So are the hit queries of native controls, before and after a render.
+    let editor = {
+        let document = fixture.window.page().document().unwrap();
+        let dom = document.borrow();
+        dom.get_element_by_id(nativeboat_dom::Dom::DOCUMENT, "editor")
+            .unwrap()
+    };
+    let page = fixture.window.page().clone();
+    let blank = DocumentPage::new(
+        Rc::new(BlankPage {
+            url: "file:///editor.html".to_string(),
+            viewport: (300.0, 200.0),
+        }),
+        Rc::new(Measurer),
+    );
+    assert_eq!(
+        blank.describe_control_hit(editor, 10.0, 10.0),
+        "not rendered"
+    );
+    windows.add(fixture.window.clone());
+    let id = fixture.window.id();
+    assert!(!windows.above_control(id, u64::from(editor.0), 10.0, 10.0));
+    assert!(!windows.above_control(id, u64::MAX, 10.0, 10.0));
+    fixture.window.render();
+    assert!(!windows.above_control(id, u64::from(editor.0), 10.0, 10.0));
+    assert!(
+        page.describe_control_hit(editor, 10.0, 10.0)
+            .starts_with("control rect ")
+    );
+    assert!(
+        page.describe_control_hit(editor, -5.0, -5.0)
+            .ends_with("hit nothing")
+    );
+    assert!(
+        page.describe_control_hit(nativeboat_dom::NodeId(u32::MAX), 10.0, 10.0)
+            .contains("rect none")
+    );
+    let _ = nativeboat_win32::take_handler();
     // So is input that waits for the page.
     fixture.window.run(|_| {
         assert!(!fixture.window.handle(&Event::Text("later".into())));
