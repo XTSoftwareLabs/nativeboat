@@ -2086,7 +2086,7 @@ fn an_ellipsis_takes_its_blocks_font_color_and_decorations() {
         "<p style='width:60px;margin:0;overflow:hidden;white-space:nowrap;\
          text-overflow:ellipsis;color:blue;text-decoration:underline'>ab\
          <span style='color:red;font-size:20px'>cdefghijkl</span></p>",
-        "",
+        "body { margin: 0 }",
     );
     let mark = result.runs.iter().find(|run| run.ellipsis).unwrap();
     let cut = result
