@@ -379,3 +379,66 @@ fn reduced_motion_is_the_reverse_of_animation() {
         !crate::electron_system::animates()
     );
 }
+
+#[test]
+fn popups_open_between_steps_and_the_application_runs_while_they_are_open() {
+    let _host_lock = lock_host_tests();
+    let title: Vec<u16> = "popup host test".encode_utf16().chain([0]).collect();
+    let window = create(&WindowOptions {
+        show: false,
+        ..WindowOptions::new(&title)
+    })
+    .unwrap();
+    let popup = |token| QueuedPopup {
+        token,
+        owner: Some(window),
+        items: vec![NativeMenuItem {
+            id: 3,
+            label: "Copy".encode_utf16().chain([0]).collect(),
+            separator: false,
+            submenu: false,
+            enabled: true,
+            checked: false,
+            radio: false,
+            accelerator: None,
+            shortcut: None,
+            children: Vec::new(),
+        }],
+        position: Some((10, 10)),
+    };
+    let mut phase = 0;
+    let mut menu_steps = 0;
+    let status = run_host_loop(move || {
+        let in_menu = !MENU_STEP.load(Ordering::Acquire).is_null();
+        match (phase, in_menu) {
+            (0, false) => {
+                assert!(queue_popup(popup(41)).is_none());
+                // A popup queued before the last one shows replaces it.
+                assert_eq!(queue_popup(popup(42)), Some(41));
+                phase = 1;
+            }
+            (1, true) => {
+                // The step runs while the menu is open; nothing chose yet.
+                menu_steps += 1;
+                assert_eq!(popup_outcome(42), None);
+                // SAFETY: closes this thread's open menu.
+                unsafe { EndMenu() };
+            }
+            (1, false) => {
+                assert!(menu_steps >= 1);
+                assert_eq!(popup_outcome(42), Some(Ok(None)));
+                assert!(queue_popup(popup(43)).is_none());
+                phase = 2;
+            }
+            // A step that ends the program in a menu closes it.
+            (2, true) => return Err(7),
+            state => panic!("unexpected host step {state:?}"),
+        }
+        Ok((None, Vec::new()))
+    });
+    assert_eq!(status, Ok(7));
+    assert_eq!(popup_outcome(43), Some(Ok(None)));
+    assert!(take_queued_popup().is_none());
+    destroy_window(window).unwrap();
+    assert_eq!(run_message_loop().unwrap(), 0);
+}

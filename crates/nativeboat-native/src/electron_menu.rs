@@ -4,6 +4,7 @@
 
 use alloc::vec::Vec;
 use core::ffi::c_void;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::array_builtin::is_array;
 use crate::prelude::*;
@@ -194,26 +195,29 @@ pub fn module(realm: &mut Realm) -> Object {
                 let items = ops::get_named(realm, &this, "items")?;
                 let mut native = native_items(realm, &items)?;
                 without_bracketed_mnemonics(&mut native);
-                let chosen = app_host::popup_menu(owner, &native, position);
+                // As in Electron, the menu opens once this task ends and
+                // `popup` returns at once; the host loop shows it.
+                let token = NEXT_POPUP.fetch_add(1, Ordering::Relaxed);
                 crate::platform::trace_ipc(|| {
                     alloc::format!(
-                        "menu popup of {} items at {position:?} chose {chosen:?}",
+                        "menu popup {token} of {} items at {position:?}",
                         native.len()
                     )
                 });
-                if let Some(command) = chosen.map_err(|code| {
-                    realm.throw(
-                        ErrorKind::Error,
-                        &format!("native menu failed (Win32 error {code})"),
-                    )
-                })? {
-                    dispatch(
-                        realm,
-                        command,
-                        &items,
-                        owner.map(app_host::Window::raw),
-                        false,
-                    )?;
+                realm.electron_popups.push((
+                    token,
+                    items,
+                    options,
+                    owner.map(app_host::Window::raw),
+                ));
+                if let Some(replaced) = app_host::queue_popup(app_host::QueuedPopup {
+                    token,
+                    owner,
+                    items: native,
+                    position,
+                }) {
+                    app_host::finish_popup(replaced, Ok(None));
+                    finish_popups(realm)?;
                 }
                 Ok(Value::Undefined)
             },
@@ -754,6 +758,49 @@ fn integer_property(
         }
         _ => default,
     })
+}
+
+/// Names each popup `Menu.popup` queues, across realms.
+static NEXT_POPUP: AtomicU32 = AtomicU32::new(1);
+
+/// Finishes the popups of this realm that have closed: the chosen item's
+/// `click`, then the popup's `callback` option, which Electron calls once
+/// the menu has closed, chosen or not.
+pub(crate) fn finish_popups(realm: &mut Realm) -> Result<(), Thrown> {
+    let mut index = 0;
+    while index < realm.electron_popups.len() {
+        let token = realm.electron_popups[index].0;
+        let Some(chosen) = app_host::popup_outcome(token) else {
+            index += 1;
+            continue;
+        };
+        let (_, items, options, owner) = realm.electron_popups.remove(index);
+        crate::platform::trace_ipc(|| alloc::format!("menu popup {token} chose {chosen:?}"));
+        let clicked = match chosen {
+            Ok(Some(command)) => dispatch(realm, command, &items, owner, false),
+            Ok(None) => Ok(()),
+            Err(code) => Err(realm.throw(
+                ErrorKind::Error,
+                &format!("native menu failed (Win32 error {code})"),
+            )),
+        };
+        let called = closed(realm, &options);
+        clicked?;
+        called?;
+    }
+    Ok(())
+}
+
+/// Calls a popup's `callback` option.
+fn closed(realm: &mut Realm, options: &Value) -> Result<(), Thrown> {
+    if !matches!(options, Value::Object(_)) {
+        return Ok(());
+    }
+    let callback = ops::get_named(realm, options, "callback")?;
+    if crate::array_builtin::is_callable(&callback) {
+        ops::call(realm, &callback, Value::Undefined, &[])?;
+    }
+    Ok(())
 }
 
 fn window_option(realm: &mut Realm, options: &Value) -> Result<Option<app_host::Window>, Thrown> {
