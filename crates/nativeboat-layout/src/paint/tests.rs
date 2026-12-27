@@ -54,6 +54,40 @@ fn scaled_boxes_expand_and_shrink_client_rectangles_and_pointer_regions() {
 }
 
 #[test]
+fn table_rows_and_row_groups_reach_over_and_paint_under_their_cells() {
+    let page = render(
+        "<table><tbody id=group style='background:blue'>\
+         <tr id=first style='background:red'><td id=a>a</td><td id=b rowspan=2>b</td></tr>\
+         <tr id=second><td id=c>c</td></tr></tbody></table>",
+        "body{margin:0} table{border-spacing:0} td{padding:0;width:50px;height:20px}",
+    );
+    let rect = |id: &str| page.scene.client_rect(page.id(id)).unwrap();
+    let (a, b, c) = (rect("a"), rect("b"), rect("c"));
+    assert_eq!((a.width, b.height), (50.0, a.height + c.height));
+    // A row spans its cells; one spanning rows widens the row it starts
+    // in, and the group spans its rows.
+    assert_eq!(
+        rect("first"),
+        Rect::new(a.x, a.y, b.x + b.width - a.x, a.height)
+    );
+    assert_eq!(rect("second"), c);
+    assert_eq!(
+        rect("group"),
+        Rect::new(a.x, a.y, b.x + b.width - a.x, b.y + b.height - a.y)
+    );
+    // Each cell shows its group's background, then its row's, the row a
+    // spanning cell starts in.
+    let painted: Vec<_> = fills(&page.root().items)
+        .into_iter()
+        .filter(|(_, color)| [RED, BLUE].contains(color))
+        .collect();
+    assert_eq!(
+        painted,
+        [(a, BLUE), (a, RED), (b, BLUE), (b, RED), (c, BLUE)]
+    );
+}
+
+#[test]
 fn authored_transform_origins_resolve_against_the_border_box() {
     let html = "<div id=box></div>";
     let base = "body{margin:0} #box{position:absolute;left:100px;top:80px;width:100px;height:40px;transform:scale(2)}";
