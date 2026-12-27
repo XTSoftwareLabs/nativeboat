@@ -280,8 +280,9 @@ $env:APPDATA = "$profileDir\Roaming"
 $env:LOCALAPPDATA = "$profileDir\Local"
 $start = @{ FilePath = $Executable; RedirectStandardOutput = "$OutputDirectory\stdout.log"; RedirectStandardError = "$OutputDirectory\stderr.log"; PassThru = $true }
 if ($Arguments.Count) { $start.ArgumentList = $Arguments }
-# On a CI runner, nobody's cursor is moved.
-if ($env:GITHUB_ACTIONS) { [Snapshot]::Park() }
+# Drags park the cursor, on a CI runner, where nobody's cursor is moved;
+# other steps keep it over the window, where posted moves do not leave it.
+if ($env:GITHUB_ACTIONS -and ($Steps | Where-Object { $_ -match '^\s*drag:' })) { [Snapshot]::Park() }
 $process = Start-Process @start
 Start-Sleep -Milliseconds ([int]($WaitSeconds * 1000))
 $process.Refresh()
