@@ -32,6 +32,59 @@ fn page(html: &str) -> (DocumentPage, Rc<RefCell<Dom>>) {
 }
 
 #[test]
+fn absolute_boxes_in_transformed_boxes_report_rects_in_their_corner() {
+    // VS Code's dialog: the box is static but translated by nothing, so its
+    // toolbar row, absolutely positioned at its top right, sits in its
+    // corner in client rects too, not in the window's.
+    let css = "body { margin: 0; width: 1024px; height: 720px } \
+               .block { position: fixed; height: 100%; width: 100%; left: 0; top: 0; z-index: 2575; \
+               display: flex; justify-content: center; align-items: center; background: rgba(0, 0, 0, 0.5) } \
+               .shadow { box-shadow: 0 0 8px black } \
+               .box { display: flex; flex-direction: column-reverse; width: min-content; min-width: 440px; \
+               max-width: 90vw; max-height: 90vh; min-height: 75px; padding: 4px; \
+               transform: translate3d(0px, 0px, 0px); border-radius: 12px; box-shadow: 0 0 4px black; \
+               background-color: rgb(32, 33, 34); outline: 1px solid gray } \
+               .buttons { display: flex; height: 50px } \
+               .message { display: flex; flex-grow: 1; height: 105px; overflow: hidden } \
+               .toolbar { height: 20px; padding-bottom: 4px; position: absolute; top: 8px; right: 8px } \
+               .actions { display: flex; justify-content: flex-end; margin: 0; padding: 0 } \
+               .actions li { list-style: none; width: 22px; height: 22px }";
+    let (page, dom) = page(&alloc::format!(
+        "<style>{css}</style><div class='block'><div class='shadow'><div class='box' tabindex='-1'>\
+         <div class='buttons'></div><div class='message'></div>\
+         <div class='toolbar' id='toolbar'><div class='bar'><ul class='actions'><li></li></ul></div></div>\
+         </div></div></div>"
+    ));
+    page.set_viewport(1024.0, 720.0);
+    let toolbar = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "toolbar")
+        .unwrap();
+    let rect = page.rect(toolbar).unwrap();
+    // The box is 448 by 163, centred at (288, 279) in whole pixels; the
+    // row sits 8 in from its top right corner.
+    assert_eq!(rect.width, 22.0);
+    assert_eq!((rect.x, rect.y), (706.0, 287.0));
+    // VS Code adds the row to a dialog that has laid out already: the row
+    // still takes the transformed box as its containing block.
+    let r#box = dom.borrow().parent(toolbar).unwrap();
+    let late = dom.borrow_mut().create_element("div").unwrap();
+    dom.borrow_mut()
+        .set_attribute(late, "class", "toolbar")
+        .unwrap();
+    let list = dom.borrow_mut().create_element("ul").unwrap();
+    dom.borrow_mut()
+        .set_attribute(list, "class", "actions")
+        .unwrap();
+    let item = dom.borrow_mut().create_element("li").unwrap();
+    dom.borrow_mut().append_child(list, item).unwrap();
+    dom.borrow_mut().append_child(late, list).unwrap();
+    dom.borrow_mut().append_child(r#box, late).unwrap();
+    let rect = page.rect(late).unwrap();
+    assert_eq!((rect.x, rect.y, rect.width), (706.0, 287.0, 22.0));
+}
+
+#[test]
 fn svg_elements_have_client_rects_from_their_geometry() {
     // As Chromium gives them: VS Code's source control graph measures its
     // circles, whose bounding boxes leave their strokes out.
@@ -1412,59 +1465,6 @@ fn class_changes_reach_the_next_size_read() {
         .set_attribute(menubar, "class", "menubar")
         .unwrap();
     assert_eq!(width(), room);
-}
-
-#[test]
-fn absolute_boxes_in_transformed_boxes_report_rects_in_their_corner() {
-    // VS Code's dialog: the box is static but translated by nothing, so its
-    // toolbar row, absolutely positioned at its top right, sits in its
-    // corner in client rects too, not in the window's.
-    let css = "body { margin: 0; width: 1024px; height: 720px } \
-               .block { position: fixed; height: 100%; width: 100%; left: 0; top: 0; z-index: 2575; \
-               display: flex; justify-content: center; align-items: center; background: rgba(0, 0, 0, 0.5) } \
-               .shadow { box-shadow: 0 0 8px black } \
-               .box { display: flex; flex-direction: column-reverse; width: min-content; min-width: 440px; \
-               max-width: 90vw; max-height: 90vh; min-height: 75px; padding: 4px; \
-               transform: translate3d(0px, 0px, 0px); border-radius: 12px; box-shadow: 0 0 4px black; \
-               background-color: rgb(32, 33, 34); outline: 1px solid gray } \
-               .buttons { display: flex; height: 50px } \
-               .message { display: flex; flex-grow: 1; height: 105px; overflow: hidden } \
-               .toolbar { height: 20px; padding-bottom: 4px; position: absolute; top: 8px; right: 8px } \
-               .actions { display: flex; justify-content: flex-end; margin: 0; padding: 0 } \
-               .actions li { list-style: none; width: 22px; height: 22px }";
-    let (page, dom) = page(&alloc::format!(
-        "<style>{css}</style><div class='block'><div class='shadow'><div class='box' tabindex='-1'>\
-         <div class='buttons'></div><div class='message'></div>\
-         <div class='toolbar' id='toolbar'><div class='bar'><ul class='actions'><li></li></ul></div></div>\
-         </div></div></div>"
-    ));
-    page.set_viewport(1024.0, 720.0);
-    let toolbar = dom
-        .borrow()
-        .get_element_by_id(Dom::DOCUMENT, "toolbar")
-        .unwrap();
-    let rect = page.rect(toolbar).unwrap();
-    // The box is 448 by 163, centred at (288, 279) in whole pixels; the
-    // row sits 8 in from its top right corner.
-    assert_eq!(rect.width, 22.0);
-    assert_eq!((rect.x, rect.y), (706.0, 287.0));
-    // VS Code adds the row to a dialog that has laid out already: the row
-    // still takes the transformed box as its containing block.
-    let r#box = dom.borrow().parent(toolbar).unwrap();
-    let late = dom.borrow_mut().create_element("div").unwrap();
-    dom.borrow_mut()
-        .set_attribute(late, "class", "toolbar")
-        .unwrap();
-    let list = dom.borrow_mut().create_element("ul").unwrap();
-    dom.borrow_mut()
-        .set_attribute(list, "class", "actions")
-        .unwrap();
-    let item = dom.borrow_mut().create_element("li").unwrap();
-    dom.borrow_mut().append_child(list, item).unwrap();
-    dom.borrow_mut().append_child(late, list).unwrap();
-    dom.borrow_mut().append_child(r#box, late).unwrap();
-    let rect = page.rect(late).unwrap();
-    assert_eq!((rect.x, rect.y, rect.width), (706.0, 287.0, 22.0));
 }
 
 #[test]
