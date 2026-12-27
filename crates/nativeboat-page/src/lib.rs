@@ -1685,6 +1685,24 @@ impl DocumentPage {
                             }
                         }
                     }
+                    // Out-of-flow boxes tell which box placed them.
+                    if let Some(container) = rendered.layout.containers.get(&node) {
+                        let name = container.map_or_else(
+                            || String::from("viewport"),
+                            |container| {
+                                let mut name: String =
+                                    dom.local_name(container).unwrap_or_default().into();
+                                if let Some(class) = dom.get_attribute(container, "class") {
+                                    for class in class.split_whitespace() {
+                                        name.push('.');
+                                        name.push_str(class);
+                                    }
+                                }
+                                name
+                            },
+                        );
+                        let _ = fmt::Write::write_fmt(&mut text, format_args!(" in:{name}"));
+                    }
                     text.push('\n');
                 }
                 None => {
