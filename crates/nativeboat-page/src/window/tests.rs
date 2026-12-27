@@ -802,6 +802,12 @@ fn frames_describe_themselves_beside_their_top_page() {
         super::numbered_frame_path("out.d/page", 1),
         "out.d/page.frame1"
     );
+    // Windows a page opened are numbered apart from frames.
+    let opened = super::window_dump_path("D:\\nb\\result\\page.txt");
+    assert!(
+        opened.starts_with("D:\\nb\\result\\page.window") && opened.ends_with(".txt"),
+        "{opened}"
+    );
 }
 
 #[test]
