@@ -2377,6 +2377,15 @@ fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
         PointerKind::Up => clicks::release(button),
         _ => count,
     };
+    // The pointer leaves the window, as in Chromium, only while no press
+    // holds it: a drag goes on outside the window, and a release outside it
+    // leaves it then.
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
     // SAFETY: the handle belongs to a live window of this thread.
     unsafe {
         match kind {
@@ -2385,14 +2394,10 @@ fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
             }
             PointerKind::Up => {
                 ReleaseCapture();
+                TrackMouseEvent(&mut track);
             }
+            _ if GetCapture() == hwnd => {}
             _ => {
-                let mut track = TRACKMOUSEEVENT {
-                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
-                };
                 TrackMouseEvent(&mut track);
             }
         }
@@ -2479,6 +2484,16 @@ pub(crate) fn control_cursor(window: WindowId) -> bool {
 }
 
 fn leave(window: WindowId) {
+    // A press in the window holds the pointer until it is released.
+    // SAFETY: reads this thread's capture and the window it belongs to; the
+    // handles are compared only.
+    let captor = unsafe {
+        let captured = GetCapture();
+        (!captured.is_null()).then(|| GetAncestor(captured, GA_ROOT))
+    };
+    if captor.is_some() && captor == hwnd(window) {
+        return;
+    }
     let mut point = POINT::default();
     // SAFETY: reads the cursor position and the window under it.
     let inside = unsafe {

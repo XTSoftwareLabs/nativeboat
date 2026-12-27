@@ -800,6 +800,27 @@ fn leaving_the_window() {
             ..
         }]
     ));
+    // A press holds the pointer, as in Chromium: a drag outside the window
+    // does not leave it until the release.
+    send(root, WM_LBUTTONDOWN, MK_LBUTTON as usize, pack(5, 5));
+    send(root, WM_MOUSELEAVE, 0, 0);
+    assert_eq!(events.take().len(), 1);
+    send(root, WM_LBUTTONUP, 0, pack(5, 5));
+    under.expect().once().returning(|_| null_mut());
+    send(root, WM_MOUSELEAVE, 0, 0);
+    assert!(matches!(
+        events.take()[..],
+        [
+            Event::Pointer {
+                kind: PointerKind::Up,
+                ..
+            },
+            Event::Pointer {
+                kind: PointerKind::Leave,
+                ..
+            }
+        ]
+    ));
     session.restore();
     destroy(id);
 }
