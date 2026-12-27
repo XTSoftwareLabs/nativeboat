@@ -7,10 +7,10 @@
 use crate::Modifiers;
 use core::cell::Cell;
 use windows_sys::Win32::Foundation::FILETIME;
-use windows_sys::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
+use windows_sys::Win32::System::SystemInformation::{GetSystemTimePreciseAsFileTime, GetTickCount};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+    GetMessageTime, GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
 };
 
 /// A press: when (in microseconds), where on the screen, which button with
@@ -62,7 +62,21 @@ fn modifiers(modifiers: &Modifiers) -> (bool, bool, bool, bool) {
     )
 }
 
-/// Counts a press at a screen point.
+/// How long ago, in microseconds, Windows queued the message being handled:
+/// a press waits while the page handles the one before, which Chromium's
+/// browser thread, never running the page's scripts, does not. Zero for a
+/// message without a time, or one too old to be a press's.
+fn waited() -> u64 {
+    // SAFETY: these read the thread's current message time and the clock.
+    let (queued, now) = unsafe { (GetMessageTime(), GetTickCount()) };
+    let waited = now.wrapping_sub(queued as u32);
+    if queued == 0 || waited > 10_000 {
+        return 0;
+    }
+    u64::from(waited) * 1000
+}
+
+/// Counts a press at a screen point, at when its message was queued.
 pub(super) fn press(button: i16, point: (i32, i32), held: &Modifiers) -> u32 {
     let mut now = FILETIME::default();
     // SAFETY: these read the clock and the system's mouse settings.
@@ -74,7 +88,8 @@ pub(super) fn press(button: i16, point: (i32, i32), held: &Modifiers) -> u32 {
             height: GetSystemMetrics(SM_CYDOUBLECLK),
         }
     };
-    let time = (u64::from(now.dwHighDateTime) << 32 | u64::from(now.dwLowDateTime)) / 10;
+    let time = ((u64::from(now.dwHighDateTime) << 32 | u64::from(now.dwLowDateTime)) / 10)
+        .saturating_sub(waited());
     let mut press = Press {
         time,
         point,
