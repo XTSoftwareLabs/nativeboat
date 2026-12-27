@@ -886,6 +886,106 @@ fn sorting_is_stable_puts_undefined_last_and_tolerates_bad_comparators() {
     assert!(message(&mut realm, thrown).contains("toSorted must be a function"));
 }
 
+/// FNV-1a of a text, as the probes that measured V8 hashed its orders.
+fn fnv(text: &str) -> u32 {
+    text.bytes().fold(2_166_136_261, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
+    })
+}
+
+/// Interleaved blocks of 20 and a descending tail, for runs that merge by
+/// galloping from either end.
+fn block_key(index: i64) -> i64 {
+    if index < 170 {
+        index + 20 * (index / 20) - i64::from(index % 7 == 0)
+    } else if index < 300 {
+        (index - 170) + 20 * ((index - 170) / 20) + 20
+    } else {
+        900 - index
+    }
+}
+
+/// Sorting makes V8's comparisons in V8's order (its PowerSort), so that a
+/// comparator that is not consistent leaves the order Chromium does. The
+/// call counts and order hashes are Electron 43's.
+#[test]
+fn sorting_compares_as_v8_does() {
+    let mut realm = Realm::new();
+    let calls = Rc::new(core::cell::Cell::new(0u32));
+    let indices = |realm: &Realm, count: u32| {
+        let values: Vec<Value> = (0..count).map(|index| n(f64::from(index))).collect();
+        array(realm, &values)
+    };
+    let pair = |args: &[Value]| match (&args[0], &args[1]) {
+        (Value::Number(left), Value::Number(right)) => (*left as i64, *right as i64),
+        _ => unreachable!(),
+    };
+    // Ties always put the right value first, as VS Code's keybinding order
+    // does for a command's default bindings.
+    let counted = calls.clone();
+    let blocks = function(&realm, move |_, _, args| {
+        counted.set(counted.get() + 1);
+        let (left, right) = pair(args);
+        let difference = block_key(left) - block_key(right);
+        Ok(n(if difference == 0 {
+            1.0
+        } else {
+            difference as f64
+        }))
+    });
+    let values = indices(&realm, 360);
+    call(&mut realm, &values, "sort", &[blocks]).unwrap();
+    assert_eq!(
+        (calls.get(), fnv(&show(&mut realm, &values))),
+        (524, 204_161_929)
+    );
+    // A comparator that lies now and then, through every merge path.
+    calls.set(0);
+    let (counted, seed) = (calls.clone(), Rc::new(core::cell::Cell::new(1u32)));
+    let liar = function(&realm, move |_, _, args| {
+        counted.set(counted.get() + 1);
+        seed.set(seed.get().wrapping_mul(1_103_515_245).wrapping_add(12_345));
+        let random = seed.get() >> 16;
+        if random % 5 == 0 {
+            return Ok(n(if random % 2 == 1 { 1.0 } else { -1.0 }));
+        }
+        let (left, right) = pair(args);
+        let difference = left % 97 - right % 97;
+        Ok(n(if difference == 0 {
+            1.0
+        } else {
+            difference as f64
+        }))
+    });
+    let values = indices(&realm, 2000);
+    call(&mut realm, &values, "sort", &[liar]).unwrap();
+    assert_eq!(
+        (calls.get(), fnv(&show(&mut realm, &values))),
+        (11_776, 3_747_677_551)
+    );
+    // Up to 16 values sort by binary insertion alone.
+    let order: Rc<RefCell<Vec<(i64, i64)>>> = Rc::default();
+    let seen = order.clone();
+    let thirds = function(&realm, move |_, _, args| {
+        let (left, right) = pair(args);
+        seen.borrow_mut().push((left, right));
+        let difference = left % 3 - right % 3;
+        Ok(n(if difference == 0 {
+            1.0
+        } else {
+            difference as f64
+        }))
+    });
+    let values = indices(&realm, 10);
+    call(&mut realm, &values, "sort", &[thirds]).unwrap();
+    assert_eq!(show(&mut realm, &values), "0,3,6,9,1,4,7,2,5,8");
+    assert_eq!(
+        order.borrow()[..6],
+        [(1, 0), (2, 1), (3, 1), (3, 0), (4, 1), (4, 2)]
+    );
+    assert_eq!(order.borrow().len(), 20);
+}
+
 #[test]
 fn copying_variants_leave_the_receiver_unchanged() {
     let mut realm = Realm::new();

@@ -611,8 +611,10 @@ fn compare_numbers(left: f64, right: f64) -> core::cmp::Ordering {
     }
 }
 
-/// Sorts numbers with a comparator (stable binary insertion) or
-/// numerically.
+/// Sorts numbers numerically, or with a comparator as V8 does: a top-down
+/// merge sort between two copies (its typed-array-sort.tq), so that the
+/// comparator sees the same calls, and leaves the same order, as in
+/// Chromium.
 fn sorted(
     realm: &mut Realm,
     mut values: Vec<Value>,
@@ -625,22 +627,51 @@ fn sorted(
         });
         return Ok(values);
     }
-    let mut result: Vec<Value> = Vec::with_capacity(values.len());
-    for value in values {
-        let (mut low, mut high) = (0, result.len());
-        while low < high {
-            let middle = (low + high) / 2;
-            let pair = [value.clone(), result[middle].clone()];
-            let order = ops::call(realm, comparator, Value::Undefined, &pair)?;
-            if ops::to_number(realm, &order)? < 0.0 {
-                high = middle;
-            } else {
-                low = middle + 1;
-            }
-        }
-        result.insert(low, value);
+    if values.len() < 2 {
+        return Ok(values);
     }
-    Ok(result)
+    let mut target = values.clone();
+    let length = values.len();
+    merge_sort(realm, comparator, &mut values, &mut target, 0, length)?;
+    Ok(target)
+}
+
+/// Sorts `[from, to)` of `source` into `target`, each half sorted into
+/// `source` first with `target` as the scratch copy; both start equal.
+fn merge_sort(
+    realm: &mut Realm,
+    comparator: &Value,
+    source: &mut [Value],
+    target: &mut [Value],
+    from: usize,
+    to: usize,
+) -> Result<(), Thrown> {
+    let middle = from + ((to - from) >> 1);
+    if middle - from > 1 {
+        merge_sort(realm, comparator, target, source, from, middle)?;
+    }
+    if to - middle > 1 {
+        merge_sort(realm, comparator, target, source, middle, to)?;
+    }
+    let (mut left, mut right) = (from, middle);
+    for slot in &mut target[from..to] {
+        let take_left = left < middle
+            && (right >= to
+                || crate::array_builtin::sort_order(
+                    realm,
+                    comparator,
+                    &source[left],
+                    &source[right],
+                )? <= 0.0);
+        if take_left {
+            *slot = source[left].clone();
+            left += 1;
+        } else {
+            *slot = source[right].clone();
+            right += 1;
+        }
+    }
+    Ok(())
 }
 
 fn comparator(realm: &Realm, args: &[Value]) -> Result<Value, Thrown> {

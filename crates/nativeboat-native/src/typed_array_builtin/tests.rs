@@ -481,6 +481,33 @@ fn prototype_methods() {
     assert_eq!(call(&mut realm, &values, "sort", &[]), "-1,0,0,3,NaN,NaN");
     let sorted = typed(&mut realm, "Uint8Array", &[1.0, 3.0, 2.0]);
     assert_eq!(call(&mut realm, &sorted, "sort", &[descending]), "3,2,1");
+    // A comparator sorts by V8's merge sort, with V8's calls: ties that
+    // put the right value first leave Electron's order (FNV-1a hashed).
+    let mut seed = 777u32;
+    let numbers: Vec<f64> = (0..300)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            f64::from((seed >> 16) % 50)
+        })
+        .collect();
+    let calls = alloc::rc::Rc::new(core::cell::Cell::new(0u32));
+    let counted = calls.clone();
+    let sloppy = function(&realm, false, move |realm, _, args| {
+        counted.set(counted.get() + 1);
+        let left = ops::to_number(realm, &args[0])?;
+        let right = ops::to_number(realm, &args[1])?;
+        Ok(Value::Number(if left == right {
+            1.0
+        } else {
+            left - right
+        }))
+    });
+    let numbers = typed(&mut realm, "Int32Array", &numbers);
+    let order = call(&mut realm, &numbers, "sort", &[sloppy]);
+    let hash = order.bytes().fold(2_166_136_261u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
+    });
+    assert_eq!((calls.get(), hash), (2094, 828_913_322));
     let filled = typed(&mut realm, "Int32Array", &[0.0, 0.0, 0.0]);
     assert_eq!(
         call(&mut realm, &filled, "fill", &[n(7.0), n(1.0)]),
