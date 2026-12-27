@@ -1909,10 +1909,18 @@ impl Handler for PageWindows {
     }
 
     fn above_control(&mut self, window: WindowId, control: u64, x: f32, y: f32) -> bool {
-        let (Some(page), Ok(control)) = (self.get(window), u32::try_from(control)) else {
+        let (Some(page), Ok(id)) = (self.get(window), u32::try_from(control)) else {
             return false;
         };
-        page.page.above_control(NodeId(control), x, y)
+        let above = page.page.above_control(NodeId(id), x, y);
+        // Input traces say why a press reaches a native control or the page.
+        if page.traced {
+            let described = page.page.describe_control_hit(NodeId(id), x, y);
+            nativeboat_native::platform::write_stderr(&alloc::format!(
+                "nativeboat: input above control {control} at {x:.1},{y:.1}: {above} ({described})\n"
+            ));
+        }
+        above
     }
 }
 
