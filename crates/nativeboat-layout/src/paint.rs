@@ -1721,7 +1721,11 @@ impl Painter<'_> {
         let node = *node;
         let rect = frame.local(geometry.rect);
         if !layer.generated {
-            self.scene.rects.insert(node, frame.region(rect).bounds());
+            let bounds = frame.region(rect).bounds();
+            self.scene.rects.insert(node, bounds);
+            if style.display == Display::TableCell {
+                self.cover_table_parts(node, bounds);
+            }
         }
         let visible = style.visibility == Visibility::Visible;
         let radii = radii(style, rect);
@@ -2250,6 +2254,31 @@ impl Painter<'_> {
             ),
             BackgroundBox::BorderBox | BackgroundBox::Text => (rect, radii),
         };
+        // A cell shows its row groups' and rows' backgrounds under its own,
+        // the outermost first, as browsers paint those of boxless parts.
+        if style.display == Display::TableCell && !layer.generated {
+            for part in self.table_parts(*node).into_iter().rev() {
+                let Some(part_style) = self.styles.get(part) else {
+                    continue;
+                };
+                if part_style.visibility != Visibility::Visible {
+                    continue;
+                }
+                if !part_style.background_color.is_transparent() {
+                    items.push(DisplayItem::Fill {
+                        rect,
+                        color: part_style.background_color,
+                        radii,
+                    });
+                }
+                self.background_image(
+                    &part_style.background_image,
+                    &ImageLayer::background(part_style),
+                    (rect, rect, radii),
+                    items,
+                );
+            }
+        }
         let (clip, clip_radii) = inner(style.background_clip);
         let painted = style.background_clip != BackgroundBox::Text;
         if painted
@@ -2530,6 +2559,54 @@ impl Painter<'_> {
         .filter(|style| style.display != Display::Contents)
         .map(|style| style.opacity.clamp(0.0, 1.0))
         .product()
+    }
+
+    /// The rows and row groups around a table cell, the innermost first:
+    /// they lay out as the table's grid of cells, with no boxes of their
+    /// own.
+    fn table_parts(&self, cell: NodeId) -> Vec<NodeId> {
+        core::iter::successors(self.dom.parent_element(cell), |part| {
+            self.dom.parent_element(*part)
+        })
+        .take_while(|part| {
+            self.styles.get(*part).is_some_and(|style| {
+                matches!(
+                    style.display,
+                    Display::TableRow
+                        | Display::TableRowGroup
+                        | Display::TableHeaderGroup
+                        | Display::TableFooterGroup
+                )
+            })
+        })
+        .collect()
+    }
+
+    /// A cell's rows and row groups reach over it, as Chromium's row boxes
+    /// span their cells: a cell spanning rows widens the row it starts in
+    /// but leaves its height to the row's other cells.
+    fn cover_table_parts(&mut self, cell: NodeId, bounds: Rect) {
+        let spans_rows = self
+            .dom
+            .get_attribute(cell, "rowspan")
+            .and_then(|span| span.trim().parse::<u32>().ok())
+            .is_some_and(|span| span != 1);
+        for part in self.table_parts(cell) {
+            let row = self
+                .styles
+                .get(part)
+                .is_some_and(|style| style.display == Display::TableRow);
+            let rect = match self.scene.rects.get(&part) {
+                Some(rect) if row && spans_rows => union(
+                    *rect,
+                    Rect::new(bounds.x, rect.y, bounds.width, rect.height),
+                ),
+                None if row && spans_rows => continue,
+                Some(rect) => union(*rect, bounds),
+                None => bounds,
+            };
+            self.scene.rects.insert(part, rect);
+        }
     }
 
     /// Line content no text run shows: the client rects of the elements
