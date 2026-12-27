@@ -52,6 +52,9 @@ struct Registry {
     /// Whether a handler is running, so a load it causes is not served
     /// again from inside it.
     serving: Cell<bool>,
+    /// `session.webRequest.onBeforeRequest`'s listener with the URL patterns
+    /// it asks for, none for every URL: Electron keeps one an event.
+    before_request: RefCell<Option<(Vec<String>, Value)>>,
 }
 
 /// The process's registry, created when the main process first registers a
@@ -73,6 +76,7 @@ fn registry_for(realm: &mut Realm) -> &'static Registry {
         main: realm as *mut Realm,
         schemes: RefCell::new(Vec::new()),
         serving: Cell::new(false),
+        before_request: RefCell::new(None),
     }));
     REGISTRY.store(registry as *const Registry as usize, Ordering::Release);
     registry
@@ -136,6 +140,160 @@ pub fn serves(url: &str) -> bool {
         .borrow()
         .iter()
         .any(|(known, _, _)| *known == scheme)
+}
+
+/// Sets `session.webRequest.onBeforeRequest`'s listener, which sees the
+/// requests whose URLs `patterns` match, or all; `None` removes it.
+pub(crate) fn set_before_request(
+    realm: &mut Realm,
+    patterns: Vec<String>,
+    listener: Option<Value>,
+) {
+    let registry = registry_for(realm);
+    *registry.before_request.borrow_mut() = listener.map(|listener| (patterns, listener));
+}
+
+/// Whether a match pattern of a request filter matches a URL: `<all_urls>`
+/// does, and a `*` matches any run of characters.
+fn matches_pattern(pattern: &str, url: &str) -> bool {
+    if pattern == "<all_urls>" {
+        return true;
+    }
+    let (pattern, url) = (pattern.as_bytes(), url.as_bytes());
+    let (mut at, mut on) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while on < url.len() {
+        if pattern.get(at) == Some(&b'*') {
+            star = Some((at, on));
+            at += 1;
+        } else if pattern.get(at) == Some(&url[on]) {
+            at += 1;
+            on += 1;
+        } else if let Some((star_at, star_on)) = star {
+            at = star_at + 1;
+            on = star_on + 1;
+            star = Some((star_at, star_on + 1));
+        } else {
+            return false;
+        }
+    }
+    pattern[at..].iter().all(|byte| *byte == b'*')
+}
+
+/// Whether the main process's `session.webRequest.onBeforeRequest`
+/// listener cancels a page's request for `url`: of a resource type such as
+/// `image`, from the frame whose URL is first in `frames`, inside those
+/// after it. A request the listener does not answer in time goes ahead.
+pub fn cancels(url: &str, resource_type: &str, frames: &[String]) -> bool {
+    let Some(registry) = registry() else {
+        return false;
+    };
+    let Some((patterns, listener)) = registry.before_request.borrow().clone() else {
+        return false;
+    };
+    if !patterns.is_empty() && !patterns.iter().any(|pattern| matches_pattern(pattern, url)) {
+        return false;
+    }
+    if registry.serving.replace(true) {
+        return false;
+    }
+    // SAFETY: as in `reply`.
+    let main = unsafe { &mut *registry.main };
+    let cancelled = ask_before_request(main, &listener, url, resource_type, frames);
+    registry.serving.set(false);
+    cancelled.unwrap_or(false)
+}
+
+/// The request's frames as the main process sees them: each with its URL
+/// and the frame it is inside as `parent`, the innermost returned.
+fn request_frame(realm: &mut Realm, frames: &[String]) -> Value {
+    let process = Value::Number(f64::from(crate::platform::process_id()));
+    let mut frame = Value::Null;
+    for url in frames.iter().rev() {
+        let object = realm.object();
+        for (name, value) in [
+            ("url", Value::str(url)),
+            ("processId", process.clone()),
+            ("osProcessId", process.clone()),
+            ("routingId", Value::Number(1.0)),
+            ("name", Value::str("")),
+            ("parent", frame.clone()),
+        ] {
+            object.define(Key::name(name), Property::data(value));
+        }
+        frame = Value::Object(object);
+    }
+    frame
+}
+
+fn ask_before_request(
+    realm: &mut Realm,
+    listener: &Value,
+    url: &str,
+    resource_type: &str,
+    frames: &[String],
+) -> Result<bool, Thrown> {
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+    let details = realm.object();
+    let frame = request_frame(realm, frames);
+    for (name, value) in [
+        (
+            "id",
+            Value::Number(NEXT_ID.fetch_add(1, Ordering::Relaxed) as f64),
+        ),
+        ("url", Value::str(url)),
+        ("method", Value::str("GET")),
+        ("resourceType", Value::str(resource_type)),
+        (
+            "referrer",
+            Value::str(frames.first().map_or("", String::as_str)),
+        ),
+        ("timestamp", Value::Number(crate::date_builtin::now())),
+        ("frame", frame),
+    ] {
+        details.define(Key::name(name), Property::data(value));
+    }
+    let answer: Rc<RefCell<Option<Value>>> = Rc::default();
+    let slot = answer.clone();
+    let callback = realm.function("callback", 1, false, move |_, _, args| {
+        slot.borrow_mut()
+            .get_or_insert(args.first().cloned().unwrap_or(Value::Undefined));
+        Ok(Value::Undefined)
+    });
+    ops::call(
+        realm,
+        listener,
+        Value::Undefined,
+        &[Value::Object(details), Value::Object(callback)],
+    )?;
+    if answer.borrow().is_none() {
+        realm.run_jobs()?;
+    }
+    let Some(answer) = answer.borrow_mut().take() else {
+        return Ok(false);
+    };
+    if !matches!(answer, Value::Object(_)) {
+        return Ok(false);
+    }
+    let cancel = ops::get_named(realm, &answer, "cancel")?;
+    Ok(ops::to_boolean(&cancel))
+}
+
+/// The strings of an array, or none when the value is not one.
+pub(crate) fn strings_of(realm: &mut Realm, value: &Value) -> Result<Vec<String>, Thrown> {
+    let Value::Object(_) = value else {
+        return Ok(Vec::new());
+    };
+    let length = ops::get_named(realm, value, "length")?;
+    let length = ops::to_number(realm, &length)?.clamp(0.0, 4096.0) as usize;
+    let mut strings = Vec::with_capacity(length);
+    for index in 0..length {
+        let item = ops::get(realm, value, &Key::Index(index as u32))?;
+        if let Value::String(text) = item {
+            strings.push(text.to_rust_lossy());
+        }
+    }
+    Ok(strings)
 }
 
 /// A handler's answer: its status, body and content type.

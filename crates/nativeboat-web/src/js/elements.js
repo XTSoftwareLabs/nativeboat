@@ -1467,6 +1467,23 @@ reflect(HTMLAreaElement.prototype, [['href', null, 'url'], ['target'], ['alt'], 
 
 // Downloads of http(s) images under way, with the callbacks waiting on each.
 const imageDownloads = new Map();
+// The URLs of the document's frame and of those it is inside, innermost
+// first, which the main process's request hooks see as the request's frame.
+const frameURLs = () => {
+  const urls = [];
+  let view = globalThis;
+  while (view && urls.length < 32) {
+    try {
+      urls.push(String(view.location.href));
+      const parent = view.parent;
+      if (!parent || parent === view) break;
+      view = parent;
+    } catch {
+      break;
+    }
+  }
+  return urls;
+};
 const downloadImage = (url, done) => {
   // An object URL's image is the bytes of its blob, while it names one.
   if (url.startsWith('blob:')) {
@@ -1488,14 +1505,14 @@ const downloadImage = (url, done) => {
     for (const callback of callbacks) callback(loaded);
   };
   if (!serviceController) {
-    page.fetchImage(url, finish);
+    page.fetchImage(url, finish, frameURLs());
     return;
   }
   // A page a service worker controls asks it first.
   serviceWorkerFetch(new Request(url)).then(
     (response) => {
       if (!response) {
-        page.fetchImage(url, finish);
+        page.fetchImage(url, finish, frameURLs());
         return;
       }
       if (!response.ok) {

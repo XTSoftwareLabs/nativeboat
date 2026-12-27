@@ -274,6 +274,56 @@ fn registered_schemes_are_served_by_their_handlers() {
         call(realm, &binding, "serves", &[Value::str("bytes:x")]),
         Ok(Value::Boolean(true))
     ));
+
+    // `webRequest.onBeforeRequest`'s listener sees a page's image requests
+    // with their frames and may cancel them: VS Code cancels SVG images
+    // unless a webview's frame asks.
+    assert!(!cancels("https://host/a.svg", "image", &[]));
+    let listener = Value::Object(realm.function("listener", 2, false, |realm, _, args| {
+        let url = ops::get_named(realm, &args[0], "url")?;
+        let url = ops::to_string(realm, &url)?.to_rust_lossy();
+        let kind = ops::get_named(realm, &args[0], "resourceType")?;
+        assert_eq!(ops::to_string(realm, &kind)?.to_rust_lossy(), "image");
+        let mut frame = ops::get_named(realm, &args[0], "frame")?;
+        let mut safe = false;
+        while let Value::Object(_) = frame {
+            let at = ops::get_named(realm, &frame, "url")?;
+            safe |= ops::to_string(realm, &at)?
+                .to_rust_lossy()
+                .starts_with("vscode-webview://");
+            frame = ops::get_named(realm, &frame, "parent")?;
+        }
+        let cancel = data_object(
+            realm,
+            "cancel",
+            Value::Boolean(url.ends_with(".svg") && !safe),
+        );
+        ops::call(realm, &args[1], Value::Undefined, &[cancel])?;
+        Ok(Value::Undefined)
+    }));
+    set_before_request(realm, Vec::new(), Some(listener.clone()));
+    let workbench = ["vscode-file://vscode-app/workbench.html".to_string()];
+    let webview = [
+        "vscode-webview://id/fake.html".to_string(),
+        "vscode-webview://id/index.html".to_string(),
+        workbench[0].clone(),
+    ];
+    assert!(cancels("https://host/a.svg", "image", &workbench));
+    assert!(!cancels("https://host/a.png", "image", &workbench));
+    assert!(!cancels("https://host/a.svg", "image", &webview));
+    // A filter's patterns choose the URLs the listener sees.
+    set_before_request(
+        realm,
+        vec!["https://only.example/*".to_string()],
+        Some(listener),
+    );
+    assert!(!cancels("https://host/a.svg", "image", &workbench));
+    assert!(cancels("https://only.example/a.svg", "image", &workbench));
+    set_before_request(realm, Vec::new(), None);
+    assert!(!cancels("https://only.example/a.svg", "image", &workbench));
+    assert!(matches_pattern("*://*/*", "https://host/a.svg"));
+    assert!(matches_pattern("<all_urls>", "data:,x"));
+    assert!(!matches_pattern("http://*/*", "https://host/a.svg"));
 }
 
 /// Schemes registered with the `standard` privilege are standard in pages,
