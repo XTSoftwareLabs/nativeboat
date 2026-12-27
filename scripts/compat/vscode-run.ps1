@@ -28,7 +28,9 @@ $executable = Get-ChildItem $Out -Filter *.exe | Where-Object { $_.Name -notlike
 if (-not $executable) { throw "No executable in $Out" }
 $user = Join-Path $OutputDirectory 'data\User'
 New-Item -ItemType Directory -Force $user | Out-Null
-$values = @{
+# Ordered, so every run writes the same file: a hashtable's order follows
+# string hashes, which differ from process to process.
+$values = [ordered]@{
     'workbench.startupEditor' = 'none'
     'chat.disableAIFeatures' = $true
     'telemetry.telemetryLevel' = 'off'
