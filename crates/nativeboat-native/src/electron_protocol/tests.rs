@@ -287,6 +287,11 @@ fn registered_schemes_are_served_by_their_handlers() {
         let mut frame = ops::get_named(realm, &args[0], "frame")?;
         let mut safe = false;
         while let Value::Object(_) = frame {
+            // As VS Code 1.145 asks before it reads the URL; a frame without
+            // the method made its listener throw, which let the image load.
+            let destroyed = ops::get_named(realm, &frame, "isDestroyed")?;
+            let destroyed = ops::call(realm, &destroyed, frame.clone(), &[])?;
+            assert!(matches!(destroyed, Value::Boolean(false)));
             let at = ops::get_named(realm, &frame, "url")?;
             safe |= ops::to_string(realm, &at)?
                 .to_rust_lossy()
