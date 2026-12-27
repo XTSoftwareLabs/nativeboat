@@ -28,6 +28,17 @@ Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Threading;
 public static class Snapshot {
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+
+    // Puts the cursor in the screen's bottom right corner, off the window:
+    // posted mouse messages leave it where it is, and Windows moves the
+    // mouse there over windows that change under it, as an application's
+    // child windows do, which would mix moves to it into a drag.
+    public static void Park() {
+        SetCursorPos(GetSystemMetrics(0) - 1, GetSystemMetrics(1) - 1);
+    }
+
     delegate bool EnumProc(IntPtr h, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr data);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -269,6 +280,8 @@ $env:APPDATA = "$profileDir\Roaming"
 $env:LOCALAPPDATA = "$profileDir\Local"
 $start = @{ FilePath = $Executable; RedirectStandardOutput = "$OutputDirectory\stdout.log"; RedirectStandardError = "$OutputDirectory\stderr.log"; PassThru = $true }
 if ($Arguments.Count) { $start.ArgumentList = $Arguments }
+# On a CI runner, nobody's cursor is moved.
+if ($env:GITHUB_ACTIONS) { [Snapshot]::Park() }
 $process = Start-Process @start
 Start-Sleep -Milliseconds ([int]($WaitSeconds * 1000))
 $process.Refresh()
