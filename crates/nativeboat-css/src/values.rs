@@ -111,6 +111,10 @@ pub struct LengthContext {
     /// The content box width and height of the nearest query container,
     /// for container query units; the viewport's without one.
     pub container: Option<(f32, f32)>,
+    /// The element's effective zoom (CSS Viewport's `zoom`): what lengths
+    /// other than font-relative ones are multiplied by, as font sizes
+    /// already are.
+    pub zoom: f32,
 }
 
 impl Default for LengthContext {
@@ -121,6 +125,7 @@ impl Default for LengthContext {
             viewport_width: 800.0,
             viewport_height: 600.0,
             container: None,
+            zoom: 1.0,
         }
     }
 }
@@ -128,13 +133,26 @@ impl Default for LengthContext {
 impl LengthContext {
     /// Converts a dimension to pixels.
     pub fn to_px(&self, value: f64, unit: &str) -> Option<f32> {
-        let value = value as f32;
-        Some(match unit.to_ascii_lowercase().as_str() {
+        let unit = unit.to_ascii_lowercase();
+        // Font sizes carry the zoom, so lengths relative to the element's
+        // own font do too.
+        Some(match unit.as_str() {
+            "em" => value as f32 * self.font_size,
+            "ex" | "ch" => value as f32 * self.font_size * 0.5,
+            "lh" => value as f32 * self.font_size * 1.2,
+            // Query containers' sizes are laid out, with their zoom.
+            container if container.starts_with("cq") => {
+                self.unzoomed_px(value as f32, container)?
+            }
+            _ => self.unzoomed_px(value as f32, &unit)? * self.zoom,
+        })
+    }
+
+    /// A dimension in pixels before the element's zoom applies.
+    fn unzoomed_px(&self, value: f32, unit: &str) -> Option<f32> {
+        Some(match unit {
             "px" => value,
-            "em" => value * self.font_size,
             "rem" => value * self.root_font_size,
-            "ex" | "ch" => value * self.font_size * 0.5,
-            "lh" => value * self.font_size * 1.2,
             "vw" | "svw" | "lvw" | "dvw" => value * self.viewport_width / 100.0,
             "vh" | "svh" | "lvh" | "dvh" => value * self.viewport_height / 100.0,
             "vmin" => value * self.viewport_width.min(self.viewport_height) / 100.0,
@@ -144,7 +162,7 @@ impl LengthContext {
                     .container
                     .unwrap_or((self.viewport_width, self.viewport_height));
                 value
-                    * match unit.to_ascii_lowercase().as_str() {
+                    * match unit {
                         "cqw" | "cqi" => width,
                         "cqh" | "cqb" => height,
                         "cqmin" => width.min(height),

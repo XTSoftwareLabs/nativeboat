@@ -81,6 +81,7 @@ const SAMPLES: &[(&str, &str)] = &[
     ("mask-size", "contain"),
     ("mask-position", "center"),
     ("opacity", "0.5"),
+    ("zoom", "125%"),
     ("visibility", "hidden"),
     ("overflow-x", "auto"),
     ("overflow-y", "scroll"),

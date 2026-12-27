@@ -1072,6 +1072,14 @@ impl DocumentPage {
         self.in_own_document(|| self.styled_here())
     }
 
+    /// An element's effective zoom, which its geometry is reported in.
+    fn zoom_of(&self, node: NodeId) -> f32 {
+        self.styled()
+            .and_then(|styled| styled.styles.get(node).map(|style| style.effective_zoom))
+            .filter(|zoom| *zoom > 0.0)
+            .unwrap_or(1.0)
+    }
+
     fn styled_here(&self) -> Option<Rc<Styled>> {
         let document = self.document.borrow().clone()?;
         let version = document.borrow().version();
@@ -1661,12 +1669,18 @@ impl DocumentPage {
                         }
                     }
                     text.push('>');
-                    // SVG elements show where scripts find them.
+                    // Elements show where scripts find them: SVG elements
+                    // too, and zoomed ones in their own coordinates.
                     if let Some(area) = rendered
                         .scene
                         .client_rect(node)
                         .or_else(|| self.script_rect(&rendered, &dom, node))
                     {
+                        let zoom = styled
+                            .styles
+                            .get(node)
+                            .map_or(1.0, |style| style.effective_zoom);
+                        let area = unzoomed(rect(area), zoom);
                         let _ = fmt::Write::write_fmt(
                             &mut text,
                             format_args!(
@@ -2203,6 +2217,20 @@ fn rect(value: nativeboat_ir::Rect) -> Rect {
     }
 }
 
+/// A rectangle in an element's own coordinates: layout's divided by its
+/// effective zoom, as Chromium reports element geometry.
+fn unzoomed(value: Rect, zoom: f32) -> Rect {
+    if zoom == 1.0 {
+        return value;
+    }
+    Rect {
+        x: value.x / zoom,
+        y: value.y / zoom,
+        width: value.width / zoom,
+        height: value.height / zoom,
+    }
+}
+
 macro_rules! platform {
     ($(fn $name:ident(&self $(, $arg:ident : $ty:ty)*) $(-> $result:ty)?; )*) => {
         $(fn $name(&self $(, $arg: $ty)*) $(-> $result)? { self.platform.$name($($arg),*) })*
@@ -2363,12 +2391,14 @@ impl Page for DocumentPage {
     }
     fn rect(&self, node: NodeId) -> Option<Rect> {
         let rendered = self.rendered()?;
+        let zoom = self.zoom_of(node);
         if let Some(found) = rendered.scene.client_rect(node) {
-            return Some(rect(found));
+            return Some(unzoomed(rect(found), zoom));
         }
         let document = self.document.borrow().clone()?;
         let dom = document.borrow();
-        self.script_rect(&rendered, &dom, node).map(rect)
+        self.script_rect(&rendered, &dom, node)
+            .map(|found| unzoomed(rect(found), zoom))
     }
     fn bbox(&self, node: NodeId) -> Option<Rect> {
         let document = self.document.borrow().clone()?;
@@ -2393,9 +2423,10 @@ impl Page for DocumentPage {
             let client = geometry.client_box();
             (client.width, client.height)
         };
-        // Whole pixels, as Chromium reports them, around exact borders; none
-        // of these is negative.
-        let round = |value: f32| (value + 0.5) as i32 as f32;
+        // Whole pixels of the element's own coordinates, as Chromium
+        // reports them, around exact borders; none of these is negative.
+        let zoom = self.zoom_of(node);
+        let round = |value: f32| (value / zoom + 0.5) as i32 as f32;
         Some(Rect {
             x: round(geometry.border[3]),
             y: round(geometry.border[0]),
@@ -2411,7 +2442,11 @@ impl Page for DocumentPage {
             return Some((layout.width.max(width), layout.height.max(height)));
         }
         let geometry = layout.boxes.get(&node)?;
-        Some((geometry.content_width, geometry.content_height))
+        let zoom = self.zoom_of(node);
+        Some((
+            geometry.content_width / zoom,
+            geometry.content_height / zoom,
+        ))
     }
     fn computed_style(&self, node: NodeId) -> Vec<(String, String)> {
         self.presented()

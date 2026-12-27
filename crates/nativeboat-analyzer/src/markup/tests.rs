@@ -192,7 +192,8 @@ fn stylesheets() {
     assert!(known_property("margin-inline-start"));
     assert!(known_property("all"));
     assert!(known_property("--x"));
-    assert!(!known_property("zoom"));
+    assert!(known_property("zoom"));
+    assert!(!known_property("initial-letter"));
 }
 
 #[test]

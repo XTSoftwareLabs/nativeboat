@@ -1413,3 +1413,54 @@ fn class_changes_reach_the_next_size_read() {
         .unwrap();
     assert_eq!(width(), room);
 }
+
+#[test]
+fn zoomed_elements_report_geometry_in_their_own_coordinates() {
+    // VS Code counter-zooms its title bar in a zoomed window: the bar's
+    // content lays out larger, and scripts measure it unzoomed.
+    let (page, dom) =
+        page("<div id=bar><div id=counter><span id=item>File</span></div></div><p id=plain>x</p>");
+    page.extend_stylesheets(vec![
+        "body { margin: 0 } #plain { margin: 0 } #bar { height: 42px } \
+         #counter { zoom: 1.2; height: 100%; width: 50%; display: flex } \
+         #item { display: block; width: 35px; height: 22px; margin-top: 7px; padding: 0 5px }"
+            .to_string(),
+    ]);
+    let id = |name: &str| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let bounds = |name: &str| {
+        page.rect(id(name)).map(|rect| {
+            let round = |value: f32| (value * 100.0).round() / 100.0;
+            (
+                round(rect.x),
+                round(rect.y),
+                round(rect.width),
+                round(rect.height),
+            )
+        })
+    };
+    // Percentages take the parent's size as laid out, so the counter
+    // zoomed bar is as tall as its parent: 42 laid out, 35 its own.
+    assert_eq!(bounds("bar"), Some((0.0, 0.0, 800.0, 42.0)));
+    assert_eq!(bounds("counter"), Some((0.0, 0.0, 333.33, 35.0)));
+    assert_eq!(bounds("item"), Some((0.0, 7.0, 45.0, 22.0)));
+    assert_eq!(
+        page.client(id("item")),
+        Some(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 45.0,
+            height: 22.0
+        })
+    );
+    assert_eq!(page.computed_style_value(id("item"), "width"), "35px");
+    assert_eq!(page.computed_style_value(id("item"), "margin-top"), "7px");
+    assert_eq!(page.computed_style_value(id("counter"), "zoom"), "1.2");
+    assert_eq!(bounds("plain").map(|bounds| bounds.1), Some(42.0));
+    let described = page.describe();
+    assert!(
+        described
+            .lines()
+            .any(|line| line.contains("id=\"item\"") && line.contains("> @0,7 45x22")),
+        "{described}"
+    );
+}

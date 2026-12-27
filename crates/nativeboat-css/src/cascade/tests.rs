@@ -967,3 +967,49 @@ fn candidate_lists_merge_in_cascade_order_without_repeats() {
     assert_eq!(merge_sorted(&[&[3, 5], &[]]), [3, 5]);
     assert!(merge_sorted(&[&[], &[]]).is_empty());
 }
+
+#[test]
+fn zoom_scales_lengths_and_what_descendants_inherit() {
+    // The counter zoom of a zoomed page's title bar: lengths, inherited
+    // font sizes and line heights take the effective zoom; percentages,
+    // numbers and font-relative lengths do not take it twice.
+    let css = "#root { --factor: 0.5; zoom: calc(1 / var(--factor)); font-size: 10px; \
+               line-height: 20px; width: 50%; padding-left: 4px } \
+               #text { zoom: 150%; margin-right: 2em; padding-top: 6px; \
+               border-top: 1px solid; opacity: 0.5 }";
+    let root = style_of(css, "root");
+    assert_eq!(root.zoom, 2.0);
+    assert_eq!(root.effective_zoom, 2.0);
+    assert_eq!(root.font_size, Px(20.0));
+    assert_eq!(root.padding.left, LengthPercentage::Px(8.0));
+    assert_eq!(root.width, Size::Length(LengthPercentage::Percent(0.5)));
+    // Computed style reports lengths unzoomed, and the zoom as declared.
+    assert_eq!(root.property_value("font-size").unwrap(), "10px");
+    assert_eq!(root.property_value("padding-left").unwrap(), "4px");
+    assert_eq!(root.property_value("padding").unwrap(), "0px 0px 0px 4px");
+    assert_eq!(root.property_value("line-height").unwrap(), "20px");
+    assert_eq!(root.property_value("zoom").unwrap(), "2");
+
+    let text = style_of(css, "text");
+    assert_eq!(text.effective_zoom, 3.0);
+    // The inherited font size and line height take the element's own zoom.
+    assert_eq!(text.font_size, Px(30.0));
+    assert_eq!(text.line_height, crate::types::LineHeight::Px(60.0));
+    assert_eq!(
+        text.margin.right,
+        crate::types::LengthPercentageAuto::Length(LengthPercentage::Px(60.0))
+    );
+    assert_eq!(text.padding.top, LengthPercentage::Px(18.0));
+    assert_eq!(text.opacity, 0.5);
+    assert_eq!(text.property_value("font-size").unwrap(), "10px");
+    assert_eq!(text.property_value("margin-right").unwrap(), "20px");
+    assert_eq!(text.property_value("padding-top").unwrap(), "6px");
+    assert_eq!(text.property_value("zoom").unwrap(), "1.5");
+
+    // Zero is one; negative zooms are invalid; keywords take the zoom.
+    let zero = style_of("#root { zoom: 0; font-size: medium }", "root");
+    assert_eq!((zero.zoom, zero.font_size), (1.0, Px(16.0)));
+    let twice = style_of("#root { zoom: 2; font-size: small }", "root");
+    assert_eq!(twice.font_size, Px(26.0));
+    assert_eq!(style_of("#root { zoom: -1 }", "root").zoom, 1.0);
+}

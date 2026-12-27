@@ -651,7 +651,7 @@ fn css_features() {
             .starts_with("clip-path, display keep their value")
     );
     assert_eq!(css_selector(":has").id, "css:selector:has");
-    assert_eq!(css_unknown_property("zoom").support, Partial);
+    assert_eq!(css_unknown_property("initial-letter").support, Partial);
 }
 
 #[test]
