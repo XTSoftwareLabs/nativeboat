@@ -1418,12 +1418,15 @@ fn class_changes_reach_the_next_size_read() {
 fn zoomed_elements_report_geometry_in_their_own_coordinates() {
     // VS Code counter-zooms its title bar in a zoomed window: the bar's
     // content lays out larger, and scripts measure it unzoomed.
-    let (page, dom) =
-        page("<div id=bar><div id=counter><span id=item>File</span></div></div><p id=plain>x</p>");
+    let (page, dom) = page(
+        "<div id=bar><div id=counter><span id=item>File</span></div></div><p id=plain>x</p>\
+         <iframe id=frame></iframe>",
+    );
     page.extend_stylesheets(vec![
         "body { margin: 0 } #plain { margin: 0 } #bar { height: 42px } \
          #counter { zoom: 1.2; height: 100%; width: 50%; display: flex } \
-         #item { display: block; width: 35px; height: 22px; margin-top: 7px; padding: 0 5px }"
+         #item { display: block; width: 35px; height: 22px; margin-top: 7px; padding: 0 5px } \
+         #frame { zoom: 2; border: 0 }"
             .to_string(),
     ]);
     let id = |name: &str| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
@@ -1456,6 +1459,12 @@ fn zoomed_elements_report_geometry_in_their_own_coordinates() {
     assert_eq!(page.computed_style_value(id("item"), "margin-top"), "7px");
     assert_eq!(page.computed_style_value(id("counter"), "zoom"), "1.2");
     assert_eq!(bounds("plain").map(|bounds| bounds.1), Some(42.0));
+    // Zoom multiplies a replaced element's natural size, so in its own
+    // coordinates a frame keeps its 300 by 150.
+    assert_eq!(
+        bounds("frame").map(|bounds| (bounds.2, bounds.3)),
+        Some((300.0, 150.0))
+    );
     let described = page.describe();
     assert!(
         described
