@@ -1633,7 +1633,9 @@ impl DocumentPage {
         };
         let dom = document.borrow();
         let mut text = String::new();
-        let mut stack = alloc::vec![(dom.document(), 0usize)];
+        // A window a page opened shows a document of its opener's tree.
+        let start = self.root.get().unwrap_or(dom.document());
+        let mut stack = alloc::vec![(start, 0usize)];
         while let Some((node, depth)) = stack.pop() {
             let indent = "  ".repeat(depth);
             match dom.local_name(node) {

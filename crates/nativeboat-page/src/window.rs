@@ -401,6 +401,16 @@ impl PageWindow {
         window: WindowId,
         parent: Option<alloc::rc::Weak<PageWindow>>,
     ) -> PageWindow {
+        let dump = nativeboat_native::platform::environment_value(&nativeboat_native::JsStr::from(
+            "NATIVEBOAT_DUMP_PAGE",
+        ))
+        .map(|path| path.to_rust_lossy())
+        .map(|path| match parent {
+            Some(_) => frame_dump_path(&path),
+            // A window a page opened describes its own document.
+            None if page.root() != Dom::DOCUMENT => window_dump_path(&path),
+            None => path,
+        });
         PageWindow {
             page,
             realm,
@@ -419,14 +429,7 @@ impl PageWindow {
                 &nativeboat_native::JsStr::from("NATIVEBOAT_TRACE_INPUT"),
             )
             .is_some(),
-            dump: nativeboat_native::platform::environment_value(&nativeboat_native::JsStr::from(
-                "NATIVEBOAT_DUMP_PAGE",
-            ))
-            .map(|path| path.to_rust_lossy())
-            .map(|path| match parent {
-                Some(_) => frame_dump_path(&path),
-                None => path,
-            }),
+            dump,
             dumped: Cell::new(None),
             rendered_viewport: Cell::new(None),
             observed: Cell::new(None),
@@ -1619,14 +1622,29 @@ fn frame_dump_path(path: &str) -> alloc::string::String {
     )
 }
 
+/// Where the description of a window a page opened goes: as a frame's, as
+/// `page.window1.txt` beside `page.txt`.
+fn window_dump_path(path: &str) -> alloc::string::String {
+    static WINDOWS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    numbered_path(
+        path,
+        "window",
+        WINDOWS.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1,
+    )
+}
+
 fn numbered_frame_path(path: &str, number: u32) -> alloc::string::String {
+    numbered_path(path, "frame", number)
+}
+
+fn numbered_path(path: &str, kind: &str, number: u32) -> alloc::string::String {
     let name_start = path.rfind(['\\', '/']).map_or(0, |at| at + 1);
     match path[name_start..].rfind('.') {
         Some(dot) => {
             let dot = name_start + dot;
-            alloc::format!("{}.frame{number}{}", &path[..dot], &path[dot..])
+            alloc::format!("{}.{kind}{number}{}", &path[..dot], &path[dot..])
         }
-        None => alloc::format!("{path}.frame{number}"),
+        None => alloc::format!("{path}.{kind}{number}"),
     }
 }
 
