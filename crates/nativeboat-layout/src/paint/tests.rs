@@ -655,6 +655,7 @@ fn page_measured(dom: Dom, css: &str, chromium: u32, measurer: &dyn TextMeasurer
         viewport: (400.0, 300.0),
         measurer,
         image_size: &|_| Some((40.0, 20.0)),
+        image_failed: &|_| false,
     };
     let layout = layout(&dom, &styles, &options);
     let release = Release(chromium);
@@ -3723,6 +3724,7 @@ fn transparent_windows_show_through_where_the_page_paints_nothing() {
             viewport: (400.0, 300.0),
             measurer: &Mono,
             image_size: &|_| None,
+            image_failed: &|_| false,
         };
         let layout = layout(&dom, &styles, &options);
         scene_over(

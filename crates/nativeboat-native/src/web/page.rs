@@ -123,6 +123,9 @@ pub trait Page {
     fn add_image(&self, _url: &str, _bytes: &[u8]) -> bool {
         false
     }
+    /// Learns that the image at a URL failed to download, or its request
+    /// was cancelled, so that the page shows it broken.
+    fn image_failed(&self, _url: &str) {}
     /// Keeps the bytes of the font file at a URL that the page got as a
     /// service worker answered, for the `@font-face` rules that name it.
     fn add_font_data(&self, _url: &str, _bytes: &[u8]) {}
@@ -662,6 +665,11 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
         let url = text(realm, args, 0)?;
         let bytes = crate::typed_array_builtin::view_bytes(arg(args, 1)).unwrap_or_default();
         Ok(Value::Boolean(page.add_image(&url, &bytes)))
+    }),
+    ("imageFailed", |page, realm, args| {
+        let url = text(realm, args, 0)?;
+        page.image_failed(&url);
+        unit()
     }),
     ("loadStorage", |page, _, _| {
         Ok(optional_string(page.load_storage().as_deref()))

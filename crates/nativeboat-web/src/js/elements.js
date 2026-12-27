@@ -1489,6 +1489,7 @@ const downloadImage = (url, done) => {
   if (url.startsWith('blob:')) {
     const blob = objectURLs.get(url);
     const loaded = blob instanceof Blob && page.addImage(url, blob._bytes);
+    if (!loaded) page.imageFailed(url);
     setTimeout(() => done(loaded), 0);
     return;
   }
@@ -1500,6 +1501,8 @@ const downloadImage = (url, done) => {
   imageDownloads.set(url, [done]);
   const finish = (bytes) => {
     const loaded = bytes !== null && page.addImage(url, bytes);
+    // A failed or cancelled download leaves a broken image.
+    if (!loaded) page.imageFailed(url);
     const callbacks = imageDownloads.get(url);
     imageDownloads.delete(url);
     for (const callback of callbacks) callback(loaded);

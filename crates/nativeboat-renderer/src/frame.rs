@@ -310,6 +310,7 @@ impl Frame {
                 viewport,
                 measurer: self.measurer.as_ref(),
                 image_size: &image_size,
+                image_failed: &|_| false,
             };
             let layout = layout(&dom, &styles, &options);
             drop(dom);

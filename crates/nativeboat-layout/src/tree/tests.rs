@@ -303,6 +303,7 @@ fn lay_out_dom_in(dom: &Dom, css: &str, environment: &StyleEnvironment) -> Layou
         viewport: (400.0, 300.0),
         measurer: &Mono,
         image_size: &natural,
+        image_failed: &|_| false,
     };
     layout(dom, &styles, &options)
 }
@@ -343,6 +344,7 @@ fn boxes_lie_at_sixty_fourths_of_device_pixels_as_chromium_lays_them_out() {
             viewport: (400.0, 300.0),
             measurer: &Device(pixel),
             image_size: &natural,
+            image_failed: &|_| false,
         };
         let result = layout(&dom, &styles, &options);
         (rect(&dom, &result, "lines"), rect(&dom, &result, "after"))
@@ -402,6 +404,7 @@ fn text_fields_take_the_average_and_widest_characters_of_their_font() {
         viewport: (400.0, 300.0),
         measurer: &Fields,
         image_size: &natural,
+        image_failed: &|_| false,
     };
     let result = layout(&dom, &styles, &options);
     let width = |id: &str| rect(&dom, &result, id).width;
@@ -985,6 +988,7 @@ fn empty_and_unstyled_documents() {
         viewport: (100.0, 100.0),
         measurer: &Mono,
         image_size: &natural,
+        image_failed: &|_| false,
     };
     assert!(format!("{options:?}").contains("viewport"));
     let result = layout(&dom, &styles, &options);
@@ -1236,6 +1240,7 @@ fn generated_content_needs_items() {
         viewport: (10.0, 10.0),
         measurer: &Mono,
         image_size: &natural,
+        image_failed: &|_| false,
     };
     let builder = Builder {
         dom: &dom,
@@ -1552,6 +1557,54 @@ fn broken_images_show_their_alternative_text() {
     assert!(rect(&dom, &result, "broken").width > 0.0);
     assert_eq!(rect(&dom, &result, "sized").width, 5.0);
     assert_eq!(rect(&dom, &result, "fine").width, 40.0);
+}
+
+/// Images that failed to load lay out as Chromium shows broken images:
+/// measured in Electron, an inline one is its 16 by 16 icon (and its
+/// alternative text) whatever width it is given, unless it is given both a
+/// width and a height; a block one takes its width; an empty `alt` shows
+/// nothing.
+#[test]
+fn failed_images_lay_out_as_broken_images() {
+    let dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div><img id=width src=bad.png width=300></div>\
+         <div><img id=both src=bad.png width=300 height=40></div>\
+         <div><img id=css src=bad.png style='width: 300px'></div>\
+         <div><img id=css-both src=bad.png style='width: 300px; height: 40px'></div>\
+         <div><img id=none src=bad.png></div>\
+         <div><img id=empty src=bad.png alt='' width=300></div>\
+         <div><img id=text src=bad.png alt=CI width=300></div>\
+         <div><img id=block src=bad.png width=300 style='display: block'></div>\
+         <div><img id=small src=bad.png width=10 height=10></div>\
+         <div><img id=fine src=ok.png width=300></div>",
+    ));
+    let sheets = [SheetRef {
+        sheet: user_agent_stylesheet(),
+        origin: Origin::UserAgent,
+    }];
+    let styles = Styles::compute(&dom, &sheets, &StyleEnvironment::default());
+    let options = LayoutOptions {
+        viewport: (400.0, 300.0),
+        measurer: &Mono,
+        image_size: &|url| (url != "bad.png").then_some((40.0, 20.0)),
+        image_failed: &|url| url == "bad.png",
+    };
+    let result = layout(&dom, &styles, &options);
+    let size = |id: &str| {
+        let rect = rect(&dom, &result, id);
+        (rect.width, rect.height)
+    };
+    assert_eq!(size("width"), (16.0, 16.0));
+    assert_eq!(size("both"), (300.0, 40.0));
+    assert_eq!(size("css"), (16.0, 16.0));
+    assert_eq!(size("css-both"), (300.0, 40.0));
+    assert_eq!(size("none"), (16.0, 16.0));
+    assert_eq!(size("empty"), (0.0, 0.0));
+    // The icon, then the two letters of the text.
+    assert_eq!(size("text").0, 32.0);
+    assert_eq!(size("block"), (300.0, 16.0));
+    assert_eq!(size("small"), (10.0, 10.0));
+    assert_eq!(size("fine"), (300.0, 150.0));
 }
 
 #[test]
@@ -2000,6 +2053,7 @@ fn cached_layouts_match_fresh_ones_after_edits() {
         viewport: (300.0, 200.0),
         measurer: &Mono,
         image_size: &natural,
+        image_failed: &|_| false,
     };
     let mut cache = LayoutCache::default();
     let check = |dom: &Dom, cache: &mut LayoutCache| {
@@ -2073,6 +2127,7 @@ fn cached_layout_timing() {
         viewport: (300.0, 200.0),
         measurer: &Mono,
         image_size: &natural,
+        image_failed: &|_| false,
     };
     let mut cache = LayoutCache::default();
     let styles = styles_of(&dom, "");

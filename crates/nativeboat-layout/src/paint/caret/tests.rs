@@ -53,6 +53,7 @@ impl Page {
             viewport: (400.0, 300.0),
             measurer: &Mono,
             image_size: &|_| None,
+            image_failed: &|_| false,
         };
         let layout = layout(&dom, &styles, &options);
         let scene = scene(&dom, &styles, &layout, (400.0, 300.0));

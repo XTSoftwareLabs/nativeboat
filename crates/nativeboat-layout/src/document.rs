@@ -68,6 +68,7 @@ pub fn layout_document(
         viewport,
         measurer,
         image_size,
+        image_failed: &|_| false,
     };
     let layout = layout(&dom, &styles, &options);
     let scene = scene(&dom, &styles, &layout, viewport);

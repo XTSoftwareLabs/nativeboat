@@ -117,6 +117,9 @@ pub trait Page {
     fn add_image(&self, _url: &str, _bytes: &[u8]) -> bool {
         false
     }
+    /// Learns that the image at a URL failed to download, or its request
+    /// was cancelled, so that the page shows it broken.
+    fn image_failed(&self, _url: &str) {}
     /// The media at a URL as a media element loads it; `None` when it
     /// cannot be read.
     fn load_media(&self, _url: &str) -> Option<LoadedMedia> {

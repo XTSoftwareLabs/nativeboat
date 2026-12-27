@@ -978,6 +978,11 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
         let bytes = JsUint8Array::from_object(bytes)?.to_vec(context)?;
         Ok(JsValue::from(page.add_image(&url, &bytes)))
     }),
+    ("imageFailed", |page, args, context| {
+        let url = text(args, 0, context)?;
+        page.image_failed(&url);
+        unit()
+    }),
     // It reads media as it is asked for, calling back at once.
     ("loadMedia", |page, args, context| {
         let url = text(args, 0, context)?;
