@@ -87,6 +87,22 @@ public static class Snapshot {
     }
 
     [DllImport("user32.dll")] static extern IntPtr RealChildWindowFromPoint(IntPtr parent, POINT point);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref POINT point);
+
+    // The window a mouse message at a client point goes to, as Windows
+    // routes the mouse: the child there, unless its hit test is transparent
+    // at the point (a control under page content), which passes it to the
+    // window itself.
+    static IntPtr Under(IntPtr window, POINT point) {
+        IntPtr child = RealChildWindowFromPoint(window, point);
+        if (child == IntPtr.Zero || child == window) return window;
+        var screen = point;
+        ClientToScreen(window, ref screen);
+        IntPtr hit;
+        SendMessageTimeout(child, 0x0084, IntPtr.Zero, (IntPtr)((screen.Y << 16) | (screen.X & 0xFFFF)), 2, 5000, out hit);
+        return hit == (IntPtr)(-1) ? window : child;
+    }
+
     [DllImport("user32.dll")] static extern int MapWindowPoints(IntPtr from, IntPtr to, ref POINT point, uint count);
     public struct POINT { public int X, Y; }
 
@@ -95,8 +111,7 @@ public static class Snapshot {
     // click, rclick or dclick.
     public static void Mouse(IntPtr window, string kind, int x, int y) {
         var point = new POINT { X = x, Y = y };
-        IntPtr target = RealChildWindowFromPoint(window, point);
-        if (target == IntPtr.Zero) target = window;
+        IntPtr target = Under(window, point);
         MapWindowPoints(window, target, ref point, 1);
         IntPtr at = (IntPtr)((point.Y << 16) | (point.X & 0xFFFF));
         PostMessage(target, 0x0200, IntPtr.Zero, at);
