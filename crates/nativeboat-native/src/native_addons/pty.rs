@@ -3,7 +3,12 @@
 //! node-pty's Windows terminal does, and gives a terminal with `pid`,
 //! `cols`, `rows`, `process` (the terminal's name), `onData` and `onExit`
 //! events (also `on('data' | 'exit')`), `write`, `resize`, `clear`,
-//! `kill`, `pause` and `resume`.
+//! `setParentWindow`, `kill`, `pause` and `resume`.
+//!
+//! With `useConptyDll`, the pseudoconsole is that of the conpty.dll
+//! node-pty ships, as node-pty uses it: a newer console host than
+//! Windows', which also clears its buffer and takes an owner window.
+//! Without the file, Windows' own serves.
 //!
 //! Output is read on the I/O pool and given as UTF-8 text, a character
 //! split across reads waiting for its remaining bytes. When the program
@@ -90,6 +95,8 @@ unsafe extern "system" {
     fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
     fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
     fn TerminateProcess(process: *mut c_void, exit_code: u32) -> i32;
+    fn LoadLibraryExW(name: *const u16, file: Handle, flags: u32) -> Handle;
+    fn GetProcAddress(module: Handle, name: *const u8) -> *const c_void;
 }
 
 type CreatePipeFn = unsafe extern "system" fn(*mut Handle, *mut Handle, *mut c_void, u32) -> i32;
@@ -97,6 +104,8 @@ type CreatePseudoConsoleFn =
     unsafe extern "system" fn(Coord, Handle, Handle, u32, *mut Handle) -> i32;
 type ResizePseudoConsoleFn = unsafe extern "system" fn(Handle, Coord) -> i32;
 type ClosePseudoConsoleFn = unsafe extern "system" fn(Handle);
+type ClearPseudoConsoleFn = unsafe extern "system" fn(Handle) -> i32;
+type ReparentPseudoConsoleFn = unsafe extern "system" fn(Handle, Handle) -> i32;
 type InitializeAttributesFn = unsafe extern "system" fn(*mut c_void, u32, u32, *mut usize) -> i32;
 type UpdateAttributeFn = unsafe extern "system" fn(
     *mut c_void,
@@ -143,6 +152,93 @@ macro_rules! procedure {
             unsafe { core::mem::transmute::<*const c_void, $kind>(procedure) }
         })
     };
+}
+
+/// The pseudoconsole functions a terminal calls: Windows' own, or those
+/// of node-pty's conpty.dll, which also clear and reparent.
+#[derive(Clone, Copy)]
+struct Conpty {
+    create: CreatePseudoConsoleFn,
+    resize: ResizePseudoConsoleFn,
+    close: ClosePseudoConsoleFn,
+    clear: Option<ClearPseudoConsoleFn>,
+    reparent: Option<ReparentPseudoConsoleFn>,
+}
+
+/// Windows' pseudoconsole, in kernel32.
+fn system_conpty() -> Option<Conpty> {
+    Some(Conpty {
+        create: procedure!(c"CreatePseudoConsole", CreatePseudoConsoleFn)?,
+        resize: procedure!(c"ResizePseudoConsole", ResizePseudoConsoleFn)?,
+        close: procedure!(c"ClosePseudoConsole", ClosePseudoConsoleFn)?,
+        clear: None,
+        reparent: None,
+    })
+}
+
+/// Where node-pty's conpty.dll may be in the application directory `app`
+/// (with its trailing separator): in a `conpty` folder beside node-pty's
+/// binary, which node-pty looks for in `build\Release`, `build\Debug`,
+/// then its prebuilt binaries for this platform.
+fn conpty_paths(app: &str) -> Vec<String> {
+    let prebuilt = if cfg!(target_arch = "aarch64") {
+        "prebuilds\\win32-arm64"
+    } else {
+        "prebuilds\\win32-x64"
+    };
+    ["build\\Release", "build\\Debug", prebuilt]
+        .iter()
+        .map(|folder| alloc::format!("{app}node_modules\\node-pty\\{folder}\\conpty\\conpty.dll"))
+        .collect()
+}
+
+/// node-pty's conpty.dll in the application directory, with its
+/// `Conpty`-named functions. It starts the OpenConsole.exe beside it.
+fn bundled_conpty(app: &str) -> Option<Conpty> {
+    const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x8;
+    conpty_paths(app).iter().find_map(|path| {
+        let name = wide(path);
+        // SAFETY: the path is nul-terminated; the library's own folder is
+        // searched for what it needs, and a null module is skipped. It
+        // stays loaded for the functions taken from it.
+        let module = unsafe {
+            LoadLibraryExW(
+                name.as_ptr(),
+                core::ptr::null_mut(),
+                LOAD_WITH_ALTERED_SEARCH_PATH,
+            )
+        };
+        if module.is_null() {
+            return None;
+        }
+        let find = |name: &core::ffi::CStr| {
+            // SAFETY: the module is loaded and the name nul-terminated.
+            let procedure = unsafe { GetProcAddress(module, name.as_ptr().cast()) };
+            (!procedure.is_null()).then_some(procedure)
+        };
+        // SAFETY: conpty.dll's functions have the signatures of their
+        // kernel32 namesakes, and its reparenting takes the console and a
+        // window.
+        unsafe {
+            Some(Conpty {
+                create: core::mem::transmute::<*const c_void, CreatePseudoConsoleFn>(find(
+                    c"ConptyCreatePseudoConsole",
+                )?),
+                resize: core::mem::transmute::<*const c_void, ResizePseudoConsoleFn>(find(
+                    c"ConptyResizePseudoConsole",
+                )?),
+                close: core::mem::transmute::<*const c_void, ClosePseudoConsoleFn>(find(
+                    c"ConptyClosePseudoConsole",
+                )?),
+                clear: find(c"ConptyClearPseudoConsole").map(|procedure| {
+                    core::mem::transmute::<*const c_void, ClearPseudoConsoleFn>(procedure)
+                }),
+                reparent: find(c"ConptyReparentPseudoConsole").map(|procedure| {
+                    core::mem::transmute::<*const c_void, ReparentPseudoConsoleFn>(procedure)
+                }),
+            })
+        }
+    })
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -253,6 +349,7 @@ fn environment_block(variables: &[(String, String)]) -> Vec<u16> {
 }
 
 struct Terminal {
+    conpty: Conpty,
     console: Cell<usize>,
     input: Cell<usize>,
     output: Cell<usize>,
@@ -274,11 +371,9 @@ struct Terminal {
 impl Terminal {
     fn close_console(&self) {
         let console = self.console.replace(0);
-        if console != 0
-            && let Some(close) = procedure!(c"ClosePseudoConsole", ClosePseudoConsoleFn)
-        {
+        if console != 0 {
             // SAFETY: the pseudoconsole was created by `spawn` and is closed once.
-            unsafe { close(console as Handle) };
+            unsafe { (self.conpty.close)(console as Handle) };
         }
     }
 }
@@ -429,13 +524,12 @@ fn wait(realm: &mut Realm, terminal: Rc<Terminal>) {
             // Closing can wait for the output to be read: it runs on the
             // pool while the reader drains it.
             let closer = waiter.clone();
+            let close = waiter.conpty.close;
             let _ = realm.submit_io(
                 move || {
-                    if let Some(close) = procedure!(c"ClosePseudoConsole", ClosePseudoConsoleFn) {
-                        // SAFETY: the pseudoconsole was taken from the
-                        // terminal and is closed once.
-                        unsafe { close(console as Handle) };
-                    }
+                    // SAFETY: the pseudoconsole was taken from the terminal
+                    // and is closed once.
+                    unsafe { close(console as Handle) };
                 },
                 move |realm, ()| finish(realm, &closer),
             );
@@ -554,17 +648,27 @@ fn spawn(realm: &mut Realm, args: &[Value]) -> crate::Completion {
             ops::get_named(realm, &options, "conptyInheritCursor")?,
             Value::Boolean(true)
         );
+    let bundled = matches!(&options, Value::Object(_))
+        && matches!(
+            ops::get_named(realm, &options, "useConptyDll")?,
+            Value::Boolean(true)
+        );
+    let mut conpty = None;
+    if bundled && let Value::String(app) = crate::process_builtin::app_path(realm)? {
+        conpty = bundled_conpty(&app.to_rust_lossy());
+    }
+    let conpty = conpty.or_else(system_conpty);
 
     let (
         Some(create_pipe),
-        Some(create_console),
+        Some(conpty),
         Some(initialize),
         Some(update),
         Some(delete),
         Some(create_process),
     ) = (
         procedure!(c"CreatePipe", CreatePipeFn),
-        procedure!(c"CreatePseudoConsole", CreatePseudoConsoleFn),
+        conpty,
         procedure!(c"InitializeProcThreadAttributeList", InitializeAttributesFn),
         procedure!(c"UpdateProcThreadAttribute", UpdateAttributeFn),
         procedure!(c"DeleteProcThreadAttributeList", DeleteAttributesFn),
@@ -607,7 +711,7 @@ fn spawn(realm: &mut Realm, args: &[Value]) -> crate::Completion {
         0
     };
     // SAFETY: the pipe ends are open; the console out-pointer is writable.
-    let status = unsafe { create_console(size, input_read, output_write, flags, &mut console) };
+    let status = unsafe { (conpty.create)(size, input_read, output_write, flags, &mut console) };
     // SAFETY: the pseudoconsole holds its own references to these ends.
     unsafe {
         CloseHandle(input_read);
@@ -675,6 +779,7 @@ fn spawn(realm: &mut Realm, args: &[Value]) -> crate::Completion {
     // SAFETY: the list was initialized above.
     unsafe { delete(list) };
     let terminal = Rc::new(Terminal {
+        conpty,
         console: Cell::new(console as usize),
         input: Cell::new(input_write as usize),
         output: Cell::new(output_read as usize),
@@ -847,19 +952,55 @@ fn terminal_object(realm: &mut Realm, terminal: &Rc<Terminal>, name: String) -> 
         resizer.cols.set(cols);
         resizer.rows.set(rows);
         let console = resizer.console.get();
-        if console != 0
-            && let Some(resize) = procedure!(c"ResizePseudoConsole", ResizePseudoConsoleFn)
-        {
+        if console != 0 {
             let size = Coord {
                 x: cols as i16,
                 y: rows as i16,
             };
             // SAFETY: the pseudoconsole is open.
-            unsafe { resize(console as Handle, size) };
+            unsafe { (resizer.conpty.resize)(console as Handle, size) };
         }
         Ok(Value::Undefined)
     });
-    method(realm, &object, "clear", |_, _, _| Ok(Value::Undefined));
+    // Only conpty.dll clears its buffer, as in node-pty.
+    let clearer = terminal.clone();
+    method(realm, &object, "clear", move |_, _, _| {
+        let console = clearer.console.get();
+        if console != 0
+            && let Some(clear) = clearer.conpty.clear
+        {
+            // SAFETY: the pseudoconsole is open.
+            unsafe { clear(console as Handle) };
+        }
+        Ok(Value::Undefined)
+    });
+    // The window that owns the console's window, given as the bytes of its
+    // handle, as `getNativeWindowHandle()` returns them: whether conpty.dll
+    // took the request, which Windows' pseudoconsole cannot.
+    let reparenter = terminal.clone();
+    method(realm, &object, "setParentWindow", move |realm, _, args| {
+        let Some(window) = crate::typed_array_builtin::view_bytes(&arg(args, 0))
+            .and_then(|bytes| {
+                <[u8; core::mem::size_of::<usize>()]>::try_from(bytes.as_slice()).ok()
+            })
+            .map(usize::from_ne_bytes)
+        else {
+            return Err(spawn_error(
+                realm,
+                "pty.reparent: hwnd must be a Buffer the size of an HWND",
+            ));
+        };
+        let console = reparenter.console.get();
+        let sent = match reparenter.conpty.reparent {
+            Some(reparent) if console != 0 => {
+                // SAFETY: the pseudoconsole is open; the window is a handle
+                // value, which conpty.dll checks.
+                unsafe { reparent(console as Handle, window as Handle) >= 0 }
+            }
+            _ => false,
+        };
+        Ok(Value::Boolean(sent))
+    });
     let killer = terminal.clone();
     method(realm, &object, "kill", move |_, _, _| {
         let process = killer.process.get();
@@ -934,6 +1075,40 @@ mod tests {
             "x \"C:\\a b\\\\\""
         );
         assert_eq!(command_line("x", &Value::str("-l"), &[]), "x -l");
+    }
+
+    #[test]
+    fn conpty_dll_is_looked_for_where_node_pty_keeps_its_binary() {
+        let prebuilt = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x64"
+        };
+        assert_eq!(
+            conpty_paths("C:\\app\\"),
+            [
+                String::from("C:\\app\\node_modules\\node-pty\\build\\Release\\conpty\\conpty.dll"),
+                String::from("C:\\app\\node_modules\\node-pty\\build\\Debug\\conpty\\conpty.dll"),
+                alloc::format!(
+                    "C:\\app\\node_modules\\node-pty\\prebuilds\\win32-{prebuilt}\\conpty\\conpty.dll"
+                ),
+            ]
+        );
+        // A folder without the file has none to load, and a library
+        // without conpty.dll's functions serves as none.
+        assert!(bundled_conpty("C:\\nowhere-nativeboat\\").is_none());
+        let app = std::env::temp_dir().join(alloc::format!("nb-conpty-{}", std::process::id()));
+        let folder = app.join("node_modules\\node-pty\\build\\Release\\conpty");
+        std::fs::create_dir_all(&folder).unwrap();
+        let system = std::env::var("SystemRoot").unwrap();
+        std::fs::copy(
+            alloc::format!("{system}\\System32\\version.dll"),
+            folder.join("conpty.dll"),
+        )
+        .unwrap();
+        let app_path = alloc::format!("{}\\", app.display());
+        assert!(bundled_conpty(&app_path).is_none());
+        let _ = std::fs::remove_dir_all(&app);
     }
 
     #[test]
