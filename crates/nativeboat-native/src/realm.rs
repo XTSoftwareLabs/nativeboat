@@ -236,6 +236,9 @@ pub struct Realm {
     pub(crate) electron_window_menus: Vec<(usize, Object)>,
     /// Monotonic command ID for menu items in this Realm.
     pub(crate) electron_next_menu_id: u16,
+    /// Popups `Menu.popup` queued that have not closed yet: their token,
+    /// items, options and owner window.
+    pub(crate) electron_popups: Vec<(u32, Value, Value, Option<usize>)>,
     /// Whether menu items changed since the native menus were last built;
     /// the next host step rebuilds them once.
     pub(crate) electron_menus_changed: bool,
@@ -1032,6 +1035,7 @@ impl Realm {
             electron_application_menu: None,
             electron_window_menus: Vec::new(),
             electron_next_menu_id: 1,
+            electron_popups: Vec::new(),
             electron_menus_changed: false,
             electron_installed_menus: Vec::new(),
             name_keys: crate::table::HashMap::new(),

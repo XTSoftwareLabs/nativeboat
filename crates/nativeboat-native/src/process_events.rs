@@ -206,6 +206,10 @@ impl Realm {
     /// Runs the work due in a host-driven context, handling uncaught
     /// exceptions; the exit status when one ends the program.
     pub fn step_host(&mut self) -> Result<crate::HostWait, i32> {
+        // A popup that closed since the last step is a task of its own.
+        if let Err(thrown) = crate::electron_menu::finish_popups(self) {
+            self.queue_host_error(thrown);
+        }
         for thrown in core::mem::take(&mut self.host_errors) {
             if let Some(status) = self.fatal(thrown) {
                 return Err(status);

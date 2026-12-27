@@ -5,7 +5,9 @@
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::mem::size_of;
-use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{
+    AtomicBool, AtomicI64, AtomicPtr, AtomicU16, AtomicU32, AtomicUsize, Ordering,
+};
 
 type Hwnd = *mut c_void;
 type Hinstance = *mut c_void;
@@ -242,6 +244,14 @@ unsafe extern "system" {
         parameters: *const c_void,
     ) -> u32;
     fn GetFocus() -> Hwnd;
+    fn SetTimer(
+        window: Hwnd,
+        id: usize,
+        milliseconds: u32,
+        procedure: Option<unsafe extern "system" fn(Hwnd, u32, usize, u32)>,
+    ) -> usize;
+    fn KillTimer(window: Hwnd, id: usize) -> i32;
+    fn EndMenu() -> i32;
     fn ClientToScreen(window: Hwnd, point: *mut frame::Point) -> i32;
     fn GetCursorPos(point: *mut frame::Point) -> i32;
     fn SendMessageW(window: Hwnd, message: u32, wparam: usize, lparam: isize) -> isize;
@@ -1619,6 +1629,130 @@ fn menu_point(owner: Option<Window>, position: Option<(i32, i32)>) -> frame::Poi
     point
 }
 
+/// A popup menu an application asked for. The host loop shows it between
+/// steps and keeps stepping the application while it is open, as Chromium
+/// runs tasks in the nested message loop of its menus, so pages go on
+/// painting, running timers and receiving output.
+#[derive(Debug)]
+pub(crate) struct QueuedPopup {
+    /// Names the popup's outcome for the realm that asked for it.
+    pub(crate) token: u32,
+    pub(crate) owner: Option<Window>,
+    pub(crate) items: Vec<NativeMenuItem>,
+    pub(crate) position: Option<(i32, i32)>,
+}
+
+/// How a shown popup ended: its token and the chosen command, if any.
+type PopupOutcome = (u32, Result<Option<u16>, u32>);
+
+/// What the host loop runs: the work due in every realm, then what they
+/// wait for, or the exit status.
+type HostStep<'a> = dyn FnMut() -> Result<(Option<u32>, Vec<usize>), i32> + 'a;
+
+static QUEUED_POPUP: AtomicPtr<QueuedPopup> = AtomicPtr::new(core::ptr::null_mut());
+static POPUP_OUTCOME: AtomicPtr<PopupOutcome> = AtomicPtr::new(core::ptr::null_mut());
+/// The host loop's step while a popup is open, as `*mut &mut HostStep`.
+static MENU_STEP: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static MENU_STEPPING: AtomicBool = AtomicBool::new(false);
+/// The exit status a step returned while a popup was open.
+static MENU_EXIT: AtomicI64 = AtomicI64::new(NO_EXIT);
+const NO_EXIT: i64 = i64::MIN;
+/// How often the realms run while a popup is open.
+const MENU_STEP_MS: u32 = 16;
+
+/// Asks the host loop to show a popup once the current step ends. Returns
+/// the token of a popup queued before it and not yet shown, which this one
+/// replaces: it closes without a choice.
+pub(crate) fn queue_popup(popup: QueuedPopup) -> Option<u32> {
+    let queued = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(popup));
+    let replaced = QUEUED_POPUP.swap(queued, Ordering::AcqRel);
+    (!replaced.is_null()).then(|| {
+        // SAFETY: the pointer came from Box::into_raw in this function and
+        // the swap took it out of the queue, so nothing else owns it.
+        unsafe { alloc::boxed::Box::from_raw(replaced) }.token
+    })
+}
+
+fn take_queued_popup() -> Option<alloc::boxed::Box<QueuedPopup>> {
+    let queued = QUEUED_POPUP.swap(core::ptr::null_mut(), Ordering::AcqRel);
+    // SAFETY: a non-null pointer came from Box::into_raw in queue_popup and
+    // the swap took it out of the queue.
+    (!queued.is_null()).then(|| unsafe { alloc::boxed::Box::from_raw(queued) })
+}
+
+/// Records how a popup ended for its realm's next step.
+pub(crate) fn finish_popup(token: u32, chosen: Result<Option<u16>, u32>) {
+    let outcome = alloc::boxed::Box::into_raw(alloc::boxed::Box::new((token, chosen)));
+    let previous = POPUP_OUTCOME.swap(outcome, Ordering::AcqRel);
+    if !previous.is_null() {
+        // A step takes each outcome before the next popup shows; one left
+        // over belongs to no realm.
+        // SAFETY: the pointer came from Box::into_raw above and the swap
+        // took it out of the slot.
+        drop(unsafe { alloc::boxed::Box::from_raw(previous) });
+    }
+}
+
+/// How the popup named `token` ended, once it has.
+pub(crate) fn popup_outcome(token: u32) -> Option<Result<Option<u16>, u32>> {
+    let outcome = POPUP_OUTCOME.load(Ordering::Acquire);
+    // SAFETY: a non-null pointer came from Box::into_raw in finish_popup and
+    // stays in the slot until swapped out on this thread.
+    if outcome.is_null() || unsafe { (*outcome).0 } != token {
+        return None;
+    }
+    let outcome = POPUP_OUTCOME.swap(core::ptr::null_mut(), Ordering::AcqRel);
+    // SAFETY: as above; the swap took it out of the slot.
+    Some(unsafe { alloc::boxed::Box::from_raw(outcome) }.1)
+}
+
+/// Shows a queued popup, stepping the realms while it is open. The exit
+/// status when a step ends the program meanwhile.
+fn show_queued_popup(popup: QueuedPopup, step: &mut HostStep<'_>) -> Option<i32> {
+    const MENU_TIMER: usize = 0x4E42;
+    let mut step: &mut HostStep<'_> = step;
+    MENU_STEP.store((&raw mut step).cast(), Ordering::Release);
+    // The menu's modal loop dispatches its owner's timers; without an owner,
+    // a thread timer.
+    let window = popup
+        .owner
+        .map_or(core::ptr::null_mut(), |owner| owner.0 as Hwnd);
+    // SAFETY: `window` is null or the caller's window; the timer has a
+    // procedure, so its messages need no window procedure.
+    let timer = unsafe { SetTimer(window, MENU_TIMER, MENU_STEP_MS, Some(step_in_menu)) };
+    let chosen = popup_menu(popup.owner, &popup.items, popup.position);
+    if timer != 0 {
+        // SAFETY: the timer was created above on this thread.
+        unsafe { KillTimer(window, if window.is_null() { timer } else { MENU_TIMER }) };
+    }
+    MENU_STEP.store(core::ptr::null_mut(), Ordering::Release);
+    finish_popup(popup.token, chosen);
+    let exit = MENU_EXIT.swap(NO_EXIT, Ordering::AcqRel);
+    (exit != NO_EXIT).then_some(exit as i32)
+}
+
+/// Runs the realms' due work from inside an open popup's modal loop.
+unsafe extern "system" fn step_in_menu(_: Hwnd, _: u32, _: usize, _: u32) {
+    let step = MENU_STEP.load(Ordering::Acquire);
+    if step.is_null()
+        || MENU_EXIT.load(Ordering::Acquire) != NO_EXIT
+        || MENU_STEPPING.swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+    // SAFETY: show_queued_popup stored a pointer to its live `&mut HostStep`
+    // and clears it before returning; the host loop does not use the step
+    // while the popup is open, and MENU_STEPPING keeps a step from running
+    // inside another.
+    let step = unsafe { &mut *step.cast::<&mut HostStep<'_>>() };
+    if let Err(status) = step() {
+        MENU_EXIT.store(i64::from(status), Ordering::Release);
+        // SAFETY: closes this thread's open menu.
+        unsafe { EndMenu() };
+    }
+    MENU_STEPPING.store(false, Ordering::Release);
+}
+
 /// Opens a native context menu and returns the selected command, if any:
 /// at a point in device-independent pixels of the owner's client area, as
 /// Electron places menus, else at the cursor.
@@ -1862,6 +1996,17 @@ pub fn run_host_loop(
                 return Ok(status);
             }
         };
+        // A popup the step asked for opens now, with no realm running, and
+        // the step after it hears how it ended.
+        if let Some(popup) = take_queued_popup() {
+            if let Some(status) = show_queued_popup(*popup, &mut step) {
+                crate::trace::exit(&alloc::format!(
+                    "host step ended the program with status {status} in a menu"
+                ));
+                return Ok(status);
+            }
+            continue;
+        }
         if delay == Some(0) {
             continue;
         }

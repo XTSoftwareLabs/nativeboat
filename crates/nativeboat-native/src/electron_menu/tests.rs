@@ -667,35 +667,77 @@ fn popups_find_the_window_a_browser_window_records() {
 }
 
 #[test]
-fn popups_call_their_callback_once_the_opening_code_has_run() {
+fn closed_popups_run_their_click_then_their_callback() {
+    let _host_lock = app_host::lock_host_tests();
     let mut realm = Realm::new();
-    let calls = Rc::new(Cell::new(0));
-    let counted = calls.clone();
-    let callback = realm.function("callback", 0, false, move |_, this, args| {
-        assert!(matches!(this, Value::Undefined));
-        assert!(args.is_empty());
-        counted.set(counted.get() + 1);
+    let exports = module(&mut realm);
+    let item_constructor = property(&mut realm, &exports, "MenuItem");
+    let order = Rc::new(core::cell::RefCell::new(Vec::new()));
+    let clicks = order.clone();
+    let click = realm.function("click", 3, false, move |_, _, _| {
+        clicks.borrow_mut().push("click");
         Ok(Value::Undefined)
     });
-    let options = realm.object();
-    options.define(
-        Key::name("callback"),
-        Property::data(Value::Object(callback)),
-    );
-    closed(&mut realm, &Value::Object(options)).unwrap();
-    // Electron's popup returns before the menu closes.
-    assert_eq!(calls.get(), 0);
-    realm.run_jobs().unwrap();
-    assert_eq!(calls.get(), 1);
-    // Options without a callback, or none at all, queue nothing.
+    let options = item_options(&realm, "copy", "Copy", Value::Object(click));
+    let item = ops::construct(&mut realm, &item_constructor, &[options]).unwrap();
+    let command = private_command(&realm, &item).expect("native menu command");
+    let items = Value::Object(realm.array(vec![item]));
+    let popup_options = |realm: &mut Realm, name: &'static str| {
+        let calls = order.clone();
+        let callback = realm.function("callback", 0, false, move |_, this, args| {
+            assert!(matches!(this, Value::Undefined));
+            assert!(args.is_empty());
+            calls.borrow_mut().push(name);
+            Ok(Value::Undefined)
+        });
+        let options = realm.object();
+        options.define(
+            Key::name("callback"),
+            Property::data(Value::Object(callback)),
+        );
+        Value::Object(options)
+    };
+    let chosen = popup_options(&mut realm, "chosen");
+    let dismissed = popup_options(&mut realm, "dismissed");
+    let failed = popup_options(&mut realm, "failed");
+    let open = popup_options(&mut realm, "open");
     let bare = Value::Object(realm.object());
-    let other = realm.object();
-    other.define(Key::name("callback"), Property::data(Value::Number(1.0)));
-    for options in [bare, Value::Object(other), Value::Undefined] {
-        closed(&mut realm, &options).unwrap();
+    for (token, options) in [
+        (901, chosen),
+        (902, dismissed),
+        (903, failed),
+        (904, open),
+        (905, bare),
+        (906, Value::Undefined),
+    ] {
+        realm
+            .electron_popups
+            .push((token, items.clone(), options, None));
     }
-    realm.run_jobs().unwrap();
-    assert_eq!(calls.get(), 1);
+    // A popup that has not closed yet waits.
+    finish_popups(&mut realm).unwrap();
+    assert!(order.borrow().is_empty());
+    assert_eq!(realm.electron_popups.len(), 6);
+    app_host::finish_popup(901, Ok(Some(command)));
+    finish_popups(&mut realm).unwrap();
+    app_host::finish_popup(902, Ok(None));
+    finish_popups(&mut realm).unwrap();
+    // A menu that failed throws, after its callback.
+    app_host::finish_popup(903, Err(5));
+    assert!(finish_popups(&mut realm).is_err());
+    // Options without a callback, or none at all, call nothing.
+    for token in [905, 906] {
+        app_host::finish_popup(token, Ok(None));
+        finish_popups(&mut realm).unwrap();
+    }
+    assert_eq!(*order.borrow(), ["click", "chosen", "dismissed", "failed"]);
+    assert_eq!(realm.electron_popups.len(), 1);
+    assert_eq!(realm.electron_popups[0].0, 904);
+    // An outcome for no popup of this realm stays for its own.
+    app_host::finish_popup(907, Ok(None));
+    finish_popups(&mut realm).unwrap();
+    assert_eq!(app_host::popup_outcome(907), Some(Ok(None)));
+    assert_eq!(app_host::popup_outcome(907), None);
 }
 
 #[test]
