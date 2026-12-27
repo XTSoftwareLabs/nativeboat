@@ -1444,8 +1444,25 @@ fn absolute_boxes_in_transformed_boxes_report_rects_in_their_corner() {
         .get_element_by_id(Dom::DOCUMENT, "toolbar")
         .unwrap();
     let rect = page.rect(toolbar).unwrap();
-    // The box is 448 by 163, centred at (288, 278.5); the row sits 8 in
-    // from its top right corner.
+    // The box is 448 by 163, centred at (288, 279) in whole pixels; the
+    // row sits 8 in from its top right corner.
     assert_eq!(rect.width, 22.0);
-    assert_eq!((rect.x, rect.y), (706.0, 286.5));
+    assert_eq!((rect.x, rect.y), (706.0, 287.0));
+    // VS Code adds the row to a dialog that has laid out already: the row
+    // still takes the transformed box as its containing block.
+    let r#box = dom.borrow().parent(toolbar).unwrap();
+    let late = dom.borrow_mut().create_element("div").unwrap();
+    dom.borrow_mut()
+        .set_attribute(late, "class", "toolbar")
+        .unwrap();
+    let list = dom.borrow_mut().create_element("ul").unwrap();
+    dom.borrow_mut()
+        .set_attribute(list, "class", "actions")
+        .unwrap();
+    let item = dom.borrow_mut().create_element("li").unwrap();
+    dom.borrow_mut().append_child(list, item).unwrap();
+    dom.borrow_mut().append_child(late, list).unwrap();
+    dom.borrow_mut().append_child(r#box, late).unwrap();
+    let rect = page.rect(late).unwrap();
+    assert_eq!((rect.x, rect.y, rect.width), (706.0, 287.0, 22.0));
 }
