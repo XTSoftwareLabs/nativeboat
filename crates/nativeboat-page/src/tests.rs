@@ -125,6 +125,68 @@ fn svg_elements_have_client_rects_from_their_geometry() {
 }
 
 #[test]
+fn svg_elements_in_list_rows_have_client_rects() {
+    // VS Code's source control graph: its list renderer builds each row's
+    // `<svg>`, sized by its style, with paths and then circles, in rows
+    // positioned in a translated, strictly contained list.
+    let (page, dom) = page(
+        "<div class='monaco-list' style='position: relative; width: 253px; height: 282px'>\
+         <div class='scrollable' style='position: relative; overflow: hidden; height: 100%'>\
+         <div class='rows' style='transform: translate3d(0px, 0px, 0px); contain: strict; \
+         overflow: hidden; height: 22px; left: 0px; top: -0px; position: relative'>\
+         <div class='row' style='position: absolute; top: 0px; height: 22px; line-height: 22px; \
+         width: 100%; padding-left: 4px'><div class='tl-row' style='position: relative; height: 100%'>\
+         <div class='history-item' style='display: flex; height: 22px' id=item></div>\
+         </div></div></div></div></div>",
+    );
+    page.extend_stylesheets(vec![
+        "body { margin: 0 } .graph-container { display: flex; flex-shrink: 0; height: 22px }"
+            .to_string(),
+    ]);
+    let item = dom
+        .borrow()
+        .get_element_by_id(Dom::DOCUMENT, "item")
+        .unwrap();
+    assert!(page.rect(item).is_some());
+    let svg_namespace = nativeboat_dom::Namespace::Svg;
+    let (outer, inner) = {
+        let mut tree = dom.borrow_mut();
+        let container = tree.create_element("div").unwrap();
+        tree.set_attribute(container, "class", "graph-container current")
+            .unwrap();
+        let svg = tree.create_element_ns(svg_namespace, "svg").unwrap();
+        tree.set_attribute(svg, "class", "graph").unwrap();
+        tree.set_attribute(svg, "style", "height: 22px; width: 22px;")
+            .unwrap();
+        let path = tree.create_element_ns(svg_namespace, "path").unwrap();
+        tree.set_attribute(path, "d", "M 11 11 V 22").unwrap();
+        tree.append_child(svg, path).unwrap();
+        let mut circle = |radius: &str, stroke: &str| {
+            let circle = tree.create_element_ns(svg_namespace, "circle").unwrap();
+            tree.set_attribute(circle, "cx", "11").unwrap();
+            tree.set_attribute(circle, "cy", "11").unwrap();
+            tree.set_attribute(circle, "r", radius).unwrap();
+            tree.set_attribute(circle, "style", stroke).unwrap();
+            tree.append_child(svg, circle).unwrap();
+            circle
+        };
+        let outer = circle("7", "stroke-width: 2px; fill: red;");
+        let inner = circle("3", "stroke-width: 4px;");
+        tree.append_child(container, svg).unwrap();
+        tree.append_child(item, container).unwrap();
+        (outer, inner)
+    };
+    let bounds = |node| {
+        page.rect(node)
+            .map(|rect| (rect.x, rect.y, rect.width, rect.height))
+    };
+    // The row's padding moves the graph 4 in, as in VS Code's at (53, 400)
+    // in a list at (49, 400).
+    assert_eq!(bounds(outer), Some((8.0, 4.0, 14.0, 14.0)));
+    assert_eq!(bounds(inner), Some((12.0, 8.0, 6.0, 6.0)));
+}
+
+#[test]
 fn geometry_styles_and_painting_retain_the_live_document_ids() {
     let (page, dom) = page("<main id='editor'>hello</main>");
     page.extend_stylesheets(vec!["body { margin: 0 } #editor { box-sizing: border-box; width: 200px; height: 100px; padding: 10px; border: 2px solid black; --accent: red; color: red }".to_string()]);
