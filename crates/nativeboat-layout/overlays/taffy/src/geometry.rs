@@ -1,6 +1,7 @@
 //! Geometric primitives useful for layout
 
 use crate::util::sys::f32_max;
+use crate::util::MaybeMath;
 use crate::CompactLength;
 use crate::{style::Dimension, util::sys::f32_min};
 use core::ops::{Add, Sub};
@@ -606,6 +607,30 @@ impl Size<Option<f32>> {
             Some(ratio) => match (self.width, self.height) {
                 (Some(width), None) => Size { width: Some(width), height: Some(width / ratio) },
                 (None, Some(height)) => Size { width: Some(height * ratio), height: Some(height) },
+                _ => self,
+            },
+            None => self,
+        }
+    }
+
+    /// nativeboat: as [`Size::maybe_apply_aspect_ratio`], but the size that determines the other
+    /// is first limited by its min and max sizes, as browsers transfer it: `width: 100%;
+    /// max-width: 256px; aspect-ratio: 1` is 256 tall, not as tall as 100%.
+    pub fn maybe_apply_limited_aspect_ratio(
+        self,
+        aspect_ratio: Option<f32>,
+        min_size: Size<Option<f32>>,
+        max_size: Size<Option<f32>>,
+    ) -> Size<Option<f32>> {
+        match aspect_ratio {
+            Some(ratio) => match (self.width, self.height) {
+                (Some(width), None) => {
+                    Size { width: Some(width), height: Some(width.maybe_clamp(min_size.width, max_size.width) / ratio) }
+                }
+                (None, Some(height)) => Size {
+                    width: Some(height.maybe_clamp(min_size.height, max_size.height) * ratio),
+                    height: Some(height),
+                },
                 _ => self,
             },
             None => self,
