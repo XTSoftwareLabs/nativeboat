@@ -836,28 +836,32 @@ fn a_still_pointer_hovers_what_comes_under_it_when_the_page_changes() {
             modifiers: Modifiers::default(),
         })
     };
-    // Held buttons keep the hover where the press is.
+    // Held buttons keep the hover where the press is when bold text at
+    // the start of the editor comes under the pointer.
     assert!(!still(1));
-    let pressed = document.borrow_mut().create_element("p").unwrap();
-    document.borrow_mut().append_child(editor, pressed).unwrap();
+    assert_eq!(document.borrow().hovered(), Some(editor));
+    let bold = document.borrow_mut().create_element("b").unwrap();
+    let text = document.borrow_mut().create_text("bold words ");
+    document.borrow_mut().append_child(bold, text).unwrap();
+    let first = document.borrow().first_child(editor);
+    document
+        .borrow_mut()
+        .insert_before(editor, bold, first)
+        .unwrap();
     fixture.window.render();
+    assert_eq!(page.element_from_point(10.0, 10.0), Some(bold));
     assert_eq!(document.borrow().hovered(), Some(editor));
     assert!(!still(0));
+    assert_eq!(document.borrow().hovered(), Some(bold));
     fixture.take();
     // Removing the hovered element hovers what is under the pointer now,
     // with boundary events and no move.
-    document.borrow_mut().remove(editor);
+    document.borrow_mut().remove(bold);
     fixture.window.render();
-    let under = page.element_from_point(10.0, 10.0);
-    assert_ne!(under, Some(editor));
-    assert_eq!(document.borrow().hovered(), under);
-    let id = match node(under) {
-        Value::Number(id) => alloc::format!("{id}"),
-        _ => "null".to_string(),
-    };
+    assert_eq!(document.borrow().hovered(), Some(editor));
     assert_eq!(
         fixture.take(),
-        [alloc::format!("pointer hover {id} detail=0")]
+        [alloc::format!("pointer hover {} detail=0", editor.0)]
     );
     // Nothing changes under it: nothing more.
     fixture.window.render();
@@ -865,9 +869,11 @@ fn a_still_pointer_hovers_what_comes_under_it_when_the_page_changes() {
     // A pointer that left hovers nothing again.
     assert!(!fixture.pointer(PointerKind::Leave, 0, 0.0, 0.0));
     fixture.take();
-    let body = under.unwrap();
     let paragraph = document.borrow_mut().create_element("p").unwrap();
-    document.borrow_mut().append_child(body, paragraph).unwrap();
+    document
+        .borrow_mut()
+        .append_child(editor, paragraph)
+        .unwrap();
     fixture.window.render();
     assert_eq!(document.borrow().hovered(), None);
     assert!(fixture.take().is_empty());
