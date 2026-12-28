@@ -2772,10 +2772,16 @@ impl Builder<'_> {
         // width, which Chromium on Windows takes from the advance of `x`,
         // up to the next whole pixel when that is the nearer one, as
         // Electron measures across fonts and sizes; a text box has room for
-        // the font's widest character in place of one of them.
+        // the font's widest character in place of one of them. The pixel is
+        // a device pixel, where Chromium lays out: 7.33 CSS pixels at 120%
+        // are 8.8 device pixels, which count as 9.
         let average = {
             let x = measurer.width("x", &font);
-            x.max(crate::math::round(x))
+            let pixel = match measurer.device_pixel() {
+                pixel if pixel > 0.0 => pixel,
+                _ => 1.0,
+            };
+            x.max(crate::math::round(x / pixel) * pixel)
         };
         // Up to whole pixels, past float noise.
         let whole = |width: f32| crate::math::ceil(width - 1e-3);
