@@ -239,15 +239,25 @@ class DOMTokenList {
   toString() {
     return this.value;
   }
-
-  forEach(callback, thisArg) {
-    this[TOKENS]().forEach((token, index) => callback.call(thisArg, token, index, this));
-  }
-
-  [Symbol.iterator]() {
-    return this[TOKENS]()[Symbol.iterator]();
-  }
 }
+// An iterable with an indexed getter iterates with the array methods
+// themselves (WebIDL), which read the list as it is at each step: removing
+// the token iterated moves the next one into its place, which is skipped, as
+// `for (const name of element.classList) element.classList.remove(name)`
+// leaves every other class in browsers.
+for (const name of ['entries', 'keys', 'values', 'forEach']) {
+  Object.defineProperty(DOMTokenList.prototype, name, {
+    value: Array.prototype[name],
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+Object.defineProperty(DOMTokenList.prototype, Symbol.iterator, {
+  value: Array.prototype.values,
+  writable: true,
+  configurable: true,
+});
 const ELEMENT = Symbol('nativeboat.element');
 const ATTRIBUTE = Symbol('nativeboat.attribute');
 const TOKENS = Symbol('nativeboat.tokens');
@@ -266,7 +276,8 @@ const tokenList = (element, attribute) => {
     const list = Object.create(DOMTokenList.prototype);
     hidden(list, ELEMENT, element);
     hidden(list, ATTRIBUTE, attribute);
-    hidden(list, TOKENS, () => (element.getAttribute(attribute) ?? '').split(/\s+/).filter(Boolean));
+    // An ordered set: a token given twice counts once.
+    hidden(list, TOKENS, () => [...new Set((element.getAttribute(attribute) ?? '').split(/\s+/).filter(Boolean))]);
     lists[key] = indexed(list, list[TOKENS]);
   }
   return lists[key];
