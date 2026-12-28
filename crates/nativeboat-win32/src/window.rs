@@ -2299,27 +2299,30 @@ fn wheel_step(window: WindowId, id: u64, dx: f32, dy: f32) -> (f32, f32) {
 }
 
 local! {
-    /// The screen point and key flags of the last mouse message, when it
-    /// was a move.
+    /// The screen point of the last mouse message and the keys held after
+    /// it.
     static LAST_MOVE: Cell<Option<(POINT, WPARAM)>> = const { Cell::new(None) };
 }
 
-/// Whether a mouse message is a move to where the last one already moved
-/// the pointer, which Windows sends when windows change under a still
-/// pointer; Chromium drops these, so pages see no mouse move.
+/// Whether a mouse message is a move to where the pointer already is, with
+/// the same keys held, which Windows sends when windows change under a
+/// still pointer and when a click releases the mouse; Chromium drops these,
+/// so pages see no mouse move. After a click that changed what is under the
+/// pointer, VS Code places a hover where the element is, not where a move
+/// last put the pointer.
 fn repeated_move(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
-    if message != WM_MOUSEMOVE {
-        LAST_MOVE.set(None);
-        return false;
-    }
     let mut point = POINT {
         x: low(lparam),
         y: high(lparam),
     };
     // SAFETY: converts a point of this live window's client area.
     unsafe { ClientToScreen(hwnd, &mut point) };
-    let last = LAST_MOVE.replace(Some((point, wparam)));
-    last.is_some_and(|(at, flags)| at.x == point.x && at.y == point.y && flags == wparam)
+    // The keys the message leaves held: an extra button's high word names
+    // the button, not a held key.
+    let keys = wparam & 0xFFFF;
+    let last = LAST_MOVE.replace(Some((point, keys)));
+    message == WM_MOUSEMOVE
+        && last.is_some_and(|(at, flags)| at.x == point.x && at.y == point.y && flags == keys)
 }
 
 fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {

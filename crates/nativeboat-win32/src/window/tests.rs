@@ -142,6 +142,37 @@ fn scroll_position(hwnd: HWND, bar: SCROLLBAR_CONSTANTS) -> i32 {
     info.nPos
 }
 
+/// Moves to where the pointer already is, with the same keys held, reach
+/// no page, as in Chromium: after a click as much as after another move.
+#[test]
+fn moves_to_where_the_pointer_already_is_are_dropped() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_XBUTTONUP,
+    };
+    let at = |x: isize, y: isize| (y << 16) | x;
+    let hwnd = core::ptr::null_mut();
+    let repeated = |message, wparam, lparam| super::repeated_move(hwnd, message, wparam, lparam);
+    assert!(!repeated(WM_MOUSEMOVE, 0, at(5, 6)), "a first move");
+    assert!(repeated(WM_MOUSEMOVE, 0, at(5, 6)), "the same move again");
+    assert!(!repeated(WM_LBUTTONDOWN, 1, at(5, 6)), "a press is no move");
+    assert!(
+        repeated(WM_MOUSEMOVE, 1, at(5, 6)),
+        "a still pressed pointer"
+    );
+    assert!(!repeated(WM_LBUTTONUP, 0, at(5, 6)), "a release is no move");
+    assert!(repeated(WM_MOUSEMOVE, 0, at(5, 6)), "after the click");
+    assert!(!repeated(WM_MOUSEMOVE, 0, at(6, 6)), "moved");
+    assert!(!repeated(WM_MOUSEMOVE, 8, at(6, 6)), "another key held");
+    assert!(
+        !repeated(WM_XBUTTONUP, (2 << 16) | 8, at(6, 6)),
+        "an extra button"
+    );
+    assert!(
+        repeated(WM_MOUSEMOVE, 8, at(6, 6)),
+        "keys without the button"
+    );
+}
+
 #[test]
 fn pages_have_the_client_area_in_whole_device_independent_pixels_rounded_up() {
     let id = window();
