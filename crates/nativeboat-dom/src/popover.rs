@@ -1,7 +1,5 @@
 //! The popovers showing: the top layer, which renders over the page.
 
-use crate::prelude::*;
-
 use crate::{Dom, NodeId};
 
 /// The state a `popover` attribute value gives an element: `auto` for an
