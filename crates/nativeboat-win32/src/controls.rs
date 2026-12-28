@@ -421,6 +421,14 @@ pub fn sync_text(window: WindowId, control: u64, text: &str, selection: Option<(
 }
 
 /// Whether a message edits a text control's text or moves its caret.
+/// Whether a control is a text field, an EDIT control.
+fn text_field(kind: ControlKind) -> bool {
+    matches!(
+        kind,
+        ControlKind::TextBox | ControlKind::Password | ControlKind::TextArea
+    )
+}
+
 fn edits(message: u32) -> bool {
     matches!(
         message,
@@ -1433,6 +1441,10 @@ fn control_message(
         // The characters of a press the page cancelled (Ctrl+Space types
         // a space) are not typed.
         WM_CHAR | WM_SYSCHAR if CANCELLED_KEY.get() == hwnd as usize => Some(0),
+        // A right click on a text field shows only what the page shows on
+        // its contextmenu event, as in Electron, which has no menu of its
+        // own: not the field's edit menu.
+        WM_CONTEXTMENU if text_field(kind) => Some(0),
         // Tab and Enter would beep in single-line controls.
         WM_CHAR if wparam == 9 || (wparam == 13 && kind != ControlKind::TextArea) => Some(0),
         _ => None,
@@ -1448,15 +1460,41 @@ fn page_pointer(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> Option<LRESULT> {
-    if !matches!(message, WM_MOUSEMOVE | WM_MOUSELEAVE | WM_SETCURSOR) {
+    let button = matches!(
+        message,
+        WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_LBUTTONDBLCLK
+            | WM_MBUTTONDOWN
+            | WM_MBUTTONUP
+            | WM_MBUTTONDBLCLK
+            | WM_RBUTTONDOWN
+            | WM_RBUTTONUP
+            | WM_RBUTTONDBLCLK
+            | WM_XBUTTONDOWN
+            | WM_XBUTTONUP
+            | WM_XBUTTONDBLCLK
+    );
+    if !button && !matches!(message, WM_MOUSEMOVE | WM_MOUSELEAVE | WM_SETCURSOR) {
         return None;
     }
-    let (window, proxied) = STATE.with_borrow(|state| {
+    let (window, proxied, kind) = STATE.with_borrow(|state| {
         let (window, _) = state.handles.get(&(hwnd as usize))?;
         let data = state.windows.get(window)?.controls.get(&id)?;
-        Some((*window, data.control.state.transform.is_some()))
+        Some((
+            *window,
+            data.control.state.transform.is_some(),
+            data.control.kind,
+        ))
     })?;
     if proxied {
+        return None;
+    }
+    // Presses on a text field reach the page as presses on the field, as
+    // Chromium's do: VS Code opens its own menu on a field's contextmenu
+    // event. The field still places its caret and selects. Other controls
+    // click through their notifications.
+    if button && !text_field(kind) {
         return None;
     }
     if message != WM_SETCURSOR {
