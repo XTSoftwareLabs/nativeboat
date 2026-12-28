@@ -521,6 +521,41 @@ fn token_lists_iterate_as_they_change() {
         eq(seen, ['0:b', '1:x', '2:y'], 'forEach');
         eq([...list.keys()], [0, 1, 2], 'keys'); eq([...list.entries()], [[0, 'b'], [1, 'x'], [2, 'y']], 'entries');
         assert(list.values === Array.prototype.values && list[Symbol.iterator] === Array.prototype.values, 'array methods');
+
+/// Attributes are nodes of their elements, as DOMPurify relies on: it
+/// removes each attribute it rejects through the node `attributes` gave it,
+/// so VS Code's markdown lost no `class` when there was no
+/// `removeAttributeNode`.
+#[test]
+fn attributes_are_nodes_of_their_elements() {
+    let mut page = fixture("<div id=a></div>");
+    page.check(
+        r#"
+        const a = ids('#a'); a.setAttribute('class', 'code'); a.setAttribute('data-code', '1');
+        const map = a.attributes; assert(a.attributes === map, 'one map');
+        const attr = map[1]; eq(attr.name, 'class', 'name'); assert(a.getAttributeNode('class') === attr && map.getNamedItem('CLASS') === attr, 'one node');
+        eq([attr.nodeType, attr.nodeName, attr.localName, attr.specified, Object.prototype.toString.call(attr)], [2, 'class', 'class', true, '[object Attr]'], 'node');
+        a.setAttribute('class', 'x'); eq(attr.value, 'x', 'live value'); attr.value = 'y'; eq(a.getAttribute('class'), 'y', 'sets');
+        attr.textContent = 'z'; eq(attr.nodeValue, 'z', 'text');
+        assert(a.removeAttributeNode(attr) === attr, 'removed'); assert(!a.hasAttribute('class'), 'gone');
+        eq([attr.ownerElement, attr.value], [null, 'z'], 'detached'); attr.value = 'w'; assert(!a.hasAttribute('class'), 'still gone');
+        throws(() => a.removeAttributeNode(attr), 'NotFoundError', 'not its own'); throws(() => a.removeAttributeNode({}), 'TypeError', 'no attr');
+        const made = document.createAttribute('Title'); eq([made.name, made.value, made.ownerElement], ['title', '', null], 'created');
+        throws(() => document.createAttribute('a b'), 'InvalidCharacterError', 'bad name'); eq(document.createAttributeNS(null, 'x').name, 'x', 'ns');
+        made.value = 't'; eq(a.setAttributeNode(made), null, 'no old'); eq(a.getAttribute('title'), 't', 'set node'); assert(made.ownerElement === a, 'owner');
+        assert(a.setAttributeNode(made) === made, 'already set'); throws(() => a.setAttributeNode('title'), 'TypeError', 'not an attr');
+        throws(() => document.createElement('p').setAttributeNode(made), 'InUseAttributeError', 'in use');
+        const replacement = document.createAttribute('title'); replacement.value = 'u';
+        assert(a.setAttributeNodeNS(replacement) === made, 'old one'); eq([a.getAttribute('title'), made.ownerElement, made.value], ['u', null, 't'], 'replaced');
+        a.removeAttribute('TITLE'); eq(replacement.ownerElement, null, 'removed by name');
+        eq(map.removeNamedItemNS(null, 'data-code').value, '1', 'remove named'); eq([map.length, map[0].name], [1, 'id'], 'left');
+        throws(() => map.removeNamedItem('none'), 'NotFoundError', 'none named');
+        eq(map.setNamedItemNS(made), null, 'set named'); eq(a.getAttribute('title'), 't', 'named value');
+        assert(map.getNamedItemNS(null, 'title') === made && a.getAttributeNodeNS(null, 'title') === made, 'ns');
+        const b = document.createElement('div'); b.setAttribute('class', 'code'); b.setAttribute('id', 'k');
+        let l = b.attributes.length; while (l--) b.removeAttributeNode(b.attributes[l]);
+        eq(b.attributes.length, 0, 'removed as DOMPurify removes them');
+        throws(() => Object.getOwnPropertyDescriptor(Attr.prototype, 'name').get.call({}), 'TypeError', 'illegal attr');
         "#,
     );
 }
