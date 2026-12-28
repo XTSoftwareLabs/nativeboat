@@ -1449,8 +1449,10 @@ impl ComputedStyle {
     /// Whether a property's resolved value can depend on layout, which
     /// callers then bring up to date for `resolved_value`.
     pub fn resolves_against_layout(name: &str) -> bool {
-        matches!(name, "width" | "height" | "margin" | "padding")
-            || name.starts_with("margin-")
+        matches!(
+            name,
+            "width" | "height" | "margin" | "padding" | "transform"
+        ) || name.starts_with("margin-")
             || name.starts_with("padding-")
     }
 
@@ -1459,6 +1461,17 @@ impl ComputedStyle {
     /// and margins and paddings that are not fixed lengths. Lengths are
     /// unzoomed.
     pub fn resolved_value_of(&self, id: PropertyId, used: Option<&UsedBox>) -> String {
+        // A placed box's transform is its matrix, as Chromium reports it:
+        // percentages resolve against the border box, and the translation
+        // is unzoomed.
+        if id == PropertyId::Transform
+            && let Some(used) = used
+            && !self.transform.is_identity()
+        {
+            let [a, b, c, d, e, f] = self.transform.matrix(used.size.0, used.size.1);
+            let zoom = self.effective_zoom;
+            return TransformFunction::Matrix([a, b, c, d, e / zoom, f / zoom]).to_css();
+        }
         self.unzoomed(self.zoomed_value_of(id, used))
     }
 

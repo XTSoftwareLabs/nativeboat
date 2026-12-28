@@ -446,6 +446,32 @@ fn pseudo_elements_have_computed_styles_with_or_without_content() {
 }
 
 #[test]
+fn transforms_resolve_to_their_matrices() {
+    // As Chromium gives them to getComputedStyle: percentages resolve
+    // against the border box, and translations are unzoomed. VS Code's
+    // composite bar items read `matrix(1, 0, 0, 1, 0, -12)` in Electron.
+    let (page, dom) = page(
+        "<style>body { margin: 0 } div { width: 10px; height: 10px } \
+         #a { width: 80px; height: 24px; transform: translate(0px, -50%) } \
+         #b { transform: translate(-50%, 4px) scale(2) } #z { zoom: 2 } \
+         #d { transform: translateX(5px) }</style>\
+         <div id='a'></div><div id='b'></div><div id='c'></div><div id='z'><div id='d'></div></div>",
+    );
+    let value = |id: &str| {
+        let node = dom.borrow().get_element_by_id(Dom::DOCUMENT, id).unwrap();
+        page.computed_style_value(node, "transform")
+    };
+    assert_eq!(value("a"), "matrix(1, 0, 0, 1, 0, -12)");
+    assert_eq!(value("b"), "matrix(2, 0, 0, 2, -5, 4)");
+    assert_eq!(value("c"), "none");
+    assert_eq!(value("d"), "matrix(1, 0, 0, 1, 5, 0)");
+    assert!(
+        page.describe()
+            .contains("transform:matrix(1, 0, 0, 1, 0, -12)")
+    );
+}
+
+#[test]
 fn generated_boxes_resolve_their_sizes_against_their_layout() {
     // As Chromium's: an automatic size is the used one, in pixels.
     let (page, dom) = page(

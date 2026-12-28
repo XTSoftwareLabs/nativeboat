@@ -1784,12 +1784,21 @@ impl DocumentPage {
                             ),
                         );
                     }
+                    // The values getComputedStyle gives, as comparisons
+                    // with Chromium's read them.
                     if let Some(style) = styled.styles.get(node) {
                         for property in PROPERTIES {
                             if let Some(id) = PropertyId::from_name(property) {
+                                let used = ComputedStyle::resolves_against_layout(property)
+                                    .then(|| rendered.layout.boxes.get(&node))
+                                    .flatten()
+                                    .and_then(|geometry| geometry.used_box(&dom, node, style));
                                 let _ = fmt::Write::write_fmt(
                                     &mut text,
-                                    format_args!(" {property}:{}", style.value_of(id)),
+                                    format_args!(
+                                        " {property}:{}",
+                                        style.resolved_value_of(id, used.as_ref())
+                                    ),
                                 );
                             }
                         }
