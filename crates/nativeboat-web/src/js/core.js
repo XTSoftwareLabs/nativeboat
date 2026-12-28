@@ -115,29 +115,12 @@ class NodeList {
   item(index) {
     return this[LIST]()[index] ?? null;
   }
-
-  forEach(callback, thisArg) {
-    this[LIST]().forEach((node, index) => callback.call(thisArg, node, index, this));
-  }
-
-  entries() {
-    return this[LIST]().entries();
-  }
-
-  keys() {
-    return this[LIST]().keys();
-  }
-
-  values() {
-    return this[LIST]().values();
-  }
-
-  [Symbol.iterator]() {
-    return this[LIST]()[Symbol.iterator]();
-  }
 }
 const LIST = Symbol('nativeboat.list');
 const LIST_COUNT = Symbol('nativeboat.listCount');
+// A list's items as they are now, read at once, for the page's own walks
+// that do not change what they walk.
+const snapshot = (list) => list[LIST]();
 
 class HTMLCollection {
   constructor() {
@@ -155,11 +138,45 @@ class HTMLCollection {
   namedItem(name) {
     return this[LIST]().find((node) => node.id === name || node.getAttribute('name') === name) ?? null;
   }
-
-  [Symbol.iterator]() {
-    return this[LIST]()[Symbol.iterator]();
-  }
 }
+// An iterable with an indexed getter iterates with the array methods
+// themselves (WebIDL), which read the list as it is at each step: removing
+// the item iterated moves the next one into its place, which is skipped, as
+// `for (const name of element.classList) element.classList.remove(name)`
+// leaves every other class in browsers. Lists without `forEach` and the
+// rest only get the iterator.
+const iteratesLive = (prototype, methods = []) => {
+  for (const name of methods) {
+    Object.defineProperty(prototype, name, {
+      value: Array.prototype[name],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  Object.defineProperty(prototype, Symbol.iterator, {
+    value: Array.prototype.values,
+    writable: true,
+    configurable: true,
+  });
+};
+const ARRAY_METHODS = ['entries', 'keys', 'values', 'forEach'];
+iteratesLive(NodeList.prototype, ARRAY_METHODS);
+iteratesLive(HTMLCollection.prototype);
+// A live list's query, run again only once the document has changed: each
+// step of a live iteration reads the length and an item.
+const liveQuery = (query) => {
+  let version = -1;
+  let nodes = [];
+  return () => {
+    const now = native.domVersion();
+    if (now !== version) {
+      nodes = query();
+      version = now;
+    }
+    return nodes;
+  };
+};
 
 // A live (or, for a fixed array, static) list of nodes.
 const collection = (constructor, read, count = () => read().length, at = (index) => read()[index], assign = null) => {
@@ -240,24 +257,7 @@ class DOMTokenList {
     return this.value;
   }
 }
-// An iterable with an indexed getter iterates with the array methods
-// themselves (WebIDL), which read the list as it is at each step: removing
-// the token iterated moves the next one into its place, which is skipped, as
-// `for (const name of element.classList) element.classList.remove(name)`
-// leaves every other class in browsers.
-for (const name of ['entries', 'keys', 'values', 'forEach']) {
-  Object.defineProperty(DOMTokenList.prototype, name, {
-    value: Array.prototype[name],
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  });
-}
-Object.defineProperty(DOMTokenList.prototype, Symbol.iterator, {
-  value: Array.prototype.values,
-  writable: true,
-  configurable: true,
-});
+iteratesLive(DOMTokenList.prototype, ARRAY_METHODS);
 const ELEMENT = Symbol('nativeboat.element');
 const ATTRIBUTE = Symbol('nativeboat.attribute');
 const TOKENS = Symbol('nativeboat.tokens');
@@ -438,19 +438,16 @@ class NamedNodeMap {
   removeNamedItemNS(namespace, name) {
     return this.removeNamedItem(name);
   }
-
-  [Symbol.iterator]() {
-    return this[LIST]()[Symbol.iterator]();
-  }
 }
+iteratesLive(NamedNodeMap.prototype);
 // One map for each element.
 const nodeMaps = new WeakMap();
 const namedNodeMap = (element) => {
   let map = nodeMaps.get(element);
   if (!map) {
-    map = collection(NamedNodeMap, () =>
+    map = collection(NamedNodeMap, liveQuery(() =>
       native.attributes(idOf(element)).map(([name, value]) => attribute(element, name, value)),
-    );
+    ));
     hidden(map, MAP_ELEMENT, element);
     nodeMaps.set(element, map);
   }
@@ -501,11 +498,8 @@ class DOMRectList {
   item(index) {
     return this[LIST]()[index] ?? null;
   }
-
-  [Symbol.iterator]() {
-    return this[LIST]()[Symbol.iterator]();
-  }
 }
+iteratesLive(DOMRectList.prototype);
 
 // The text of a script template's substitution that stands for an
 // expression, evaluated as the script it was put in runs: literals, arrays,

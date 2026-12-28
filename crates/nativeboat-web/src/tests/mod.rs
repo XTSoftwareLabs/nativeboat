@@ -504,6 +504,45 @@ fn nodes_and_the_tree() {
     );
 }
 
+/// Node lists, collections and attribute maps iterate as browsers iterate
+/// them, with the array methods themselves, at the list as it is at each
+/// step: removing the item iterated skips the next one.
+#[test]
+fn node_lists_and_collections_iterate_as_they_change() {
+    let mut page =
+        fixture("<div id=a><b></b><i></i><b></b><u></u><b></b></div><p id=e a=1 b=2 c=3 d=4></p>");
+    page.check(
+        r#"
+        const a = ids('#a'); const names = () => [...a.children].map((child) => child.localName);
+        for (const child of a.childNodes) child.remove();
+        eq(names(), ['i', 'u'], 'child nodes');
+        a.innerHTML = '<b></b><b></b><b></b><b></b>'; let seen = 0;
+        a.childNodes.forEach((child, index, list) => { seen++; child.remove(); assert(list === a.childNodes, 'list'); });
+        eq([seen, a.childNodes.length], [2, 2], 'forEach');
+        a.innerHTML = '<b></b><b></b><b></b><b></b>';
+        for (const child of a.children) child.remove();
+        eq(a.children.length, 2, 'children');
+        a.innerHTML = '<b></b><b></b><b></b><b></b>'; const bs = a.getElementsByTagName('b');
+        for (const b of bs) b.remove();
+        eq(bs.length, 2, 'by tag');
+        a.append(document.createElement('b')); eq(bs.length, 3, 'by tag sees changes');
+        a.innerHTML = '<p class=x></p><p class=x></p><p class=x></p><p class=x></p>'; const xs = a.getElementsByClassName('x');
+        for (const x of xs) x.classList.remove('x');
+        eq(xs.length, 2, 'by class');
+        const all = a.querySelectorAll('p'); for (const p of all) p.remove();
+        eq([all.length, a.children.length], [4, 0], 'static lists keep their nodes');
+        const e = ids('#e'); for (const attr of e.attributes) e.removeAttribute(attr.name);
+        // id, a, b, c, d: id goes, then b, then d.
+        eq([...e.attributes].map((attr) => attr.name), ['a', 'c'], 'attributes');
+        assert(NodeList.prototype[Symbol.iterator] === Array.prototype.values && NodeList.prototype.forEach === Array.prototype.forEach, 'node list methods');
+        assert(NodeList.prototype.entries === Array.prototype.entries && NodeList.prototype.keys === Array.prototype.keys, 'node list keys');
+        assert(HTMLCollection.prototype[Symbol.iterator] === Array.prototype.values && HTMLCollection.prototype.forEach === undefined, 'collection');
+        assert(NamedNodeMap.prototype[Symbol.iterator] === Array.prototype.values, 'attribute map');
+        eq([...a.childNodes.keys()], [], 'keys');
+        "#,
+    );
+}
+
 /// Token lists iterate as browsers iterate them, at the list as it is at
 /// each step: VS Code clears a terminal decoration's classes by removing
 /// each one it iterates, which leaves every other class.
