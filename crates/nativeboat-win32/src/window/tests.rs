@@ -857,6 +857,38 @@ fn leaving_the_window() {
     destroy(id);
 }
 
+/// Only a move no press holds asks to hear of the pointer leaving, as in
+/// Chromium: the pointer released outside the window after a drag does not
+/// leave it, so VS Code keeps the terminal command guide the drag showed.
+#[test]
+fn releases_do_not_ask_to_hear_of_the_pointer_leaving() {
+    let id = window();
+    let root = handle(id);
+    let _events = record();
+    let mut session = Session::new();
+    let track = mock!(
+        session,
+        TrackMouseEvent,
+        unsafe extern "system" fn(*mut TRACKMOUSEEVENT) -> windows_sys::core::BOOL
+    );
+    let tracked = Arc::new(Mutex::new(0));
+    let counter = tracked.clone();
+    track.expect().returning(move |_| {
+        *counter.lock().unwrap() += 1;
+        1
+    });
+    send(root, WM_MOUSEMOVE, 0, pack(5, 5));
+    assert_eq!(*tracked.lock().unwrap(), 1);
+    send(root, WM_LBUTTONDOWN, MK_LBUTTON as usize, pack(5, 5));
+    send(root, WM_MOUSEMOVE, MK_LBUTTON as usize, pack(9, 5));
+    send(root, WM_LBUTTONUP, 0, pack(9, 5));
+    assert_eq!(*tracked.lock().unwrap(), 1, "held and released");
+    send(root, WM_MOUSEMOVE, 0, pack(12, 5));
+    assert_eq!(*tracked.lock().unwrap(), 2);
+    session.restore();
+    destroy(id);
+}
+
 #[test]
 fn cursors() {
     let id = window();
