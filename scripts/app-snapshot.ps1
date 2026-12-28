@@ -235,6 +235,18 @@ public static class Snapshot {
         }
     }
 
+    // Turns the wheel by `notches` (positive away from the user) at a point of
+    // the window's client area: WM_MOUSEWHEEL carries the screen point and goes
+    // to the window, as Windows sends it to the focus window.
+    public static void Wheel(IntPtr window, int x, int y, int notches) {
+        var point = new POINT { X = x, Y = y };
+        Place(window, x, y);
+        ClientToScreen(window, ref point);
+        IntPtr at = (IntPtr)((point.Y << 16) | (point.X & 0xFFFF));
+        PostMessage(window, 0x020A, (IntPtr)((notches * 120) << 16), at);
+        Drain(window);
+    }
+
     // Presses the left button at one point of the window's client area, moves
     // the mouse with it held to another in steps, and releases it there: the
     // window or control under the press gets it all, as the mouse captured.
@@ -387,6 +399,10 @@ foreach ($step in $Steps | Where-Object { $_ }) {
         { $_ -in 'move', 'click', 'rclick', 'dclick', 'tclick' } {
             $x, $y = $value -split ','
             [Snapshot]::Mouse($handle, $kind.Trim(), [int]$x, [int]$y)
+        }
+        'wheel' {
+            $x, $y, $notches = $value -split ','
+            [Snapshot]::Wheel($handle, [int]$x, [int]$y, [int]$notches)
         }
         'drag' {
             $x1, $y1, $x2, $y2 = $value -split ','
