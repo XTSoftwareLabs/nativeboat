@@ -703,10 +703,12 @@ fn generated_content_and_line_breaks() {
         "<p data-x=X>body<br>next<span>!</span></p><p class=e>e</p>",
         "p { margin: 0 } p::before { content: attr(data-x) \"-\" } span::after { content: '?'; text-decoration: underline } .e::before { content: none }",
     );
+    // The `<br>` has its place, a run without text, where it ends its line.
     let texts: Vec<&str> = result.runs.iter().map(|run| run.text.as_str()).collect();
-    assert_eq!(texts, vec!["X-", "body", "next", "!", "?", "e"]);
-    assert!(result.runs[4].underline);
-    assert_eq!(result.runs[2].rect.y, result.runs[0].rect.y + 19.2);
+    assert_eq!(texts, vec!["X-", "body", "", "next", "!", "?", "e"]);
+    assert_eq!(result.runs[2].rect.y, result.runs[0].rect.y);
+    assert!(result.runs[5].underline);
+    assert_eq!(result.runs[3].rect.y, result.runs[0].rect.y + 19.2);
 }
 
 #[test]

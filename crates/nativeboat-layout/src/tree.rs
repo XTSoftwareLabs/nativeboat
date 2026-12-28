@@ -2418,6 +2418,14 @@ impl Builder<'_> {
             }
             self.collect_generated(node, &PseudoElement::After, inner, after_space, items);
             if self.dom.local_name(node) == Some("br") {
+                // A line break has its place where it breaks its line: an
+                // empty rectangle as tall as its font, as Chromium reports
+                // it.
+                let mut after = *after_space;
+                items.push(Item::Text(Segment {
+                    pieces: vec![crate::text::Piece::Gap(0.0)],
+                    ..self.segment("", &style, node, node, lines, &mut after)
+                }));
                 items.push(Item::Text(Segment {
                     pieces: vec![crate::text::Piece::Break],
                     ..self.segment("", &style, node, node, lines, after_space)

@@ -2913,6 +2913,22 @@ fn empty_inline_elements_have_an_empty_rect_where_they_sit() {
 }
 
 #[test]
+fn line_breaks_have_an_empty_rect_where_they_break_their_line() {
+    // VS Code's token inspector measures the `<br>`s between scopes: each
+    // is where its line ends, as tall as its font's content area.
+    let page = render(
+        "<p id=p>ab<br id=first>cdef<br id=second>g</p>",
+        "body{margin:0} p{margin:0;font-size:10px;line-height:20px}",
+    );
+    let first = page.scene.client_rect(page.id("first")).unwrap();
+    assert_eq!(first, Rect::new(10.0, 5.0, 0.0, 10.0));
+    let second = page.scene.client_rect(page.id("second")).unwrap();
+    assert_eq!(second, Rect::new(20.0, 25.0, 0.0, 10.0));
+    assert_eq!(page.rect("p").height, 60.0);
+    assert_eq!(texts(&page.root().items), ["ab", "cdef", "g"]);
+}
+
+#[test]
 fn text_fields_sit_on_the_baseline_of_their_text() {
     // A field's text line is in the middle of its content box and gives
     // the field its baseline, so a tall field fits its line; checkboxes sit
