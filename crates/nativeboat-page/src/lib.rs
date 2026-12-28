@@ -1697,6 +1697,38 @@ impl DocumentPage {
             "background-color",
             "width",
             "height",
+            "line-height",
+            "padding-top",
+            "padding-right",
+            "padding-bottom",
+            "padding-left",
+            "margin-top",
+            "margin-right",
+            "margin-bottom",
+            "margin-left",
+            "border-top-width",
+            "border-right-width",
+            "border-bottom-width",
+            "border-left-width",
+            "border-top-color",
+            "border-top-left-radius",
+            "overflow-x",
+            "overflow-y",
+            "z-index",
+            "cursor",
+            "white-space",
+            "text-overflow",
+            "text-decoration-line",
+            "box-shadow",
+            "letter-spacing",
+            "font-style",
+            "text-align",
+            "flex-direction",
+            "align-items",
+            "justify-content",
+            "box-sizing",
+            "outline-style",
+            "pointer-events",
         ];
         let (Some(document), Some(rendered), Some(styled)) =
             (self.document(), self.rendered(), self.styled())
@@ -1784,12 +1816,21 @@ impl DocumentPage {
                             ),
                         );
                     }
+                    // The values getComputedStyle gives, as comparisons
+                    // with Chromium's read them.
                     if let Some(style) = styled.styles.get(node) {
                         for property in PROPERTIES {
                             if let Some(id) = PropertyId::from_name(property) {
+                                let used = ComputedStyle::resolves_against_layout(property)
+                                    .then(|| rendered.layout.boxes.get(&node))
+                                    .flatten()
+                                    .and_then(|geometry| geometry.used_box(&dom, node, style));
                                 let _ = fmt::Write::write_fmt(
                                     &mut text,
-                                    format_args!(" {property}:{}", style.value_of(id)),
+                                    format_args!(
+                                        " {property}:{}",
+                                        style.resolved_value_of(id, used.as_ref())
+                                    ),
                                 );
                             }
                         }
