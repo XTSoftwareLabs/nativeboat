@@ -501,6 +501,44 @@ fn pointer_input_and_hover() {
     ));
 }
 
+/// A captured pointer's moves and release go to the element that captured
+/// it wherever the pointer is, as in Chromium: VS Code's minimap slider
+/// listens on itself for a drag's moves, and natively the drag stopped once
+/// the pointer passed the slider.
+#[test]
+fn captured_pointers_go_to_the_capturing_element() {
+    let mut page = fixture(PAGE);
+    let inner = node(&mut page, "#inner");
+    let button = node(&mut page, "#b");
+    page.check(&format!(
+        r#"
+        const log = []; const inner = ids('#inner'); const b = ids('#b');
+        for (const type of ['gotpointercapture', 'lostpointercapture', 'pointermove', 'mousemove', 'pointerup', 'mouseup', 'pointerover', 'pointerout']) {{
+          document.addEventListener(type, (event) => log.push(type + ':' + (event.target.id || event.target.nodeName)), true);
+        }}
+        throws(() => inner.setPointerCapture(2), 'NotFoundError', 'other pointer');
+        throws(() => document.createElement('div').setPointerCapture(1), 'InvalidStateError', 'disconnected');
+        inner.setPointerCapture(1); eq(inner.hasPointerCapture(1), false, 'no press');
+        inner.addEventListener('pointerdown', (event) => inner.setPointerCapture(event.pointerId));
+        web.pointer('down', {inner}, {{ button: 0, buttons: 1 }}); eq(inner.hasPointerCapture(1), true, 'pending');
+        log.length = 0; web.pointer('move', {button}, {{ buttons: 1 }});
+        eq(log, ['gotpointercapture:inner', 'pointermove:inner', 'mousemove:inner'], 'captured move'); assert(inner.matches(':hover'), 'hovers the capture');
+        log.length = 0; web.pointer('up', {button}, {{ button: 0, buttons: 0 }});
+        eq(log, ['pointerup:inner', 'mouseup:inner', 'lostpointercapture:inner', 'pointerout:inner', 'pointerover:b'], 'released');
+        eq(inner.hasPointerCapture(1), false, 'ended'); assert(b.matches(':hover'), 'hovers what is under');
+        log.length = 0; web.pointer('move', {inner}, {{ buttons: 0 }}); eq(log.slice(-2), ['pointermove:inner', 'mousemove:inner'], 'uncaptured');
+        // A release before the capture takes effect leaves the pointer free.
+        web.pointer('down', {inner}, {{ button: 0, buttons: 1 }}); inner.releasePointerCapture(1); eq(inner.hasPointerCapture(1), false, 'released early');
+        log.length = 0; web.pointer('move', {button}, {{ buttons: 1 }}); eq(log.slice(-2), ['pointermove:b', 'mousemove:b'], 'free move');
+        web.pointer('up', {button}, {{ button: 0, buttons: 0 }});
+        // An element taken out of its document loses the capture to it.
+        web.pointer('down', {inner}, {{ button: 0, buttons: 1 }}); web.pointer('move', {button}, {{ buttons: 1 }}); inner.remove();
+        log.length = 0; web.pointer('move', {button}, {{ buttons: 1 }});
+        eq(log, ['lostpointercapture:#document', 'pointerover:b', 'pointermove:b', 'mousemove:b'], 'removed');
+        "#
+    ));
+}
+
 /// Wheel turns give the legacy deltas Chromium gives, 120 a notch the other
 /// way, which VS Code scrolls by before the standard ones: without them it
 /// scrolled two and a half times as far a notch.
