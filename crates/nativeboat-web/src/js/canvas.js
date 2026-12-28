@@ -724,6 +724,7 @@ const imageSource = (image) => {
     const size = page.imageSize(url);
     return size && { source: { Url: url }, size };
   }
+  if (image instanceof OffscreenCanvas) return imageSource(offscreenOf(image).element);
   if (image instanceof HTMLCanvasElement) {
     const context = contexts.get(contextOf(image));
     if (context) flush(context, true);
@@ -789,6 +790,94 @@ const getContext2d = (canvas) => {
   }
   return target;
 };
+
+// An OffscreenCanvas draws into a canvas element of its own, in no
+// document. Its context is that element's, seen through an
+// OffscreenCanvasRenderingContext2D whose `canvas` is the OffscreenCanvas.
+const offscreenCanvases = new WeakMap();
+const offscreenOf = (canvas) => {
+  const state = offscreenCanvases.get(canvas);
+  if (!state) throw new TypeError('Illegal invocation');
+  return state;
+};
+class OffscreenCanvas extends EventTarget {
+  constructor(width, height) {
+    super();
+    if (arguments.length < 2) {
+      throw new TypeError(`Failed to construct 'OffscreenCanvas': 2 arguments required, but only ${arguments.length} present.`);
+    }
+    const element = document.createElement('canvas');
+    element.width = width;
+    element.height = height;
+    offscreenCanvases.set(this, { element, context: null });
+  }
+
+  get [Symbol.toStringTag]() {
+    return 'OffscreenCanvas';
+  }
+
+  get width() {
+    return offscreenOf(this).element.width;
+  }
+
+  set width(value) {
+    offscreenOf(this).element.width = value;
+  }
+
+  get height() {
+    return offscreenOf(this).element.height;
+  }
+
+  set height(value) {
+    offscreenOf(this).element.height = value;
+  }
+
+  getContext(type) {
+    const state = offscreenOf(this);
+    if (String(type) !== '2d') return null;
+    if (!state.context) {
+      const target = Object.create(OffscreenCanvasRenderingContext2D.prototype);
+      contexts.set(target, contexts.get(getContext2d(state.element)));
+      offscreenContexts.set(target, this);
+      state.context = target;
+    }
+    return state.context;
+  }
+
+  convertToBlob(options = {}) {
+    const { element } = offscreenOf(this);
+    if (!element.width || !element.height) {
+      return Promise.reject(new DOMException('The canvas has no area.', 'IndexSizeError'));
+    }
+    return new Promise((resolve) => element.toBlob(resolve, options?.type));
+  }
+}
+const offscreenContexts = new WeakMap();
+class OffscreenCanvasRenderingContext2D {
+  constructor() {
+    illegal();
+  }
+
+  get canvas() {
+    const canvas = offscreenContexts.get(this);
+    if (!canvas) throw new TypeError('Illegal invocation');
+    return canvas;
+  }
+}
+// The same drawing as a canvas element's context, but for what only a
+// document's canvas has.
+for (const name of Reflect.ownKeys(CanvasRenderingContext2D.prototype)) {
+  if (['constructor', 'canvas', 'drawFocusIfNeeded', 'scrollPathIntoView'].includes(name)) continue;
+  Object.defineProperty(
+    OffscreenCanvasRenderingContext2D.prototype,
+    name,
+    Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, name),
+  );
+}
+Object.defineProperty(OffscreenCanvasRenderingContext2D.prototype, Symbol.toStringTag, {
+  value: 'OffscreenCanvasRenderingContext2D',
+  configurable: true,
+});
 
 // A canvas's pixels as a data URL.
 const canvasDataURL = (canvas, type) => {
