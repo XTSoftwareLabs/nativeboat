@@ -3131,8 +3131,12 @@ const web = {
     }
   },
 
+  // A turn of the wheel scrolls 100 pixels a notch, as in Chromium, which
+  // gives its legacy deltas as 120 a notch the other way.
   wheel(id, init = {}) {
-    return !fire(targetOf(id), WheelEvent, 'wheel', { view: global, ...init, bubbles: true, cancelable: true, composed: true }).allowed;
+    const ticks = (delta) => Math.round(-(delta ?? 0) * 1.2);
+    const legacy = { wheelDeltaX: ticks(init.deltaX), wheelDeltaY: ticks(init.deltaY) };
+    return !fire(targetOf(id), WheelEvent, 'wheel', { view: global, ...legacy, ...init, bubbles: true, cancelable: true, composed: true }).allowed;
   },
 
   // OLE hover metadata never contains bytes or application-readable paths.
