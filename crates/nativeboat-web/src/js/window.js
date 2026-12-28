@@ -451,6 +451,7 @@ Object.assign(navigator, {
 });
 
 const viewport = () => page.viewport();
+const viewportSides = ([width, height, ratio]) => [wholeSide(width, ratio), wholeSide(height, ratio)];
 const screen = {
   get width() {
     return viewport()[0];
@@ -2479,10 +2480,10 @@ const globals = {
 };
 for (const [name, value] of Object.entries(globals)) hidden(global, name, value);
 for (const [name, read] of Object.entries({
-  innerWidth: () => viewport()[0],
-  innerHeight: () => viewport()[1],
-  outerWidth: () => viewport()[0],
-  outerHeight: () => viewport()[1],
+  innerWidth: () => viewportSides(viewport())[0],
+  innerHeight: () => viewportSides(viewport())[1],
+  outerWidth: () => viewportSides(viewport())[0],
+  outerHeight: () => viewportSides(viewport())[1],
   devicePixelRatio: () => viewport()[2],
   scrollX: () => (document.documentElement ? document.documentElement.scrollLeft : 0),
   scrollY: () => (document.documentElement ? document.documentElement.scrollTop : 0),
@@ -2565,10 +2566,10 @@ const openBlank = (name, features) => {
   hidden(blank, 'getSelection', () => selection);
   for (const [key, read] of Object.entries({
     closed: () => state.closed,
-    innerWidth: () => inDocument(doc, viewport)[0],
-    innerHeight: () => inDocument(doc, viewport)[1],
-    outerWidth: () => inDocument(doc, viewport)[0],
-    outerHeight: () => inDocument(doc, viewport)[1],
+    innerWidth: () => viewportSides(inDocument(doc, viewport))[0],
+    innerHeight: () => viewportSides(inDocument(doc, viewport))[1],
+    outerWidth: () => viewportSides(inDocument(doc, viewport))[0],
+    outerHeight: () => viewportSides(inDocument(doc, viewport))[1],
     devicePixelRatio: () => inDocument(doc, viewport)[2],
     scrollX: () => (doc.documentElement ? doc.documentElement.scrollLeft : 0),
     scrollY: () => (doc.documentElement ? doc.documentElement.scrollTop : 0),

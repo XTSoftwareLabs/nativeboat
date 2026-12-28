@@ -31,6 +31,9 @@ struct FakePage {
     styles: RefCell<std::collections::HashMap<u32, Vec<(String, String)>>>,
     /// The rules inserted into style sheets, by owner.
     rules: RefCell<std::collections::HashMap<u32, Vec<String>>>,
+    /// The viewport in CSS pixels and the device pixel ratio, when not
+    /// 800 by 600 at 1.25.
+    zoomed: Cell<Option<(f32, f32, f32)>>,
 }
 
 impl Page for FakePage {
@@ -76,11 +79,13 @@ impl Page for FakePage {
     }
 
     fn viewport(&self) -> (f32, f32) {
-        (800.0, 600.0)
+        self.zoomed
+            .get()
+            .map_or((800.0, 600.0), |(width, height, _)| (width, height))
     }
 
     fn device_pixel_ratio(&self) -> f32 {
-        1.25
+        self.zoomed.get().map_or(1.25, |(_, _, ratio)| ratio)
     }
 
     fn element_from_point(&self, _: f32, _: f32) -> Option<NodeId> {

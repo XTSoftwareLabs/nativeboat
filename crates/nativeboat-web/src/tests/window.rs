@@ -82,6 +82,30 @@ fn urls_and_search_params() {
     );
 }
 
+/// The viewport is whole CSS pixels, as Chromium gives `innerWidth`: its
+/// device pixels over the ratio, truncated. Measured in Electron for a 1024
+/// by 720 pixel window; VS Code lays its workbench out by it.
+#[test]
+fn viewports_are_whole_pixels_at_any_zoom() {
+    for (ratio, expected) in [
+        (1.0 / 1.2, "[1228, 864]"),
+        (1.2, "[853, 600]"),
+        (1.44, "[711, 500]"),
+    ] {
+        let ratio = ratio as f32;
+        let mut page = fixture_with("<p>x</p>", {
+            let page = FakePage::default();
+            page.zoomed
+                .set(Some((1024.0 / ratio, 720.0 / ratio, ratio)));
+            page
+        });
+        page.check(&format!(
+            "eq([innerWidth, innerHeight], {expected}, 'inner'); eq([outerWidth, outerHeight], {expected}, 'outer'); \
+             assert(devicePixelRatio === Math.fround(devicePixelRatio), 'ratio');"
+        ));
+    }
+}
+
 /// What looks like a Windows path is a file URL, as Chromium on Windows
 /// parses it whatever the base (measured in Electron): VS Code validates the
 /// links of its markdown by it, and dropped a terminal's link to a folder.
