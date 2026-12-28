@@ -822,12 +822,16 @@ class Element extends Node {
     page.scrollIntoView(this[ID], 'nearest', 'nearest');
   }
 
-  setPointerCapture() {}
+  setPointerCapture(pointerId) {
+    capturePointer(this, pointerId, true);
+  }
 
-  releasePointerCapture() {}
+  releasePointerCapture(pointerId) {
+    capturePointer(this, pointerId, false);
+  }
 
-  hasPointerCapture() {
-    return false;
+  hasPointerCapture(pointerId) {
+    return Number(pointerId) === 1 && pendingCapture === this;
   }
 
   attachShadow(init) {

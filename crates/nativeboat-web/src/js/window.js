@@ -836,6 +836,31 @@ const movePointerInPlace = () => {
   native.hover(id ?? null);
   updateHover(id == null ? null : targetOf(id), { view: global, ...lastPointer, movementX: 0, movementY: 0 });
 };
+// Pointer capture, as in Chromium (Pointer Events, section 10): while a
+// button holds the mouse, pointer 1, the element that captured it gets its
+// moves and its release wherever it is, and is what it hovers; VS Code's
+// drags follow the pointer so. A capture or a release takes effect at the
+// next pointer event, with gotpointercapture or lostpointercapture, and the
+// buttons coming up end it.
+let pointerCapture = null;
+let pendingCapture = null;
+const capturePointer = (element, pointerId, capture) => {
+  if (Number(pointerId) !== 1) throw new DOMException('No active pointer with the given id is found.', 'NotFoundError');
+  if (capture) {
+    if (!element.isConnected) throw new DOMException('The element is not connected.', 'InvalidStateError');
+    if (lastPointer?.buttons) pendingCapture = element;
+  } else if (pendingCapture === element) pendingCapture = null;
+};
+const processPointerCapture = (init) => {
+  if (pendingCapture && !pendingCapture.isConnected) pendingCapture = null;
+  if (pointerCapture === pendingCapture) return;
+  const lost = pointerCapture;
+  pointerCapture = pendingCapture;
+  const options = { view: global, ...init, bubbles: true, composed: true };
+  // An element taken out of its document loses the capture to it.
+  if (lost) fire(lost.isConnected ? lost : document, PointerEvent, 'lostpointercapture', options);
+  if (pointerCapture) fire(pointerCapture, PointerEvent, 'gotpointercapture', options);
+};
 // As Chromium looks again once a frame that changed the page has rendered.
 let hoverCheckQueued = false;
 const scheduleHoverCheck = () => {
@@ -3073,6 +3098,16 @@ const web = {
     let target = id === null ? null : targetOf(id);
     const event = { view: global, ...init };
     lastPointer = kind === 'leave' ? null : { ...init };
+    if (kind !== 'click' && kind !== 'dblclick') {
+      // A move with no button held releases the capture a lost release
+      // left.
+      if (kind === 'move' && !init.buttons) pendingCapture = null;
+      processPointerCapture(init);
+      if (pointerCapture && kind !== 'leave') {
+        target = pointerCapture;
+        native.hover(target[ID]);
+      }
+    }
     if (kind === 'leave') {
       updateHover(null, event);
       if (drag) dragMove(null, event);
@@ -3153,6 +3188,15 @@ const web = {
         if (drag) { dragMove(target, event); finishDrag(event, true); return true; }
         const pointer = fire(target, PointerEvent, 'pointerup', options).allowed;
         const allowed = fire(target, MouseEvent, 'mouseup', options).allowed && pointer;
+        // The release ends a capture, and the pointer hovers what it is
+        // over again.
+        if (pointerCapture) {
+          pendingCapture = null;
+          processPointerCapture(init);
+          const over = id === null ? null : targetOf(id);
+          native.hover(over ? over[ID] : null);
+          updateHover(over, event);
+        }
         // A press on selected text that did not drag it puts the caret
         // where it was pressed.
         if (pressed?.selection && pressed.point[0].isConnected) {
