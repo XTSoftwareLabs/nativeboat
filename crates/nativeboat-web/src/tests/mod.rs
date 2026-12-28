@@ -532,7 +532,8 @@ fn node_lists_and_collections_iterate_as_they_change() {
         const all = a.querySelectorAll('p'); for (const p of all) p.remove();
         eq([all.length, a.children.length], [4, 0], 'static lists keep their nodes');
         const e = ids('#e'); for (const attr of e.attributes) e.removeAttribute(attr.name);
-        eq([...e.attributes].map((attr) => attr.name), ['b', 'd'], 'attributes');
+        // id, a, b, c, d: id goes, then b, then d.
+        eq([...e.attributes].map((attr) => attr.name), ['a', 'c'], 'attributes');
         assert(NodeList.prototype[Symbol.iterator] === Array.prototype.values && NodeList.prototype.forEach === Array.prototype.forEach, 'node list methods');
         assert(NodeList.prototype.entries === Array.prototype.entries && NodeList.prototype.keys === Array.prototype.keys, 'node list keys');
         assert(HTMLCollection.prototype[Symbol.iterator] === Array.prototype.values && HTMLCollection.prototype.forEach === undefined, 'collection');
