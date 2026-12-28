@@ -283,27 +283,120 @@ const tokenList = (element, attribute) => {
   return lists[key];
 };
 
+// Attributes are nodes of their elements: the same Attr for an attribute
+// each time a script asks, with the value its element has now, and no
+// element once removed. Sanitizers such as DOMPurify remove attributes
+// through the nodes `element.attributes` gives them.
+const ATTR = Symbol('nativeboat.attr');
 class Attr {
   constructor() {
     illegal();
   }
+
+  get [Symbol.toStringTag]() {
+    return 'Attr';
+  }
+
+  get nodeType() {
+    return 2;
+  }
+
+  get name() {
+    return this[ATTR].name;
+  }
+
+  get localName() {
+    return this[ATTR].name;
+  }
+
+  get nodeName() {
+    return this[ATTR].name;
+  }
+
+  get namespaceURI() {
+    return null;
+  }
+
+  get prefix() {
+    return null;
+  }
+
+  get specified() {
+    return true;
+  }
+
+  get ownerElement() {
+    return attached(this) ? this[ATTR].element : null;
+  }
+
+  get value() {
+    const state = this[ATTR];
+    if (attached(this)) state.value = state.element.getAttribute(state.name);
+    return state.value;
+  }
+
+  set value(text) {
+    const state = this[ATTR];
+    if (attached(this)) state.element.setAttribute(state.name, String(text));
+    else state.value = String(text);
+  }
+
+  get nodeValue() {
+    return this.value;
+  }
+
+  set nodeValue(text) {
+    this.value = text;
+  }
+
+  get textContent() {
+    return this.value;
+  }
+
+  set textContent(text) {
+    this.value = text;
+  }
 }
-const attribute = (element, name, value) => {
+// The Attrs of each element, by name.
+const attrNodes = new WeakMap();
+const attached = (attr) => {
+  const { element, name } = attr[ATTR];
+  return !!element && attrNodes.get(element)?.get(name) === attr && element.getAttribute(name) !== null;
+};
+const newAttr = (element, name, value) => {
   const attr = Object.create(Attr.prototype);
-  Object.assign(attr, {
-    name,
-    localName: name,
-    value,
-    nodeName: name,
-    nodeValue: value,
-    namespaceURI: null,
-    prefix: null,
-    ownerElement: element,
-    specified: true,
-  });
+  hidden(attr, ATTR, { element, name, value });
+  return attr;
+};
+const attribute = (element, name, value) => {
+  let nodes = attrNodes.get(element);
+  if (!nodes) attrNodes.set(element, (nodes = new Map()));
+  let attr = nodes.get(name);
+  if (!attr) nodes.set(name, (attr = newAttr(element, name, value)));
+  attr[ATTR].value = value;
+  return attr;
+};
+// Makes an element's attribute node its own.
+const adoptAttr = (element, attr) => {
+  let nodes = attrNodes.get(element);
+  if (!nodes) attrNodes.set(element, (nodes = new Map()));
+  nodes.set(attr[ATTR].name, attr);
+  attr[ATTR].element = element;
+};
+// Lets go of the node of an attribute about to be removed: it keeps the
+// value it had, without an element.
+const detachAttr = (element, name) => {
+  const nodes = attrNodes.get(element);
+  const key = nodes?.has(name) ? name : String(name).toLowerCase();
+  const attr = nodes?.get(key);
+  if (!attr) return null;
+  attr[ATTR].value = element.getAttribute(key) ?? attr[ATTR].value;
+  attr[ATTR].element = null;
+  nodes.delete(key);
   return attr;
 };
 
+const MAP_ELEMENT = Symbol('nativeboat.mapElement');
 class NamedNodeMap {
   constructor() {
     illegal();
@@ -317,18 +410,52 @@ class NamedNodeMap {
     return this[LIST]()[index] ?? null;
   }
 
+  // Names match as given, then in lower case, as HTML elements match them.
   getNamedItem(name) {
-    return this[LIST]().find((attr) => attr.name === String(name).toLowerCase()) ?? null;
+    const list = this[LIST]();
+    const key = String(name);
+    return list.find((attr) => attr.name === key) ?? list.find((attr) => attr.name === key.toLowerCase()) ?? null;
+  }
+
+  getNamedItemNS(namespace, name) {
+    return this.getNamedItem(name);
+  }
+
+  setNamedItem(attr) {
+    return this[MAP_ELEMENT].setAttributeNode(attr);
+  }
+
+  setNamedItemNS(attr) {
+    return this.setNamedItem(attr);
+  }
+
+  removeNamedItem(name) {
+    const attr = this.getNamedItem(name);
+    if (!attr) throw new DOMException(`No item with name '${name}' was found.`, 'NotFoundError');
+    return this[MAP_ELEMENT].removeAttributeNode(attr);
+  }
+
+  removeNamedItemNS(namespace, name) {
+    return this.removeNamedItem(name);
   }
 
   [Symbol.iterator]() {
     return this[LIST]()[Symbol.iterator]();
   }
 }
-const namedNodeMap = (element) =>
-  collection(NamedNodeMap, () =>
-    native.attributes(idOf(element)).map(([name, value]) => attribute(element, name, value)),
-  );
+// One map for each element.
+const nodeMaps = new WeakMap();
+const namedNodeMap = (element) => {
+  let map = nodeMaps.get(element);
+  if (!map) {
+    map = collection(NamedNodeMap, () =>
+      native.attributes(idOf(element)).map(([name, value]) => attribute(element, name, value)),
+    );
+    hidden(map, MAP_ELEMENT, element);
+    nodeMaps.set(element, map);
+  }
+  return map;
+};
 
 class DOMRectReadOnly {
   constructor(x = 0, y = 0, width = 0, height = 0) {

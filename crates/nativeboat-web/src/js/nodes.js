@@ -584,8 +584,39 @@ class Element extends Node {
   }
 
   getAttributeNode(name) {
-    const value = this.getAttribute(name);
-    return value === null ? null : attribute(this, String(name).toLowerCase(), value);
+    return this.attributes.getNamedItem(name);
+  }
+
+  getAttributeNodeNS(namespace, name) {
+    return this.getAttributeNode(name);
+  }
+
+  setAttributeNode(attr) {
+    if (!(attr instanceof Attr)) throw new TypeError("Failed to execute 'setAttributeNode': parameter 1 is not of type 'Attr'.");
+    const owner = attr.ownerElement;
+    if (owner === this) return attr;
+    if (owner) throw new DOMException('The attribute is in use by another element.', 'InUseAttributeError');
+    const { name, value } = attr;
+    const old = this.getAttributeNode(name);
+    if (old) detachAttr(this, old.name);
+    this.setAttribute(name, value);
+    adoptAttr(this, attr);
+    return old;
+  }
+
+  setAttributeNodeNS(attr) {
+    return this.setAttributeNode(attr);
+  }
+
+  removeAttributeNode(attr) {
+    if (!(attr instanceof Attr)) throw new TypeError("Failed to execute 'removeAttributeNode': parameter 1 is not of type 'Attr'.");
+    if (attr.ownerElement !== this) {
+      throw new DOMException('The node provided is owned by another element.', 'NotFoundError');
+    }
+    const { name } = attr;
+    detachAttr(this, name);
+    this.removeAttribute(name);
+    return attr;
   }
 
   setAttribute(name, value) {
@@ -602,6 +633,7 @@ class Element extends Node {
   }
 
   removeAttribute(name) {
+    detachAttr(this, String(name));
     native.removeAttribute(this[ID], String(name));
     const key = String(name).toLowerCase();
     if (key.startsWith('on') && globalThis.__nativeboatHandlers && key in this) this[key] = null;
@@ -987,6 +1019,18 @@ class Document extends Node {
 
   createComment(text) {
     return ownTree(wrap(native.createComment(String(text))), this);
+  }
+
+  createAttribute(name) {
+    const text = String(name);
+    if (!/^[^\s"'>/=\0]+$/.test(text)) {
+      throw new DOMException(`The localName provided ('${text}') contains an invalid character.`, 'InvalidCharacterError');
+    }
+    return newAttr(null, text.toLowerCase(), '');
+  }
+
+  createAttributeNS(namespace, name) {
+    return this.createAttribute(name);
   }
 
   createDocumentFragment() {
