@@ -2380,9 +2380,10 @@ fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
         PointerKind::Up => clicks::release(button),
         _ => count,
     };
-    // The pointer leaves the window, as in Chromium, only while no press
-    // holds it: a drag goes on outside the window, and a release outside it
-    // leaves it then.
+    // As in Chromium, only a move no press holds asks to hear of the pointer
+    // leaving the window: a drag goes on outside the window, and a release
+    // there leaves the page's hover as it is until the pointer next moves
+    // over the window and away.
     let mut track = TRACKMOUSEEVENT {
         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
         dwFlags: TME_LEAVE,
@@ -2397,12 +2398,11 @@ fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
             }
             PointerKind::Up => {
                 ReleaseCapture();
+            }
+            PointerKind::Move if GetCapture() != hwnd => {
                 TrackMouseEvent(&mut track);
             }
-            _ if GetCapture() == hwnd => {}
-            _ => {
-                TrackMouseEvent(&mut track);
-            }
+            _ => {}
         }
     }
     // SAFETY: reads this thread's focus; the handle is compared only.
