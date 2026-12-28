@@ -205,6 +205,50 @@ fn table_rows_built_after_layout_have_client_rects() {
 }
 
 #[test]
+fn descriptions_list_open_shadow_trees_before_light_children() {
+    // VS Code's menus are in open shadow trees, which the description
+    // shows, as DevTools does; closed ones stay hidden.
+    let (page, dom) = page("<div id=host><p id=light>a</p></div><div id=closed></div>");
+    let id = |name: &str| dom.borrow().get_element_by_id(Dom::DOCUMENT, name).unwrap();
+    let (host, closed) = (id("host"), id("closed"));
+    let open = dom
+        .borrow_mut()
+        .attach_shadow(host, nativeboat_dom::ShadowRootMode::Open, false)
+        .unwrap();
+    let hidden = dom
+        .borrow_mut()
+        .attach_shadow(closed, nativeboat_dom::ShadowRootMode::Closed, false)
+        .unwrap();
+    for (root, name) in [(open, "menu"), (hidden, "secret")] {
+        let inner = dom.borrow_mut().create_element("span").unwrap();
+        dom.borrow_mut().set_attribute(inner, "id", name).unwrap();
+        dom.borrow_mut().append_child(root, inner).unwrap();
+    }
+    let slot = dom.borrow_mut().create_element("slot").unwrap();
+    dom.borrow_mut().append_child(open, slot).unwrap();
+    let described = page.describe();
+    let lines: Vec<&str> = described
+        .lines()
+        .filter(|line| line.contains("id=\"") || line.trim_start().starts_with("<slot"))
+        .collect();
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let host_line = lines
+        .iter()
+        .position(|line| line.contains("id=\"host\""))
+        .unwrap();
+    assert!(lines[host_line + 1].contains("id=\"menu\""), "{described}");
+    assert!(
+        lines[host_line + 2].trim_start().starts_with("<slot"),
+        "{described}"
+    );
+    assert!(lines[host_line + 3].contains("id=\"light\""), "{described}");
+    for line in &lines[host_line + 1..=host_line + 3] {
+        assert_eq!(indent(line), indent(lines[host_line]) + 2, "{described}");
+    }
+    assert!(!described.contains("secret"), "{described}");
+}
+
+#[test]
 fn svg_elements_have_client_rects_from_their_geometry() {
     // As Chromium gives them: VS Code's source control graph measures its
     // circles, whose bounding boxes leave their strokes out.

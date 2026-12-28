@@ -1873,7 +1873,17 @@ impl DocumentPage {
             {
                 continue;
             }
-            let children = dom.children(node);
+            // An open shadow root's children come first, as an element's own,
+            // as DevTools lists them: VS Code's menus are in shadow trees.
+            let mut children = dom
+                .shadow_root(node)
+                .filter(|root| {
+                    dom.shadow_root_data(*root)
+                        .is_some_and(|data| data.mode == nativeboat_dom::ShadowRootMode::Open)
+                })
+                .map(|root| dom.children(root))
+                .unwrap_or_default();
+            children.extend(dom.children(node));
             stack.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
         }
         // Then what each surface paints, in order, to compare painting with
