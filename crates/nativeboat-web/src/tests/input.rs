@@ -70,15 +70,15 @@ fn popovers_show_and_hide_as_chromium_shows_them() {
     );
     let out = node(&mut page, "#out");
     let inner = node(&mut page, "#inner");
-    page.check(&format!(
+    page.check(
         r#"
         const [plain, m, a, inner, b] = ['#plain', '#m', '#a', '#inner', '#b'].map(ids);
         const open = () => [m, a, inner, b].filter((element) => element.matches(':popover-open')).map((element) => element.id);
         globalThis.popLog = [];
-        for (const element of [m, a, inner, b]) {{
+        for (const element of [m, a, inner, b]) {
           element.addEventListener('beforetoggle', (event) => popLog.push(element.id + ':' + event.newState + (event.cancelable ? '?' : '')));
           element.addEventListener('toggle', (event) => popLog.push('toggle ' + element.id + ':' + event.oldState + '>' + event.newState));
-        }}
+        }
         eq([plain.popover, m.popover, a.popover, inner.popover], [null, 'manual', 'auto', 'auto'], 'states');
         plain.popover = 'HINT'; eq(plain.popover, 'hint', 'hint'); plain.popover = 'other'; eq(plain.popover, 'manual', 'other values are manual');
         plain.popover = null; assert(!plain.hasAttribute('popover'), 'null removes');
@@ -88,14 +88,14 @@ fn popovers_show_and_hide_as_chromium_shows_them() {
         throws(() => loose.showPopover(), 'InvalidStateError', 'disconnected'); loose.hidePopover();
         m.showPopover(); m.showPopover(); a.showPopover(); inner.showPopover();
         eq(open(), ['m', 'a', 'inner'], 'an auto popover opens inside another');
-        b.showPopover({{ source: ids('#out') }}); eq(open(), ['m', 'b'], 'another closes the autos it is not in');
+        b.showPopover({ source: ids('#out') }); eq(open(), ['m', 'b'], 'another closes the autos it is not in');
         eq(popLog, ['m:open?', 'a:open?', 'inner:open?', 'b:open?', 'inner:closed', 'a:closed'], 'before toggles');
-        a.addEventListener('beforetoggle', (event) => event.preventDefault(), {{ once: true }});
+        a.addEventListener('beforetoggle', (event) => event.preventDefault(), { once: true });
         a.showPopover(); eq(open(), ['m', 'b'], 'cancelled');
-        eq([a.togglePopover(), a.togglePopover(true), a.togglePopover({{ force: false }}), a.togglePopover({{}})], [true, true, false, true], 'toggles');
+        eq([a.togglePopover(), a.togglePopover(true), a.togglePopover({ force: false }), a.togglePopover({})], [true, true, false, true], 'toggles');
         eq(open(), ['m', 'a'], 'toggled');
-        "#
-    ));
+        "#,
+    );
     page.settle();
     page.check(&format!(
         r#"
