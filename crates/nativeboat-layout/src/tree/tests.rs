@@ -402,7 +402,9 @@ fn text_fields_round_their_average_character_to_device_pixels() {
         image_failed: &|_| false,
     };
     let result = layout(&dom, &styles, &options);
-    assert_eq!(rect(&dom, &result, "area").width, 150.0);
+    // Boxes lie at device pixels: 180 of them.
+    let width = rect(&dom, &result, "area").width;
+    assert!((width - 150.0).abs() < 1e-3, "{width}");
 }
 
 /// Text fields are sized as Electron sizes them with Segoe UI at 12px: an
