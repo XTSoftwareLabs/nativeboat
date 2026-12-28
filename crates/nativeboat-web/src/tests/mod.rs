@@ -504,6 +504,27 @@ fn nodes_and_the_tree() {
     );
 }
 
+/// Token lists iterate as browsers iterate them, at the list as it is at
+/// each step: VS Code clears a terminal decoration's classes by removing
+/// each one it iterates, which leaves every other class.
+#[test]
+fn token_lists_iterate_as_they_change() {
+    let mut page = fixture("<div id=a class='a b c d e b'></div>");
+    page.check(
+        r#"
+        const a = ids('#a'); const list = a.classList;
+        eq(list.length, 5, 'set'); eq(list.value, 'a b c d e b', 'value kept');
+        for (const name of list) list.remove(name);
+        eq(a.className, 'b d', 'every other');
+        list.add('x', 'b', 'y'); eq(a.className, 'b d x y', 'added after');
+        const seen = []; list.forEach((name, index, of) => { seen.push(`${index}:${name}`); if (index === 0) list.remove('d'); assert(of === list, 'list'); });
+        eq(seen, ['0:b', '1:x', '2:y'], 'forEach');
+        eq([...list.keys()], [0, 1, 2], 'keys'); eq([...list.entries()], [[0, 'b'], [1, 'x'], [2, 'y']], 'entries');
+        assert(list.values === Array.prototype.values && list[Symbol.iterator] === Array.prototype.values, 'array methods');
+        "#,
+    );
+}
+
 #[test]
 fn elements_and_attributes() {
     let mut page =
