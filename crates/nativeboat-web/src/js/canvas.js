@@ -481,14 +481,20 @@ class CanvasRenderingContext2D {
     const { state } = contexts.get(this);
     const [width, ascent, descent] = page.measureText(JSON.stringify(state.parsedFont), String(text));
     const left = { start: 0, left: 0, center: width / 2, end: width, right: width }[state.textAlign];
+    // Chromium's font ascent and descent are whole pixels but for tiny
+    // fonts (FontMetrics::AscentDescentWithHacks): Consolas at 14px is 13
+    // and 4, measured in Electron at any zoom. xterm sizes its cells by them.
+    const whole = !(ascent < 3 || ascent + descent < 2);
+    const fontAscent = whole ? Math.round(ascent) : ascent;
+    const fontDescent = whole ? Math.round(descent) : descent;
     return {
       width,
       actualBoundingBoxLeft: left,
       actualBoundingBoxRight: width - left,
       actualBoundingBoxAscent: ascent,
       actualBoundingBoxDescent: descent,
-      fontBoundingBoxAscent: ascent,
-      fontBoundingBoxDescent: descent,
+      fontBoundingBoxAscent: fontAscent,
+      fontBoundingBoxDescent: fontDescent,
       emHeightAscent: ascent,
       emHeightDescent: descent,
       hangingBaseline: ascent * 0.8,
