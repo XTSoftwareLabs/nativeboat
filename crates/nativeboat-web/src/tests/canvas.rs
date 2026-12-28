@@ -490,6 +490,26 @@ fn images_pixels_and_urls() {
     );
 }
 
+/// A font's ascent and descent are whole pixels, as Chromium gives them
+/// to canvases (measured in Electron: Consolas at 14px is 13 and 4), but
+/// for tiny fonts: xterm.js makes its rows as tall as their sum in device
+/// pixels, rounded up, which at zoom 1.2 made them 16.67 pixels apart
+/// instead of 17.5.
+#[test]
+fn canvas_font_boxes_are_whole_pixels() {
+    let mut page = fixture(PAGE);
+    page.check(
+        r#"
+        const ctx = new OffscreenCanvas(10, 10).getContext('2d');
+        ctx.font = '14px fractional'; let metrics = ctx.measureText('W');
+        eq([metrics.fontBoundingBoxAscent, metrics.fontBoundingBoxDescent], [13, 4], 'whole');
+        assert(Math.abs(metrics.actualBoundingBoxAscent - 12.88) < 1e-4, 'glyph box kept');
+        ctx.font = '3px tiny'; metrics = ctx.measureText('W');
+        assert(Math.abs(metrics.fontBoundingBoxAscent - 2.6) < 1e-4 && Math.abs(metrics.fontBoundingBoxDescent - 0.7) < 1e-4, 'tiny');
+        "#,
+    );
+}
+
 /// xterm.js measures its cells with an OffscreenCanvas, as VS Code's
 /// terminal does in Chromium; without one it measured whole pixels in the
 /// page. An OffscreenCanvas draws as a canvas element of its own does.

@@ -290,21 +290,32 @@ impl Page for FakePage {
     }
 
     fn parse_font(&self, text: &str) -> Option<String> {
-        text.contains("px")
-            .then(|| r#"{"families":["serif"],"size":20.0,"weight":700,"italic":false}"#.to_owned())
+        // Fonts named `fractional` and `tiny` keep their names, which
+        // measure with fractional metrics.
+        let family = ["fractional", "tiny"]
+            .into_iter()
+            .find(|name| text.contains(name))
+            .unwrap_or("serif");
+        text.contains("px").then(|| {
+            format!(r#"{{"families":["{family}"],"size":20.0,"weight":700,"italic":false}}"#)
+        })
     }
 
     fn measure_text(&self, font: &str, text: &str) -> [f32; 3] {
+        let width = text.chars().count() as f32 * 5.0;
+        if font.contains("fractional") {
+            // Consolas at 14px.
+            return [width, 12.88, 3.51];
+        }
+        if font.contains("tiny") {
+            return [width, 2.6, 0.7];
+        }
         let size = if font.contains("\"size\":20") {
             2.0
         } else {
             1.0
         };
-        [
-            text.chars().count() as f32 * 5.0 * size,
-            8.0 * size,
-            2.0 * size,
-        ]
+        [width * size, 8.0 * size, 2.0 * size]
     }
 
     fn path_data(&self, data: &str) -> String {
