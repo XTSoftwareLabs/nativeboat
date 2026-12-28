@@ -552,9 +552,11 @@ fn absolute_boxes_fit_the_containing_block_less_their_insets() {
     // 1200px of room: all three on one line.
     assert_eq!(width("far"), 300.0);
     assert_eq!(width("flexfar"), 300.0);
-    // 100px and 150px: one a line.
+    // 100px and 150px: one a line, and the box as wide as its room
+    // (shrink-to-fit: the room, at least the min-content width and at most
+    // the max-content width).
     assert_eq!(width("half"), 100.0);
-    assert_eq!(width("right"), 100.0);
+    assert_eq!(width("right"), 150.0);
     // Both insets auto: the whole containing block, two a line.
     assert_eq!(width("static"), 200.0);
 }
