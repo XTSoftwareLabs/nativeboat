@@ -2325,7 +2325,17 @@ fn repeated_move(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bo
         && last.is_some_and(|(at, flags)| at.x == point.x && at.y == point.y && flags == keys)
 }
 
-fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
+/// Gives the page a mouse message of `hwnd`: the page's own surface, or a
+/// native control (`surface` false), which captures the pointer and takes
+/// the focus itself.
+fn pointer(
+    window: WindowId,
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    surface: bool,
+) {
     let extra = if (wparam >> 16) as u16 == XBUTTON1 {
         3
     } else {
@@ -2393,10 +2403,10 @@ fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
     // SAFETY: the handle belongs to a live window of this thread.
     unsafe {
         match kind {
-            PointerKind::Down => {
+            PointerKind::Down if surface => {
                 SetCapture(hwnd);
             }
-            PointerKind::Up => {
+            PointerKind::Up if surface => {
                 ReleaseCapture();
             }
             PointerKind::Move if GetCapture() != hwnd => {
@@ -2432,7 +2442,8 @@ fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
                 })
             })
         });
-    if kind == PointerKind::Down
+    if surface
+        && kind == PointerKind::Down
         && !cancelled
         && !into_frame
         && let Some(root) = self::hwnd(window)
@@ -2447,8 +2458,9 @@ fn pointer(window: WindowId, hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
     }
 }
 
-/// Tells the page about the pointer moving over a native control and
-/// leaving it, as over the part of the page the control shows: Chromium's
+/// Tells the page about the pointer moving over a native control, leaving
+/// it and pressing on a text field, as over the part of the page the
+/// control shows: Chromium's
 /// controls are part of the page, so `:hover`, mouse events and the cursor
 /// the page asks for follow the pointer over them.
 pub(crate) fn control_pointer(
@@ -2459,8 +2471,12 @@ pub(crate) fn control_pointer(
     lparam: LPARAM,
 ) {
     match message {
-        WM_MOUSEMOVE if !repeated_move(hwnd, message, wparam, lparam) => {
-            pointer(window, hwnd, message, wparam, lparam);
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN
+        | WM_MBUTTONUP | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_RBUTTONDBLCLK
+        | WM_XBUTTONDOWN | WM_XBUTTONUP | WM_XBUTTONDBLCLK
+            if !repeated_move(hwnd, message, wparam, lparam) =>
+        {
+            pointer(window, hwnd, message, wparam, lparam, false);
         }
         WM_MOUSELEAVE => {
             LAST_MOVE.set(None);
@@ -2896,7 +2912,7 @@ fn handle(
             if !repeated_move(hwnd, message, wparam, lparam)
                 && !scrollbar::pointer(window, id, message, wparam, lparam)
             {
-                pointer(window, hwnd, message, wparam, lparam);
+                pointer(window, hwnd, message, wparam, lparam, true);
             }
             Some(0)
         }

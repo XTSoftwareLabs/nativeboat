@@ -3,7 +3,7 @@ use crate::tests::support::{Events, pack, record, send, window};
 use crate::window::{apply, destroy, focus_control};
 use nativeboat_ir::{Change, ControlState, Corner, Rect};
 use shimforge::{Session, mock};
-use windows_sys::Win32::System::SystemServices::MK_SHIFT;
+use windows_sys::Win32::System::SystemServices::{MK_LBUTTON, MK_RBUTTON, MK_SHIFT};
 
 #[test]
 fn native_edit_hit_queries_forward_adornments_and_preserve_selection_and_capture() {
@@ -1950,6 +1950,68 @@ fn see_through_fields_show_the_page_their_caret_and_placeholder() {
         );
         ReleaseDC(root, dc);
     }
+    destroy(window);
+}
+
+/// Presses on a text field reach the page as Chromium's do, and a right
+/// click shows the page's menu, not the field's: VS Code's command palette
+/// showed the Windows edit menu instead of its own.
+#[test]
+fn presses_on_text_fields_reach_the_page_without_the_edit_menu() {
+    use crate::PointerKind;
+    let _keyboard = crate::tests::support::KeyboardState::neutral();
+    let events = record();
+    let window = window();
+    apply(
+        window,
+        &[
+            Change::AddControl {
+                surface: 0,
+                control: control(1, ControlKind::CheckBox, state("")),
+            },
+            Change::AddControl {
+                surface: 0,
+                control: control(2, ControlKind::TextBox, state("")),
+            },
+        ],
+    );
+    let toggle = get(window, 1);
+    let field = get(window, 2);
+    let presses = |events: &Events| -> Vec<(PointerKind, i16, u16)> {
+        events
+            .take()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Pointer {
+                    kind,
+                    button,
+                    buttons,
+                    ..
+                } if kind != PointerKind::Move => Some((kind, button, buttons)),
+                _ => None,
+            })
+            .collect()
+    };
+    events.take();
+    send(field, WM_RBUTTONDOWN, MK_RBUTTON as usize, pack(3, 4));
+    // The release asks for the field's menu, which it does not show.
+    send(field, WM_RBUTTONUP, 0, pack(3, 4));
+    assert_eq!(send(field, WM_CONTEXTMENU, field as usize, pack(3, 4)), 0);
+    send(field, WM_LBUTTONDOWN, MK_LBUTTON as usize, pack(3, 4));
+    send(field, WM_LBUTTONUP, 0, pack(3, 4));
+    assert_eq!(
+        presses(&events),
+        [
+            (PointerKind::Down, 2, 2),
+            (PointerKind::Up, 2, 0),
+            (PointerKind::Down, 0, 1),
+            (PointerKind::Up, 0, 0)
+        ]
+    );
+    // Other controls click through their notifications.
+    send(toggle, WM_LBUTTONDOWN, MK_LBUTTON as usize, pack(3, 4));
+    send(toggle, WM_LBUTTONUP, 0, pack(3, 4));
+    assert!(presses(&events).is_empty());
     destroy(window);
 }
 
