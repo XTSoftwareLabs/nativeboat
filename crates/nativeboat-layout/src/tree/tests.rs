@@ -359,6 +359,54 @@ fn boxes_lie_at_sixty_fourths_of_device_pixels_as_chromium_lays_them_out() {
     assert_eq!((lines.height, after.y), (67.0, 68.0));
 }
 
+/// As VS Code's IME text area is zoomed to 120%: Consolas at 13.33px has
+/// an `x` 7.33 pixels wide, 8.8 device pixels, which Chromium counts as 9;
+/// twenty of them are 150 CSS pixels, not 147.
+#[test]
+fn text_fields_round_their_average_character_to_device_pixels() {
+    struct Zoomed;
+    impl TextMeasurer for Zoomed {
+        fn width(&self, text: &str, font: &Font) -> f32 {
+            match text {
+                "x" => 7.331,
+                _ => Mono.width(text, font),
+            }
+        }
+        fn metrics(&self, font: &Font) -> crate::FontMetrics {
+            Mono.metrics(font)
+        }
+        fn device_pixel(&self) -> f32 {
+            1.0 / 1.2
+        }
+    }
+    let dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<textarea id=area style='overflow: hidden'></textarea>",
+    ));
+    let css = "* { padding: 0 !important; border: none !important }";
+    let (author, _) = parse_stylesheet(css);
+    let sheets = [
+        SheetRef {
+            sheet: user_agent_stylesheet(),
+            origin: Origin::UserAgent,
+        },
+        SheetRef {
+            sheet: &author,
+            origin: Origin::Author,
+        },
+    ];
+    let styles = Styles::compute(&dom, &sheets, &StyleEnvironment::default());
+    let options = LayoutOptions {
+        viewport: (400.0, 300.0),
+        measurer: &Zoomed,
+        image_size: &natural,
+        image_failed: &|_| false,
+    };
+    let result = layout(&dom, &styles, &options);
+    // Boxes lie at device pixels: 180 of them.
+    let width = rect(&dom, &result, "area").width;
+    assert!((width - 150.0).abs() < 1e-3, "{width}");
+}
+
 /// Text fields are sized as Electron sizes them with Segoe UI at 12px: an
 /// `x` 5.508 pixels wide counts as 6 pixels, and the widest character, 31
 /// pixels, takes the place of one; text areas have room for a scrollbar
