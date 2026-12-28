@@ -175,6 +175,52 @@ const activate = (target, init, trusted = true) => {
   return true;
 };
 
+// Chromium on Windows takes what looks like a Windows path for a file URL
+// wherever a page parses one, whatever the base (url_canon's
+// DoesBeginWindowsDriveSpec and DoesBeginUNCPath): `D:\dir` and `D|dir` for
+// file:///D:/dir and `\\server\share` for file://server/share. VS Code
+// keeps the links of its markdown by it, such as a terminal's to folders.
+const windowsPathURL = (input) => {
+  if (typeof input === 'symbol') return input;
+  const text = String(input);
+  const trimmed = text.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
+  const drive = /^([a-zA-Z])[:|]([^]*)$/.exec(trimmed);
+  if (drive) {
+    const rest = drive[2];
+    return `file:///${drive[1].toUpperCase()}:${rest === '' || /^[\\/]/.test(rest) ? '' : '/'}${rest}`;
+  }
+  return trimmed.startsWith('\\\\') ? `file:${trimmed}` : text;
+};
+{
+  const PlatformURL = URL;
+  const canParse = (url, base) => {
+    try {
+      new WindowURL(url, base);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const parse = (url, base) => {
+    try {
+      return new WindowURL(url, base);
+    } catch {
+      return null;
+    }
+  };
+  const WindowURL = new Proxy(PlatformURL, {
+    construct(target, args, newTarget) {
+      return Reflect.construct(target, args.length ? [windowsPathURL(args[0]), ...args.slice(1)] : args, newTarget);
+    },
+    get(target, key, receiver) {
+      if (key === 'canParse') return canParse;
+      if (key === 'parse') return parse;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  hidden(global, 'URL', WindowURL);
+}
+
 // Object URLs name the objects they were made for until revoked; a worker
 // started from one runs the script of its blob.
 const objectURLs = new Map();

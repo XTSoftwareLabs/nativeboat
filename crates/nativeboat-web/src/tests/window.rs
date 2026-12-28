@@ -50,7 +50,7 @@ fn urls_and_search_params() {
         const base = 'http://h/dir/page.html?q#f';
         eq(new URL('other', base).href, 'http://h/dir/other', 'relative'); eq(new URL('../up', base).href, 'http://h/up', 'parent'); eq(new URL('/abs', base).href, 'http://h/abs', 'absolute');
         eq(new URL('?n', base).href, 'http://h/dir/page.html?n', 'query'); eq(new URL('#g', base).href, 'http://h/dir/page.html?q#g', 'hash'); eq(new URL('', base).href, 'http://h/dir/page.html?q', 'empty');
-        eq(new URL('//other/x', base).href, 'http://other/x', 'protocol relative'); eq(new URL('\\\\other\\x', base).href, 'http://other/x', 'backslashes');
+        eq(new URL('//other/x', base).href, 'http://other/x', 'protocol relative'); eq(new URL('\\\\other\\x', base).href, 'file://other/x', 'a UNC path, as Chromium on Windows takes it');
         eq(new URL('./', base).href, 'http://h/dir/', 'dot'); eq(new URL('a/..', base).href, 'http://h/dir/', 'trailing dots'); eq(new URL('%2e%2e/%2E', base).href, 'http://h/', 'encoded dots');
         eq(new URL('?', base).search, '', 'empty query'); eq(new URL('#', base).hash, '', 'empty hash'); eq(new URL('x?#', base).href, 'http://h/dir/x', 'empty tail');
         eq(new URL('mailto:me@x.org?subject=hi').pathname, 'me@x.org', 'opaque'); eq(new URL('mailto:a').origin, 'null', 'opaque origin');
@@ -78,6 +78,31 @@ fn urls_and_search_params() {
         eq(new URLSearchParams().toString(), '', 'empty params'); eq(new URLSearchParams('a=1&&b').size, 2, 'empty parts');
         eq(['a', 'b', 'a'].sort().length, 3, 'sort sanity'); const tie = new URLSearchParams('b=1&a=2&b=0'); tie.sort(); eq(tie.toString(), 'a=2&b=1&b=0', 'stable sort');
         assert(URL.createObjectURL(new Blob()).startsWith('blob:'), 'object url'); URL.revokeObjectURL('x');
+        "#,
+    );
+}
+
+/// What looks like a Windows path is a file URL, as Chromium on Windows
+/// parses it whatever the base (measured in Electron): VS Code validates the
+/// links of its markdown by it, and dropped a terminal's link to a folder.
+#[test]
+fn windows_paths_are_file_urls() {
+    let mut page = fixture("<p>x</p>");
+    page.check(
+        r#"
+        const cases = [
+          ['D:\\a\\nativeboat\\nativeboat', 'file:///D:/a/nativeboat/nativeboat'], ['D:%5Ca%5Cnb', 'file:///D:/%5Ca%5Cnb'], ['D:/a/b', 'file:///D:/a/b'],
+          ['d:\\a', 'file:///D:/a'], ['D:', 'file:///D:'], ['D:x', 'file:///D:/x'], ['\\\\server\\share\\f', 'file://server/share/f'], ['C|\\a', 'file:///C:/a'],
+          ['D:\\a b', 'file:///D:/a%20b'], ['D:\\a?q#h', 'file:///D:/a?q#h'], [' D:\\a ', 'file:///D:/a'], ['ab:\\c', 'ab:\\c'],
+        ];
+        for (const [input, href] of cases) {
+          eq(new URL(input, 'http://h/p/q').href, href, input); eq(new URL(input).href, href, `${input} alone`);
+        }
+        eq(new URL('other', 'http://h/p/q').href, 'http://h/p/other', 'others as before');
+        assert(URL.canParse('D:\\a') && !URL.canParse('x'), 'can parse'); eq([URL.parse('D:\\a').href, URL.parse('x')], ['file:///D:/a', null], 'parse');
+        assert(new URL('http://x') instanceof URL && Object.getPrototypeOf(new URL('http://x')) === URL.prototype, 'one class');
+        class Sub extends URL {} assert(new Sub('D:\\a') instanceof Sub, 'subclass'); throws(() => new URL(), 'TypeError', 'no argument');
+        const link = document.createElement('a'); link.href = 'D:\\a\\b'; eq(link.href, 'file:///D:/a/b', 'link');
         "#,
     );
 }
