@@ -42,9 +42,17 @@ pub fn scrollbar_at(scene: &Scene, dom: &Dom, x: f32, y: f32) -> Option<(InPlace
 /// returns whether it moved.
 fn scroll_by(dom: &mut Dom, scroller: &InPlace, (dx, dy): (f32, f32)) -> bool {
     let (left, top) = dom.scroll(scroller.node);
+    // Whole device pixels, as Chromium scrolls.
+    let device = |value: f32| {
+        if scroller.pixel > 0.0 {
+            crate::math::round(value / scroller.pixel) * scroller.pixel
+        } else {
+            value
+        }
+    };
     let to = (
-        (left + dx).clamp(0.0, scroller.maximum.0),
-        (top + dy).clamp(0.0, scroller.maximum.1),
+        device(left + dx).clamp(0.0, scroller.maximum.0),
+        device(top + dy).clamp(0.0, scroller.maximum.1),
     );
     if to == (left, top) {
         return false;
