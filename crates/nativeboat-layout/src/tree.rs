@@ -2351,7 +2351,7 @@ impl Builder<'_> {
         let mut style = style;
         if top_layer && !matches!(style.position, PositionKind::Absolute | PositionKind::Fixed) {
             // Positioned otherwise, it is absolute there.
-            style.position = PositionKind::Absolute;
+            Rc::make_mut(&mut style).position = PositionKind::Absolute;
         }
         if matches!(style.position, PositionKind::Absolute | PositionKind::Fixed) {
             let context = if top_layer {
