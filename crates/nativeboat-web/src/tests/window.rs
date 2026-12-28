@@ -363,7 +363,9 @@ fn geometry_focus_and_observers() {
         eq(even.getClientRects().length, 1, 'client rects'); eq(odd.getClientRects().length, 0, 'no client rects'); eq(even.getClientRects().item(0).width, 100, 'rect item');
         eq(even.getClientRects().item(3), null, 'no rect item'); eq([...even.getClientRects()].length, 1, 'iterate rects'); throws(() => new DOMRectList(), 'TypeError', 'rect list');
         // Boxes lie at fractions of pixels; these sizes are whole ones.
-        eq([even.clientWidth, even.clientHeight, even.clientLeft, even.clientTop], [98, 46, 1, 2], 'client'); eq([odd.clientWidth, odd.clientHeight, odd.clientLeft, odd.clientTop], [0, 0, 0, 0], 'no client');
+        // The root's client size is the viewport's, truncated in device pixels; other boxes round.
+        assert(even === document.documentElement, 'root'); eq([even.clientWidth, even.clientHeight, even.clientLeft, even.clientTop], [97, 46, 1, 2], 'client');
+        const inner = elements.find((element) => element !== even && element.getBoundingClientRect().width === 100); eq([inner.clientWidth, inner.clientHeight], [98, 46], 'inner client'); eq([odd.clientWidth, odd.clientHeight, odd.clientLeft, odd.clientTop], [0, 0, 0, 0], 'no client');
         eq([even.scrollWidth, even.scrollHeight, odd.scrollWidth, odd.scrollHeight], [300, 400, 0, 0], 'scroll size');
         // Scrolls are whole device pixels, 0.8 pixels each here, kept in single precision as Chromium keeps them.
         const f = Math.fround;
