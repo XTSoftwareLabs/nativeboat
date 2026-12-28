@@ -125,6 +125,7 @@ const PAGE: &str = r#"
   <input id="mixed" type="checkbox" data-state="control indeterminate">
   <button id="off" data-state="control disabled active">x</button>
   <form id="form" data-state="focus-within"><em id="em">x</em></form>
+  <aside id="pop" popover data-state="popover-open"></aside>
 </div>
 "#;
 
@@ -249,6 +250,8 @@ fn state_pseudo_classes() {
     assert!(check(":read-write", "name"));
     assert!(check(":read-only", "check"));
     assert!(check(":placeholder-shown", "name"));
+    assert!(check("[popover]:popover-open", "pop"));
+    assert!(!check(":popover-open", "form"));
 }
 
 #[test]
@@ -410,13 +413,10 @@ fn nth_arguments() {
 #[test]
 fn unsupported_pseudo_classes_are_reported() {
     let list = SelectorList::parse(
-        "a:has(b:hover-ish), :not(:state(en)), :is(:popover-open), :where(.x), p:has(> q), :lang(en), :dir(rtl)",
+        "a:has(b:hover-ish), :not(:state(en)), :is(:modal), :where(.x), p:has(> q), :lang(en), :dir(rtl)",
     )
     .unwrap();
-    assert_eq!(
-        list.unsupported(),
-        vec![":hover-ish", ":state", ":popover-open"]
-    );
+    assert_eq!(list.unsupported(), vec![":hover-ish", ":state", ":modal"]);
 }
 
 #[test]

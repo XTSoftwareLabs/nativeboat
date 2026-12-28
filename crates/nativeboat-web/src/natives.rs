@@ -714,6 +714,15 @@ pub(crate) const DOM: &[(&str, DomOp)] = &[
     ("trace", |_, _, _| Ok(JsValue::undefined())),
     ("readTraceClass", |_, _, _| Ok(JsValue::null())),
     ("traceRead", |_, _, _| Ok(JsValue::undefined())),
+    ("popoverShowing", |dom, args, _| {
+        let id = node(dom, args, 0)?;
+        Ok(JsValue::from(dom.borrow().popover_showing(id)))
+    }),
+    ("showPopover", |dom, args, _| {
+        let id = node(dom, args, 0)?;
+        dom.borrow_mut().set_popover_showing(id, flag(args, 1));
+        Ok(JsValue::undefined())
+    }),
     ("focusable", |dom, args, _| {
         let id = node(dom, args, 0)?;
         Ok(JsValue::from(dom.borrow().is_focusable(id)))

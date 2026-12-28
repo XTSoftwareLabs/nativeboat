@@ -58,6 +58,64 @@ fn external_file_hover_exposes_protected_metadata_and_negotiates_copy() {
     );
 }
 
+/// Popovers show in the top layer and hide as Chromium's do: auto popovers
+/// close those they are not inside, and a press outside them or Escape
+/// closes them; manual ones close only when asked. VS Code hosts a text
+/// field's menu as a manual popover in its quick input, which closed when
+/// the menu went elsewhere.
+#[test]
+fn popovers_show_and_hide_as_chromium_shows_them() {
+    let mut page = fixture(
+        "<div id=plain>x</div><div id=m popover=manual>m</div><div id=a popover><div id=inner popover=auto>i</div></div><div id=b popover>b</div><button id=out>o</button>",
+    );
+    let out = node(&mut page, "#out");
+    let inner = node(&mut page, "#inner");
+    page.check(
+        r#"
+        const [plain, m, a, inner, b] = ['#plain', '#m', '#a', '#inner', '#b'].map(ids);
+        const open = () => [m, a, inner, b].filter((element) => element.matches(':popover-open')).map((element) => element.id);
+        globalThis.popLog = [];
+        for (const element of [m, a, inner, b]) {
+          element.addEventListener('beforetoggle', (event) => popLog.push(element.id + ':' + event.newState + (event.cancelable ? '?' : '')));
+          element.addEventListener('toggle', (event) => popLog.push('toggle ' + element.id + ':' + event.oldState + '>' + event.newState));
+        }
+        eq([plain.popover, m.popover, a.popover, inner.popover], [null, 'manual', 'auto', 'auto'], 'states');
+        plain.popover = 'HINT'; eq(plain.popover, 'hint', 'hint'); plain.popover = 'other'; eq(plain.popover, 'manual', 'other values are manual');
+        plain.popover = null; assert(!plain.hasAttribute('popover'), 'null removes');
+        throws(() => plain.showPopover(), 'NotSupportedError', 'no popover');
+        throws(() => plain.togglePopover(), 'NotSupportedError', 'no popover to toggle');
+        const loose = document.createElement('div'); loose.popover = 'auto';
+        throws(() => loose.showPopover(), 'InvalidStateError', 'disconnected'); loose.hidePopover();
+        m.showPopover(); m.showPopover(); a.showPopover(); inner.showPopover();
+        eq(open(), ['m', 'a', 'inner'], 'an auto popover opens inside another');
+        b.showPopover({ source: ids('#out') }); eq(open(), ['m', 'b'], 'another closes the autos it is not in');
+        eq(popLog, ['m:open?', 'a:open?', 'inner:open?', 'b:open?', 'inner:closed', 'a:closed'], 'before toggles');
+        a.addEventListener('beforetoggle', (event) => event.preventDefault(), { once: true });
+        a.showPopover(); eq(open(), ['m', 'b'], 'cancelled');
+        eq([a.togglePopover(), a.togglePopover(true), a.togglePopover({ force: false }), a.togglePopover({})], [true, true, false, true], 'toggles');
+        eq(open(), ['m', 'a'], 'toggled');
+        "#,
+    );
+    page.settle();
+    page.check(&format!(
+        r#"
+        const [m, a, inner] = ['#m', '#a', '#inner'].map(ids);
+        const open = () => ['#m', '#a', '#inner', '#b'].map(ids).filter((element) => element.matches(':popover-open')).map((element) => element.id);
+        eq(popLog.filter((entry) => entry.startsWith('toggle')).sort(), ['toggle a:closed>open', 'toggle b:closed>closed', 'toggle inner:closed>closed', 'toggle m:closed>open'], 'coalesced toggles');
+        inner.showPopover();
+        web.pointer('down', {inner}, {{ button: 0, buttons: 1 }}); web.pointer('up', {inner}, {{ button: 0 }});
+        eq(open(), ['m', 'a', 'inner'], 'a press inside keeps them');
+        web.pointer('down', {out}, {{ button: 0, buttons: 1 }}); web.pointer('up', {out}, {{ button: 0 }});
+        eq(open(), ['m'], 'a press outside closes the autos');
+        a.showPopover(); inner.showPopover(); eq(web.key(true, {{ key: 'Escape' }}), true, 'escape');
+        eq(open(), ['m', 'a'], 'escape closes the topmost'); web.key(true, {{ key: 'Escape' }}); eq(web.key(true, {{ key: 'Escape' }}), false, 'nothing to close');
+        m.remove(); document.body.append(m); eq(open(), [], 'removal hides');
+        m.showPopover(); m.popover = 'auto'; eq(open(), [], 'a new state hides');
+        m.popover = 'manual'; m.showPopover(); m.hidePopover(); eq(open(), [], 'hidden');
+        "#
+    ));
+}
+
 #[test]
 fn disclosure_notifications_are_async_coalesced_and_follow_mutations() {
     let mut page = fixture(

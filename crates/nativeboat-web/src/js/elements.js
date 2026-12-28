@@ -754,6 +754,132 @@ Object.defineProperty(HTMLElement.prototype, 'draggable', {
 });
 defineHandlers(HTMLElement.prototype, handlerNames);
 
+// Popovers (HTML, section 6.12), as in Chromium: an element with a
+// `popover` attribute shows in the top layer, over the page, until it is
+// hidden. Auto and hint popovers close the ones they are not inside, and
+// close when the pointer is pressed outside them or Escape is pressed;
+// manual ones close only when asked. Showing and hiding fire
+// `beforetoggle`, which can keep one from showing, and later `toggle`.
+const popoverState = (element) => {
+  const value = element.getAttribute('popover');
+  if (value === null) return null;
+  const lower = value.toLowerCase();
+  return lower === '' || lower === 'auto' ? 'auto' : lower === 'hint' ? 'hint' : 'manual';
+};
+const popoverShowing = (element) => native.popoverShowing(element[ID]);
+// The auto and hint popovers showing, the last on top.
+let autoPopovers = [];
+const livePopovers = () => (autoPopovers = autoPopovers.filter(popoverShowing));
+const popoverValid = (element, showing, method) => {
+  const failed = `Failed to execute '${method}' on 'HTMLElement': `;
+  if (popoverState(element) === null) {
+    throw new DOMException(`${failed}Not supported on elements that do not have a valid value for the 'popover' attribute.`, 'NotSupportedError');
+  }
+  if (popoverShowing(element) !== showing) return false;
+  if (!element.isConnected) throw new DOMException(`${failed}Invalid on disconnected popover elements.`, 'InvalidStateError');
+  return true;
+};
+const popoverToggles = new Map();
+// Toggles in a row coalesce into one event from the first state to the
+// last.
+const queuePopoverToggle = (element, oldState, newState) => {
+  const pending = popoverToggles.get(element);
+  if (pending) clearTimeout(pending.timer);
+  const record = { timer: null, oldState: pending ? pending.oldState : oldState };
+  record.timer = setTimeout(() => {
+    if (popoverToggles.get(element) !== record) return;
+    popoverToggles.delete(element);
+    fire(element, ToggleEvent, 'toggle', { oldState: record.oldState, newState });
+  }, 0);
+  popoverToggles.set(element, record);
+};
+const beforeToggle = (element, oldState, newState, cancelable) =>
+  fire(element, ToggleEvent, 'beforetoggle', { oldState, newState, cancelable }).allowed;
+// The topmost auto popover a node is in, or one of the others is, as the
+// flat tree holds them.
+const popoverAround = (...nodes) => {
+  const stack = livePopovers();
+  let top = -1;
+  for (const start of nodes) {
+    for (let node = start; node; node = node.assignedSlot || node.parentNode || node.host) {
+      top = Math.max(top, stack.indexOf(node));
+    }
+  }
+  return top < 0 ? null : stack[top];
+};
+// Hides the auto popovers above one, or all of them.
+const hidePopoversAbove = (ancestor) => {
+  for (let left = livePopovers().length; left > 0; left -= 1) {
+    const top = livePopovers().at(-1);
+    if (!top || top === ancestor) return;
+    hidePopover(top, 'hidePopover', false);
+  }
+};
+const showPopover = (element, method, source) => {
+  if (!popoverValid(element, false, method)) return;
+  if (!beforeToggle(element, 'closed', 'open', true)) return;
+  if (!popoverValid(element, false, method)) return;
+  if (popoverState(element) !== 'manual') {
+    hidePopoversAbove(popoverAround(element.assignedSlot || element.parentNode || element.host, source));
+    if (!popoverValid(element, false, method)) return;
+    autoPopovers.push(element);
+  }
+  native.showPopover(element[ID], true);
+  queuePopoverToggle(element, 'closed', 'open');
+};
+const hidePopover = (element, method, throws = true) => {
+  if (throws ? !popoverValid(element, true, method) : !popoverShowing(element)) return;
+  // The auto popovers above it close first.
+  if (livePopovers().includes(element)) hidePopoversAbove(element);
+  beforeToggle(element, 'open', 'closed', false);
+  if (!popoverShowing(element)) return;
+  autoPopovers = autoPopovers.filter((popover) => popover !== element);
+  native.showPopover(element[ID], false);
+  queuePopoverToggle(element, 'open', 'closed');
+};
+// Light dismiss: a press and release outside every auto popover, or
+// inside a lower one, close those above.
+let popoverPressed = null;
+const popoverPointer = (kind, target) => {
+  if (!livePopovers().length) return;
+  const around = popoverAround(target);
+  if (kind === 'down') popoverPressed = around;
+  else if (kind === 'up' && around === popoverPressed) hidePopoversAbove(around);
+};
+// Escape closes the topmost auto popover.
+const popoverEscape = () => {
+  const top = livePopovers().at(-1);
+  if (!top) return false;
+  hidePopover(top, 'hidePopover', false);
+  return true;
+};
+Object.defineProperty(HTMLElement.prototype, 'popover', {
+  get() { return popoverState(this); },
+  set(value) {
+    if (value === null) this.removeAttribute('popover');
+    else this.setAttribute('popover', String(value));
+  },
+  configurable: true,
+  enumerable: true,
+});
+const popoverSource = (options) => (options !== null && typeof options === 'object' ? options.source ?? null : null);
+Object.assign(HTMLElement.prototype, {
+  showPopover(options = undefined) {
+    showPopover(this, 'showPopover', popoverSource(options));
+  },
+  hidePopover() {
+    hidePopover(this, 'hidePopover');
+  },
+  togglePopover(options = undefined) {
+    const force = typeof options === 'boolean' ? options : options?.force;
+    const showing = popoverShowing(this);
+    if (showing && force !== true) hidePopover(this, 'togglePopover');
+    else if (!showing && force !== false) showPopover(this, 'togglePopover', popoverSource(options));
+    else popoverValid(this, showing, 'togglePopover');
+    return popoverShowing(this);
+  },
+});
+
 // SVG's animated string attributes, as `className` on SVG elements.
 class SVGAnimatedString {
   constructor() {

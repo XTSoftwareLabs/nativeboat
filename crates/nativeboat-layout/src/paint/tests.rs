@@ -3033,6 +3033,41 @@ fn negative_layers_paint_beneath_the_content_of_their_stacking_context() {
     assert!(fill < text, "{:?}", surface.items);
 }
 
+/// A popover showing is in the top layer: its box is the viewport's,
+/// whatever transforms and clips are around it, and it paints over the
+/// page, above boxes of any `z-index`. VS Code opens a text field's menu as
+/// a popover in its quick input, which `will-change: transform` makes the
+/// containing block of fixed boxes.
+#[test]
+fn showing_popovers_paint_over_the_page_in_the_top_layer() {
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div id=held><div id=menu popover>menu</div><div id=closed popover>closed</div>\
+         <div id=plain popover></div></div><div id=over></div>",
+    ));
+    for id in ["menu", "plain"] {
+        let node = dom.get_element_by_id(Dom::DOCUMENT, id).unwrap();
+        dom.set_popover_showing(node, true);
+    }
+    let page = page_with(
+        dom,
+        "body{margin:0} #held{position:absolute;left:50px;top:40px;width:100px;height:20px;\
+         overflow:hidden;transform:translateX(10px);z-index:1}\
+         #menu{inset:auto;left:5px;top:100px;width:60px;height:30px;margin:0;padding:0;border:0;background:red}\
+         #plain{width:100px;height:50px}\
+         #over{position:fixed;left:0;top:0;width:400px;height:300px;z-index:100;background:blue}",
+    );
+    // Placed against the viewport, not the transformed box around it.
+    assert_eq!(page.rect("menu"), Rect::new(5.0, 100.0, 60.0, 30.0));
+    // It takes the pointer over the box above it, outside the clip.
+    assert_eq!(page.hit(6.0, 101.0).as_deref(), Some("menu"));
+    assert_eq!(page.hit(70.0, 101.0).as_deref(), Some("over"));
+    // A popover the page does not style sits in the middle of the viewport,
+    // with a medium border and a quarter em of padding.
+    assert_eq!(page.rect("plain"), Rect::new(143.0, 118.0, 114.0, 64.0));
+    // One not showing has no box.
+    assert!(!page.layout.boxes.contains_key(&page.id("closed")));
+}
+
 #[test]
 fn absolute_boxes_escape_clips_inside_their_containing_block() {
     // A popover: absolute against a positioned box outside the scroller

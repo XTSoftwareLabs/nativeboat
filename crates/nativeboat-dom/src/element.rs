@@ -508,6 +508,7 @@ impl Dom {
         if key == "contenteditable" && !old_present {
             self.editable_attributes += 1;
         }
+        self.popover_attribute_changed(id, &key, old.as_deref(), Some(value));
         self.record_attribute(id, &key, old);
         self.details_attribute_changed(id, &key, old_present, true);
         self.touch();
@@ -538,6 +539,7 @@ impl Dom {
         if key == "contenteditable" {
             self.editable_attributes = self.editable_attributes.saturating_sub(1);
         }
+        self.popover_attribute_changed(id, &key, Some(&old), None);
         self.record_attribute(id, &key, Some(old));
         self.details_attribute_changed(id, &key, true, false);
         self.touch();

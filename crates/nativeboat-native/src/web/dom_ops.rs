@@ -715,6 +715,15 @@ pub(super) const OPERATIONS: &[(&str, DomOp)] = &[
         }
         unit()
     }),
+    ("popoverShowing", |dom, realm, args| {
+        let node = node(realm, dom, args, 0)?;
+        Ok(Value::Boolean(dom.borrow().popover_showing(node)))
+    }),
+    ("showPopover", |dom, realm, args| {
+        let node = node(realm, dom, args, 0)?;
+        dom.borrow_mut().set_popover_showing(node, flag(args, 1));
+        unit()
+    }),
     ("focusable", |dom, realm, args| {
         let node = node(realm, dom, args, 0)?;
         Ok(Value::Boolean(dom.borrow().is_focusable(node)))

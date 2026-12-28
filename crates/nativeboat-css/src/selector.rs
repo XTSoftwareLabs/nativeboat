@@ -116,6 +116,8 @@ pub enum PseudoClass {
     /// `:defined`: a built-in element, or a custom element its definition
     /// has upgraded.
     Defined,
+    /// `:popover-open`: a popover showing in the top layer.
+    PopoverOpen,
     /// `:valid`
     Valid,
     /// `:invalid`
@@ -468,6 +470,7 @@ fn state_flags(pseudo: &PseudoClass) -> u32 {
         PseudoClass::ReadOnly | PseudoClass::ReadWrite => state::EDITABLE,
         PseudoClass::PlaceholderShown => state::PLACEHOLDER_SHOWN,
         PseudoClass::Defined => state::UNDEFINED,
+        PseudoClass::PopoverOpen => state::POPOVER_OPEN,
         PseudoClass::Valid | PseudoClass::Invalid => state::VALID | state::INVALID,
         PseudoClass::Link => state::LINK,
         _ => 0,
@@ -1055,6 +1058,8 @@ pub mod state {
     /// The element has a custom element name and no definition has
     /// upgraded it yet.
     pub const UNDEFINED: u32 = 1 << 17;
+    /// The element is a popover showing in the top layer.
+    pub const POPOVER_OPEN: u32 = 1 << 18;
 }
 
 /// The view of an element that selector matching needs.
@@ -1586,6 +1591,7 @@ fn matches_pseudo_class<E: Element>(pseudo: &PseudoClass, element: &E) -> bool {
         PseudoClass::ReadWrite => has(state::EDITABLE),
         PseudoClass::PlaceholderShown => has(state::PLACEHOLDER_SHOWN),
         PseudoClass::Defined => !has(state::UNDEFINED),
+        PseudoClass::PopoverOpen => has(state::POPOVER_OPEN),
         PseudoClass::Valid => has(state::VALID),
         PseudoClass::Invalid => has(state::INVALID),
         PseudoClass::Link => has(state::LINK),
@@ -1957,6 +1963,7 @@ fn simple_pseudo_class(name: String) -> PseudoClass {
         "placeholder-shown" => PseudoClass::PlaceholderShown,
         "host" => PseudoClass::Host(None),
         "defined" => PseudoClass::Defined,
+        "popover-open" => PseudoClass::PopoverOpen,
         "valid" => PseudoClass::Valid,
         "invalid" => PseudoClass::Invalid,
         "root" => PseudoClass::Root,

@@ -404,6 +404,9 @@ impl Dom {
         if contains(self.active) {
             flags |= state::ACTIVE;
         }
+        if self.popover_showing(id) {
+            flags |= state::POPOVER_OPEN;
+        }
         if contains(self.focused) {
             flags |= state::FOCUS_WITHIN;
         }
