@@ -1373,6 +1373,7 @@ fn generated_content_needs_items() {
         options: &options,
         calcs: CalcStore::default(),
         nodes: Vec::new(),
+        viewport: 0,
         deferred: Vec::new(),
         containers: Vec::new(),
         cells: HashMap::new(),

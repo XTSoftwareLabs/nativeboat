@@ -26,6 +26,7 @@ mod html;
 mod journal;
 pub mod mutation;
 mod ownership;
+mod popover;
 mod query;
 mod range;
 mod release;
@@ -233,6 +234,8 @@ pub struct Dom {
     pub(crate) editable_attributes: usize,
     /// Held by the edit journals made here, which name nodes by id.
     pub(crate) journals: alloc::rc::Rc<()>,
+    /// The popovers showing, in the order they opened.
+    pub(crate) popovers: Vec<NodeId>,
 }
 
 impl Default for Dom {
@@ -296,6 +299,7 @@ impl Dom {
             shadow_data: HashMap::new(),
             editable_attributes: 0,
             journals: alloc::rc::Rc::new(()),
+            popovers: Vec::new(),
         };
         dom.allocate(NodeKind::Document);
         dom.allocate(NodeKind::Window);
@@ -766,6 +770,7 @@ impl Dom {
         {
             self.active = None;
         }
+        self.popovers_removed(child);
         self.touch();
     }
 

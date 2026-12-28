@@ -1180,6 +1180,10 @@ impl Painter<'_> {
         surface: &mut Surface,
         layers: &mut Vec<Layer>,
     ) {
+        // A popover showing paints over the page, in the top layer.
+        if self.dom.popover_showing(node) {
+            return;
+        }
         match self.layer(node, frame) {
             Some(layer) if self.z_indexed(node, &layer.style) => layers.push(layer),
             Some(layer)
@@ -3750,6 +3754,14 @@ pub fn scene_over(
         // The root element is a stacking context whatever its `z-index`.
         layer.auto = false;
         painter.context(layer, &mut root);
+    }
+    // The popovers showing paint over the page, in the order they opened,
+    // each a stacking context of the viewport's, as Chromium's top layer.
+    for &node in dom.popovers() {
+        if let Some(mut layer) = painter.layer(node, frame) {
+            layer.auto = false;
+            painter.context(layer, &mut root);
+        }
     }
     shadows_over_children(&mut root);
     painter.scene.tree.root = root;

@@ -100,6 +100,12 @@ label { cursor: default; }
 details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
 dialog { position: absolute; margin: auto; border: solid; padding: 1em; background-color: Canvas; color: CanvasText; }
+[popover] {
+  position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid;
+  padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas;
+}
+[popover]:not(:popover-open):not(dialog[open]) { display: none; }
+dialog:popover-open { display: block; }
 ::placeholder { color: GrayText; }
 "#;
 

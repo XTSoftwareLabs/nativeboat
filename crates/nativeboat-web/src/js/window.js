@@ -3148,6 +3148,7 @@ const web = {
         suppressDragClick = false;
         lastPressed = target;
         const pointer = fire(target, PointerEvent, 'pointerdown', options).allowed;
+        popoverPointer('down', target);
         const allowed = fire(target, MouseEvent, 'mousedown', { ...options, detail: init.detail ?? 1 }).allowed && pointer;
         if (allowed && (init.button ?? 0) === 0) {
           dragCandidate = null;
@@ -3187,6 +3188,7 @@ const web = {
         mouseSelection = null;
         if (drag) { dragMove(target, event); finishDrag(event, true); return true; }
         const pointer = fire(target, PointerEvent, 'pointerup', options).allowed;
+        popoverPointer('up', target);
         const allowed = fire(target, MouseEvent, 'mouseup', options).allowed && pointer;
         // The release ends a capture, and the pointer hovers what it is
         // over again.
@@ -3285,6 +3287,7 @@ const web = {
     }
     let allowed = fire(target, KeyboardEvent, 'keydown', options).allowed;
     if (composing) return !allowed;
+    if (allowed && init.key === 'Escape' && plain && !init.shiftKey && popoverEscape()) return true;
     if (allowed && init.key === 'Tab' && plain && moveFocus(!!init.shiftKey)) return true;
     const command = allowed && commandKey(init);
     if (command) {

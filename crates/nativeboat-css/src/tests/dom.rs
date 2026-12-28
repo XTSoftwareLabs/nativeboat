@@ -159,6 +159,7 @@ impl Element for Node<'_> {
                 "placeholder" => state::PLACEHOLDER_SHOWN,
                 "link" => state::LINK,
                 "control" => state::FORM_CONTROL,
+                "popover-open" => state::POPOVER_OPEN,
                 other => panic!("unknown state {other}"),
             })
             .fold(0, |flags, flag| flags | flag)

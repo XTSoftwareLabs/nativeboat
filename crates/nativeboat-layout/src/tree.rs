@@ -1401,6 +1401,9 @@ struct Builder<'a> {
     options: &'a LayoutOptions<'a>,
     calcs: CalcStore,
     nodes: Vec<Node>,
+    /// The viewport's box, which holds the root element's and the top
+    /// layer's.
+    viewport: usize,
     deferred: Vec<(usize, usize)>,
     /// Every out-of-flow element's box and its containing block's, as
     /// `deferred` held them.
@@ -2341,7 +2344,21 @@ impl Builder<'_> {
             }
             _ => {}
         }
+        // A popover showing is in the top layer: its box is the viewport's,
+        // whatever transforms, filters and clips are around it, as in
+        // Chromium.
+        let top_layer = self.dom.popover_showing(node);
+        let mut style = style;
+        if top_layer && !matches!(style.position, PositionKind::Absolute | PositionKind::Fixed) {
+            // Positioned otherwise, it is absolute there.
+            style.position = PositionKind::Absolute;
+        }
         if matches!(style.position, PositionKind::Absolute | PositionKind::Fixed) {
+            let context = if top_layer {
+                (self.viewport, self.viewport)
+            } else {
+                context
+            };
             let target = if style.position == PositionKind::Fixed {
                 context.1
             } else {
@@ -2350,13 +2367,18 @@ impl Builder<'_> {
             // Out-of-flow boxes do not take the decorations around them.
             let child = self.element(node, &style, true, context, Lines::NONE);
             if style.position == PositionKind::Absolute
+                && !top_layer
                 && let Some(anchor) = anchor
             {
                 self.anchored.insert(child, anchor);
             }
             self.deferred.push((target, child));
             self.containers.push((target, child));
-            items.push(Item::Absolute(child));
+            // Where a box of the top layer would be in the flow does not
+            // place it.
+            if !top_layer {
+                items.push(Item::Absolute(child));
+            }
             return;
         }
         let replaced = self.is_replaced(node);
@@ -4628,6 +4650,7 @@ fn layout_pass(
         calcs: CalcStore::default(),
         // About as many boxes as last time: growing moves every box.
         nodes: Vec::with_capacity(cache.nodes.len() + cache.nodes.len() / 8),
+        viewport: 0,
         deferred: Vec::new(),
         containers: Vec::new(),
         cells: HashMap::new(),
@@ -4657,6 +4680,7 @@ fn layout_pass(
             ..Style::DEFAULT
         },
     );
+    builder.viewport = viewport;
     let root = dom
         .document_element()
         .and_then(|root| styles.get(root).cloned().map(|style| (root, style)));
