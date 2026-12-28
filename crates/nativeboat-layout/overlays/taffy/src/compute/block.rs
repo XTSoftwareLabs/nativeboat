@@ -1715,6 +1715,14 @@ fn perform_absolute_layout_on_absolute_children(
             known_dimensions = known_dimensions.maybe_apply_aspect_ratio(aspect_ratio).maybe_clamp(min_size, max_size);
         }
 
+        // An automatic width fits the inset-modified containing block: the
+        // area less the insets set, an auto one counting as zero when the
+        // other is set (CSS Position 3, as browsers size it). A negative
+        // `left` gives more room, so off-screen text stays on one line.
+        let inset_width = match (left, right) {
+            (None, None) => area_width,
+            _ => f32_max(area_width - left.unwrap_or(0.0) - right.unwrap_or(0.0), 0.0),
+        };
         let final_size = match (known_dimensions.width, known_dimensions.height) {
             (Some(width), Some(height)) => Size { width, height },
             _ => {
@@ -1723,7 +1731,7 @@ fn perform_absolute_layout_on_absolute_children(
                     known_dimensions,
                     area_size.map(Some),
                     Size {
-                        width: AvailableSpace::Definite(area_width.maybe_clamp(min_size.width, max_size.width)),
+                        width: AvailableSpace::Definite(inset_width.maybe_clamp(min_size.width, max_size.width)),
                         height: AvailableSpace::Definite(area_height.maybe_clamp(min_size.height, max_size.height)),
                     },
                     SizingMode::ContentSize,
@@ -1739,7 +1747,7 @@ fn perform_absolute_layout_on_absolute_children(
             final_size.map(Some),
             area_size.map(Some),
             Size {
-                width: AvailableSpace::Definite(area_width.maybe_clamp(min_size.width, max_size.width)),
+                width: AvailableSpace::Definite(inset_width.maybe_clamp(min_size.width, max_size.width)),
                 height: AvailableSpace::Definite(area_height.maybe_clamp(min_size.height, max_size.height)),
             },
             SizingMode::ContentSize,

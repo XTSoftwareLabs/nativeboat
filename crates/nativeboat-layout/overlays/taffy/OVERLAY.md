@@ -26,5 +26,14 @@ dependency, with these changes:
   max-width: 256px; aspect-ratio: 1` in a 320px column was 320 tall (VS
   Code's empty editor letterpress).
 
+- `src/compute/block.rs`, `src/compute/flexbox.rs`,
+  `perform_absolute_layout_on_absolute_children`: an absolutely positioned
+  box of automatic width is measured and laid out in the inset-modified
+  containing block, the area less its `left` and `right` (an auto one
+  counting as zero when the other is set), as CSS Position 3 says and
+  browsers size it. Upstream gave it the whole area, so a box at
+  `left: -999em` wrapped its text at the container's width (VS Code's
+  off-screen alerts), and one at `left: 50%` took the whole width.
+
 `Cargo.toml` keeps the published features and dependencies and leaves out
 the examples, dev-dependencies and docs.rs metadata.

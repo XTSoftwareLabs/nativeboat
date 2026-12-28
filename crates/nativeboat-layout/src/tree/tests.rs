@@ -530,6 +530,35 @@ fn intrinsic_min_and_max_widths_limit_flex_items() {
     assert_eq!(rect(&dom, &result, "wide").width, 60.0);
 }
 
+/// An absolutely positioned box of automatic width fits the containing
+/// block less its insets, an auto inset counting as zero when the other is
+/// set, as in Chromium: VS Code's off-screen alerts at `left: -999em` stay
+/// on one line however wide the window.
+#[test]
+fn absolute_boxes_fit_the_containing_block_less_their_insets() {
+    let blocks = "<i></i><i></i><i></i>";
+    let (dom, result) = lay_out(
+        &format!(
+            "<div class=cb><div id=far>{blocks}</div><div id=half>{blocks}</div>\
+             <div id=right>{blocks}</div><div id=static>{blocks}</div></div>\
+             <div class=cb id=row><div id=flexfar>{blocks}</div></div>"
+        ),
+        "body { margin: 0 } .cb { position: relative; width: 200px; height: 50px } #row { display: flex } \
+         i { display: inline-block; width: 100px; height: 10px; vertical-align: top } \
+         #far, #half, #right, #static, #flexfar { position: absolute } \
+         #far, #flexfar { left: -1000px } #half { left: 100px } #right { right: 50px }",
+    );
+    let width = |id: &str| rect(&dom, &result, id).width;
+    // 1200px of room: all three on one line.
+    assert_eq!(width("far"), 300.0);
+    assert_eq!(width("flexfar"), 300.0);
+    // 100px and 150px: one a line.
+    assert_eq!(width("half"), 100.0);
+    assert_eq!(width("right"), 100.0);
+    // Both insets auto: the whole containing block, two a line.
+    assert_eq!(width("static"), 200.0);
+}
+
 /// A flex container's max-content width takes its items' contributions
 /// limited by their `max-width`, as browsers size it: VS Code's source
 /// control graph sizes a row's ref labels, whose description is at most
