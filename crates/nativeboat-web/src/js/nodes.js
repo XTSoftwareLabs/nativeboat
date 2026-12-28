@@ -338,6 +338,20 @@ const parentNodeMethods = {
     return htmlCollection(liveQuery(() => wrapAll(native.byClass(id, String(names)))));
   },
 };
+// A viewport side in whole CSS pixels, as Chromium's `innerWidth` and the
+// root's `clientWidth` give it: its device pixels divided by the ratio, in
+// layout units of 1/64 pixel, truncated. Measured in Electron: a 1024 by
+// 720 pixel window is 1228 by 864 at zoom 0.8333 (not 1228.8), 853 by 600
+// at 1.2 and 711 by 500 at 1.44. VS Code sizes its workbench by it.
+const wholeSide = (size, ratio) => {
+  if (!(ratio > 0) || ratio === 1) return Math.trunc(size);
+  const device = Math.round(size * ratio);
+  return Math.trunc(Math.round((device / ratio) * 64) / 64);
+};
+const clientSide = (element, side) => {
+  const size = (page.client(element[ID]) || [0, 0, 0, 0])[side];
+  return element === element.ownerDocument?.documentElement ? wholeSide(size, page.viewport()[2]) : Math.round(size);
+};
 const parentNodeAccessors = {
   children() {
     if (!this[ELEMENT_CHILDREN]) hidden(this, ELEMENT_CHILDREN, htmlCollection(
@@ -744,13 +758,14 @@ class Element extends Node {
   }
 
   // Boxes lie at fractions of a pixel; these sizes, as Chromium gives
-  // them, are whole pixels.
+  // them, are whole pixels. The root's are the viewport's, which Chromium
+  // truncates.
   get clientWidth() {
-    return Math.round((page.client(this[ID]) || [0, 0, 0, 0])[2]);
+    return clientSide(this, 2);
   }
 
   get clientHeight() {
-    return Math.round((page.client(this[ID]) || [0, 0, 0, 0])[3]);
+    return clientSide(this, 3);
   }
 
   get clientLeft() {
