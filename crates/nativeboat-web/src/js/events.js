@@ -244,7 +244,50 @@ const PointerEvent = eventClass('PointerEvent', MouseEvent, {
   pointerType: 'mouse',
   isPrimary: true,
 });
-const WheelEvent = eventClass('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0 });
+const WheelEvent = eventClass('WheelEvent', MouseEvent, {
+  deltaX: 0,
+  deltaY: 0,
+  deltaZ: 0,
+  deltaMode: 0,
+  wheelDeltaX: 0,
+  wheelDeltaY: 0,
+});
+// The legacy deltas, which applications such as VS Code read before the
+// standard ones: as in Chromium, those of an event a script makes are the
+// standard ones negated, unless it gives them.
+const wheelTicks = (given, delta) => given || -Math.trunc(Math.max(-2147483648, Math.min(2147483647, Number(delta) || 0))) || 0;
+Object.defineProperties(WheelEvent.prototype, {
+  wheelDeltaX: {
+    get() {
+      return wheelTicks(this._wheelDeltaX, this._deltaX);
+    },
+    configurable: true,
+    enumerable: true,
+  },
+  wheelDeltaY: {
+    get() {
+      return wheelTicks(this._wheelDeltaY, this._deltaY);
+    },
+    configurable: true,
+    enumerable: true,
+  },
+  wheelDelta: {
+    get() {
+      return this.wheelDeltaY || this.wheelDeltaX;
+    },
+    configurable: true,
+    enumerable: true,
+  },
+});
+// WebIDL constants, on the interface and its prototype.
+const constants = (constructor, values) => {
+  for (const [name, value] of Object.entries(values)) {
+    for (const target of [constructor, constructor.prototype]) {
+      Object.defineProperty(target, name, { value, writable: false, enumerable: true, configurable: false });
+    }
+  }
+};
+constants(WheelEvent, { DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 });
 const KeyboardEvent = eventClass('KeyboardEvent', UIEvent, {
   key: '',
   code: '',
@@ -256,6 +299,12 @@ const KeyboardEvent = eventClass('KeyboardEvent', UIEvent, {
   keyCode: 0,
 });
 KeyboardEvent.prototype.getModifierState = MouseEvent.prototype.getModifierState;
+constants(KeyboardEvent, {
+  DOM_KEY_LOCATION_STANDARD: 0,
+  DOM_KEY_LOCATION_LEFT: 1,
+  DOM_KEY_LOCATION_RIGHT: 2,
+  DOM_KEY_LOCATION_NUMPAD: 3,
+});
 const FocusEvent = eventClass('FocusEvent', UIEvent, { relatedTarget: null });
 const InputEvent = eventClass('InputEvent', UIEvent, {
   data: null,

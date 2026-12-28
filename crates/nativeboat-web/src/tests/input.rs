@@ -501,6 +501,29 @@ fn pointer_input_and_hover() {
     ));
 }
 
+/// Wheel turns give the legacy deltas Chromium gives, 120 a notch the other
+/// way, which VS Code scrolls by before the standard ones: without them it
+/// scrolled two and a half times as far a notch.
+#[test]
+fn wheel_turns_have_legacy_deltas() {
+    let mut page = fixture(PAGE);
+    let inner = node(&mut page, "#inner");
+    page.check(&format!(
+        r#"
+        const seen = []; ids('#outer').addEventListener('wheel', (event) => seen.push([event.deltaY, event.wheelDeltaX, event.wheelDeltaY, event.wheelDelta, event.deltaMode === event.DOM_DELTA_PIXEL]));
+        web.wheel({inner}, {{ deltaY: 100 }}); web.wheel({inner}, {{ deltaX: -50 }}); web.wheel({inner}, {{ deltaY: 0 }});
+        eq(seen, [[100, 0, -120, -120, true], [0, 60, 0, 60, true], [0, 0, 0, 0, true]], 'native turns');
+        const made = new WheelEvent('wheel', {{ deltaX: 2.7, deltaY: -40.5 }});
+        eq([made.wheelDeltaX, made.wheelDeltaY, made.wheelDelta], [-2, 40, 40], 'made');
+        eq(new WheelEvent('wheel', {{ deltaY: 10, wheelDeltaY: 7 }}).wheelDeltaY, 7, 'given');
+        assert(Object.is(new WheelEvent('wheel').wheelDeltaX, 0), 'zero');
+        eq([WheelEvent.DOM_DELTA_PIXEL, WheelEvent.DOM_DELTA_LINE, WheelEvent.DOM_DELTA_PAGE, made.DOM_DELTA_LINE], [0, 1, 2, 1], 'wheel constants');
+        eq([KeyboardEvent.DOM_KEY_LOCATION_STANDARD, KeyboardEvent.DOM_KEY_LOCATION_LEFT, KeyboardEvent.DOM_KEY_LOCATION_RIGHT, new KeyboardEvent('keydown').DOM_KEY_LOCATION_NUMPAD], [0, 1, 2, 3], 'key constants');
+        try {{ WheelEvent.DOM_DELTA_LINE = 5; }} catch {{}} eq(WheelEvent.DOM_DELTA_LINE, 1, 'constant');
+        "#
+    ));
+}
+
 #[test]
 fn keys_and_implicit_submission() {
     let mut page = fixture(PAGE);
