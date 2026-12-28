@@ -2362,6 +2362,8 @@ const globals = {
   DataTransfer,
   FileList,
   CanvasRenderingContext2D,
+  OffscreenCanvas,
+  OffscreenCanvasRenderingContext2D,
   CanvasGradient,
   CanvasPattern,
   Path2D,

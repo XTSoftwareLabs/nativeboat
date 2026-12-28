@@ -490,6 +490,50 @@ fn images_pixels_and_urls() {
     );
 }
 
+/// xterm.js measures its cells with an OffscreenCanvas, as VS Code's
+/// terminal does in Chromium; without one it measured whole pixels in the
+/// page. An OffscreenCanvas draws as a canvas element of its own does.
+#[test]
+fn offscreen_canvases_draw_as_canvas_elements_do() {
+    let mut page = fixture(PAGE);
+    page.check(
+        r#"
+        throws(() => new OffscreenCanvas(1), 'TypeError', 'two arguments');
+        const canvas = new OffscreenCanvas(30, 20); eq([canvas.width, canvas.height], [30, 20], 'size');
+        assert(canvas instanceof EventTarget, 'event target'); eq(Object.prototype.toString.call(canvas), '[object OffscreenCanvas]', 'tag');
+        eq(canvas.getContext('webgl2'), null, 'no webgl');
+        const ctx = canvas.getContext('2d'); eq(canvas.getContext('2d'), ctx, 'one context'); eq(ctx.canvas, canvas, 'canvas');
+        assert(ctx instanceof OffscreenCanvasRenderingContext2D && !(ctx instanceof CanvasRenderingContext2D), 'own interface');
+        eq(Object.prototype.toString.call(ctx), '[object OffscreenCanvasRenderingContext2D]', 'context tag');
+        const metrics = ctx.measureText('abc'); eq(metrics.width, 15, 'measured');
+        assert('fontBoundingBoxAscent' in metrics && 'fontBoundingBoxDescent' in metrics, 'font box');
+        assert(!('drawFocusIfNeeded' in ctx), 'no focus ring');
+        ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 2, 2);
+        ids('#other').getContext('2d').drawImage(canvas, 1, 1);
+        throws(() => OffscreenCanvasRenderingContext2D.prototype.canvas, 'TypeError', 'illegal context');
+        throws(() => new OffscreenCanvasRenderingContext2D(), 'TypeError', 'illegal constructor');
+        throws(() => Object.getOwnPropertyDescriptor(OffscreenCanvas.prototype, 'width').get.call({}), 'TypeError', 'illegal canvas');
+        "#,
+    );
+    let batches = batches(&page);
+    // The offscreen drawing reaches its own bitmap before another canvas
+    // draws it.
+    assert_eq!(batches.len(), 2, "{batches:?}");
+    assert_eq!(batches[0].size, "30x20");
+    assert!(
+        matches!(&batches[1].commands[..], [CanvasCommand::Image { source: CanvasSource::Canvas(node), .. }] if *node == u64::from(batches[0].node)),
+        "{batches:?}"
+    );
+    page.check(
+        r#"
+        const canvas = new OffscreenCanvas(0, 5);
+        canvas.convertToBlob().then(() => assert(false, 'empty blob'), (error) => eq(error.name, 'IndexSizeError', 'empty'));
+        canvas.width = 4; eq(canvas.width, 4, 'resized');
+        canvas.convertToBlob({ type: 'image/png' }).then((blob) => eq(blob.type, 'image/png', 'blob'));
+        "#,
+    );
+}
+
 #[test]
 fn resizing_starts_over() {
     let mut page = fixture(PAGE);
