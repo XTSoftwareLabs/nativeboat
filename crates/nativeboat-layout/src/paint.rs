@@ -79,6 +79,9 @@ pub struct InPlace {
     pub view: (f32, f32),
     /// Its largest scroll offsets.
     pub maximum: (f32, f32),
+    /// The size of a device pixel, which its offsets are whole numbers of
+    /// (`0` when it is not known).
+    pub pixel: f32,
 }
 
 impl InPlace {
@@ -2039,12 +2042,19 @@ impl Painter<'_> {
         if items.len() > 2 {
             surface.items.extend(items);
         }
-        // As far as the bars scroll, whether or not they show.
+        // As far as the bars scroll, whether or not they show. As in
+        // Chromium, the range lies between the content and the box each
+        // rounded to device pixels: content 471.6 wide in a box 402 wide
+        // scrolls 70 at most.
         let maximum = |content: f32, extent: f32| {
-            if scrollbar::overflows(content, extent) {
-                content - extent
-            } else {
+            if !scrollbar::overflows(content, extent) {
                 0.0
+            } else if pixel > 0.0 {
+                let pixels =
+                    crate::math::round(content / pixel) - crate::math::round(extent / pixel);
+                pixels.max(0.0) * pixel
+            } else {
+                content - extent
             }
         };
         self.scene.scrollers.push(InPlace {
@@ -2057,6 +2067,7 @@ impl Painter<'_> {
                 maximum(content.0, client.width),
                 maximum(content.1, client.height),
             ),
+            pixel,
         });
     }
 

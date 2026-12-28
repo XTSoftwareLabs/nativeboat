@@ -260,6 +260,46 @@ fn wheels_scroll_the_innermost_container_painted_in_place_by_a_page_at_most() {
     assert_eq!(dom.scroll(first), (0.0, 0.0));
 }
 
+/// Measures as [`Mono`] with whole device pixels as wide as CSS pixels.
+struct Whole;
+
+impl TextMeasurer for Whole {
+    fn width(&self, text: &str, font: &Font) -> f32 {
+        Mono.width(text, font)
+    }
+    fn metrics(&self, font: &Font) -> FontMetrics {
+        Mono.metrics(font)
+    }
+    fn device_pixel(&self) -> f32 {
+        1.0
+    }
+}
+
+#[test]
+fn containers_painted_in_place_scroll_by_whole_device_pixels() {
+    // As Chromium, the range lies between the content and the box each
+    // rounded to device pixels: content 471.6 wide in a box 402 wide
+    // scrolls 70 at most, where VS Code's tab strip ended 0.4 short.
+    let mut dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div id=pop><div id=list><p id=first>a</p></div></div>",
+    ));
+    let list = dom.get_element_by_id(Dom::DOCUMENT, "list").unwrap();
+    let first = dom.get_element_by_id(Dom::DOCUMENT, "first").unwrap();
+    let scene = render_with(
+        &dom,
+        "body{margin:0} #pop{transform:scale(0.5);transform-origin:0 0} \
+        #list{width:402px;height:50px;overflow-x:auto;overflow-y:hidden} \
+        p{margin:0;height:20px;width:471.6px}",
+        &Whole,
+    );
+    assert_eq!(scene.in_place(list).unwrap().maximum.0, 70.0);
+    assert!(wheel(&scene, &mut dom, first, (10.5, 0.0)));
+    assert_eq!(dom.scroll(list), (11.0, 0.0), "offsets round to pixels");
+    assert!(wheel(&scene, &mut dom, first, (400.0, 0.0)));
+    assert_eq!(dom.scroll(list), (70.0, 0.0), "the end of the range");
+    assert!(!wheel(&scene, &mut dom, first, (0.4, 0.0)));
+}
+
 #[test]
 fn content_past_a_scroller_by_less_than_half_a_pixel_does_not_scroll() {
     /// Measures as [`Mono`], at 125%, so boxes lie at fractions of pixels.
@@ -292,5 +332,6 @@ fn content_past_a_scroller_by_less_than_half_a_pixel_does_not_scroll() {
         (scene.in_place(list).unwrap().maximum.1, thumb)
     };
     assert_eq!(scroller("100.3px"), (0.0, false));
-    assert_eq!(scroller("101px"), (1.0, true));
+    // One device pixel more scrolls one device pixel.
+    assert_eq!(scroller("101px"), (0.8, true));
 }
