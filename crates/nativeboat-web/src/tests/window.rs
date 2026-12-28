@@ -278,6 +278,25 @@ fn message_ports_start_move_and_close() {
     );
 }
 
+/// Scripts scroll by whole device pixels, in a range between the content
+/// and the box each rounded to them, as Chromium scrolls (measured in
+/// Electron): VS Code scrolled its tabs to 69.6 pixels where Electron has 70,
+/// and the active tab then reached past its clipping edge.
+#[test]
+fn scripts_scroll_by_whole_device_pixels() {
+    let mut page = fixture("<div id=a tabindex=1><p id=b>x</p></div>");
+    page.check(
+        r#"
+        const box = [...document.querySelectorAll('*')].find((element) => element.getBoundingClientRect().width === 100);
+        // The box is 97.5 by 46.25 pixels, its content 299.5 by 400.25, and a device pixel 0.8 pixels.
+        box.scrollLeft = 1000; box.scrollTop = 1000; eq([box.scrollLeft, box.scrollTop], [201.6, 353.6], 'whole range');
+        box.scrollLeft = 10.39; eq(box.scrollLeft, 10.4, 'nearest'); box.scrollLeft = 10.6; eq(box.scrollLeft, 10.4, 'nearest below'); box.scrollLeft = 11.2; eq(box.scrollLeft, 11.2, 'whole');
+        box.scrollTo(0.5, 0.39); eq([box.scrollLeft, box.scrollTop], [0.8, 0], 'halves round up'); box.scrollBy(0.3, 0); eq(box.scrollLeft, 0.8, 'small steps');
+        box.scrollTo(-3, -1); eq([box.scrollLeft, box.scrollTop], [0, 0], 'outside');
+        "#,
+    );
+}
+
 #[test]
 fn geometry_focus_and_observers() {
     let mut page = fixture(
@@ -295,17 +314,18 @@ fn geometry_focus_and_observers() {
         // Boxes lie at fractions of pixels; these sizes are whole ones.
         eq([even.clientWidth, even.clientHeight, even.clientLeft, even.clientTop], [98, 46, 1, 2], 'client'); eq([odd.clientWidth, odd.clientHeight, odd.clientLeft, odd.clientTop], [0, 0, 0, 0], 'no client');
         eq([even.scrollWidth, even.scrollHeight, odd.scrollWidth, odd.scrollHeight], [300, 400, 0, 0], 'scroll size');
-        even.scrollTop = 30; even.scrollLeft = 'x'; eq([even.scrollLeft, even.scrollTop], [0, 30], 'scroll'); even.scrollTo(5, 6); eq([even.scrollLeft, even.scrollTop], [5, 6], 'scroll to');
-        even.scrollBy(1, 1); eq(even.scrollTop, 7, 'scroll by'); even.scrollTo({ top: 2 }); eq([even.scrollLeft, even.scrollTop], [6, 2], 'scroll options');
-        even.scrollBy({ left: 1 }); eq(even.scrollLeft, 7, 'scroll by options'); even.scroll(); even.scrollTo(-5, -5); eq(even.scrollTop, 0, 'clamped');
-        window.scrollTo(0, 50); eq(window.scrollY, 50, 'window scroll'); window.scrollBy(0, 5); window.scroll(0, 1); eq(document.documentElement.scrollTop, 1, 'document scroll');
+        // Scrolls are whole device pixels, 0.8 pixels each here.
+        even.scrollTop = 30; even.scrollLeft = 'x'; eq([even.scrollLeft, even.scrollTop], [0, 30.4], 'scroll'); even.scrollTo(4, 6.4); eq([even.scrollLeft, even.scrollTop], [4, 6.4], 'scroll to');
+        even.scrollBy(0.8, 0.8); eq(even.scrollTop, 7.2, 'scroll by'); even.scrollTo({ top: 2.4 }); eq([even.scrollLeft, even.scrollTop], [4.8, 2.4], 'scroll options');
+        even.scrollBy({ left: 0.8 }); eq(even.scrollLeft, 5.6, 'scroll by options'); even.scroll(); even.scrollTo(-5, -5); eq(even.scrollTop, 0, 'clamped');
+        window.scrollTo(0, 50.4); eq(window.scrollY, 50.4, 'window scroll'); window.scrollBy(0, 4); window.scroll(0, 0.8); eq(document.documentElement.scrollTop, 0.8, 'document scroll');
         even.scrollIntoView(); even.scrollIntoViewIfNeeded();
         const b = ids('#b'); eq(b.offsetParent, ids('#a'), 'offset parent'); eq(document.body.offsetParent, null, 'body offset parent');
         eq([b.offsetWidth, b.offsetHeight].join() === '100,50' || [b.offsetWidth, b.offsetHeight].join() === '0,0', true, 'offset size');
         eq(typeof b.offsetTop + typeof b.offsetLeft, 'numbernumber', 'offsets');
         // Offsets are layout positions from the parent's padding edge: the
         // fake page's boxes stay put, so scrolling the parent adds its scroll.
-        const parentOf = ids('#a'); parentOf.scrollTo(0, 0); const unscrolled = [b.offsetLeft, b.offsetTop]; parentOf.scrollTo(3, 4);
+        const parentOf = ids('#a'); parentOf.scrollTo(0, 0); const unscrolled = [b.offsetLeft, b.offsetTop]; parentOf.scrollTo(4, 8);
         eq([b.offsetLeft - unscrolled[0], b.offsetTop - unscrolled[1]], [parentOf.scrollLeft, parentOf.scrollTop], 'offsets ignore scrolling'); parentOf.scrollTo(0, 0);
         eq(b.getClientRects().length === 0 || b.offsetTop === b.getBoundingClientRect().top - parentOf.getBoundingClientRect().top - parentOf.clientTop, true, 'offsets from the padding edge'); const loose = [document.createElement('p'), document.createElement('p')].find((p) => p.getClientRects().length === 0); eq([loose.offsetTop, loose.offsetLeft, loose.offsetParent], [0, 0, null], 'detached offsets');
         eq(document.elementFromPoint(1, 1), document.documentElement.firstChild === null ? null : document.querySelectorAll('*')[0].ownerDocument.elementFromPoint(1, 1), 'point');
