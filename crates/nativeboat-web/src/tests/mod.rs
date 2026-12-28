@@ -521,6 +521,9 @@ fn token_lists_iterate_as_they_change() {
         eq(seen, ['0:b', '1:x', '2:y'], 'forEach');
         eq([...list.keys()], [0, 1, 2], 'keys'); eq([...list.entries()], [[0, 'b'], [1, 'x'], [2, 'y']], 'entries');
         assert(list.values === Array.prototype.values && list[Symbol.iterator] === Array.prototype.values, 'array methods');
+        "#,
+    );
+}
 
 /// Attributes are nodes of their elements, as DOMPurify relies on: it
 /// removes each attribute it rejects through the node `attributes` gave it,
