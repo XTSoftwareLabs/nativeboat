@@ -235,6 +235,11 @@ pub(crate) const DOM: &[(&str, DomOp)] = &[
     ("childCount", |dom, args, _| {
         collections::count(dom, args, false)
     }),
+    // Changes with every change of the tree or an attribute, so that live
+    // lists query again only then.
+    ("domVersion", |dom, _, _| {
+        Ok(JsValue::from(dom.borrow().version() as f64))
+    }),
     ("childAt", |dom, args, context| {
         collections::at(dom, args, context, false)
     }),

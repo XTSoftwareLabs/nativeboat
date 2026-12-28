@@ -191,6 +191,11 @@ pub(super) const OPERATIONS: &[(&str, DomOp)] = &[
     ("childCount", |dom, realm, args| {
         child_count(realm, dom, args, false)
     }),
+    // Changes with every change of the tree or an attribute, so that live
+    // lists query again only then.
+    ("domVersion", |dom, _realm, _args| {
+        Ok(Value::Number(dom.borrow().version() as f64))
+    }),
     ("childAt", |dom, realm, args| {
         child_at(realm, dom, args, false)
     }),

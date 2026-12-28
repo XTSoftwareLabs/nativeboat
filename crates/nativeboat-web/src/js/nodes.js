@@ -214,7 +214,7 @@ class Node extends EventTarget {
   }
 
   appendChild(child) {
-    const inserted = child.nodeType === 11 ? Array.from(child.childNodes) : [child];
+    const inserted = child.nodeType === 11 ? snapshot(child.childNodes) : [child];
     call('insertBefore', this[ID], idOf(child), null);
     for (const node of inserted) {
       startScripts(node);
@@ -224,7 +224,7 @@ class Node extends EventTarget {
   }
 
   insertBefore(child, reference) {
-    const inserted = child.nodeType === 11 ? Array.from(child.childNodes) : [child];
+    const inserted = child.nodeType === 11 ? snapshot(child.childNodes) : [child];
     call('insertBefore', this[ID], idOf(child), reference === null || reference === undefined ? null : idOf(reference));
     for (const node of inserted) {
       startScripts(node);
@@ -330,10 +330,12 @@ const parentNodeMethods = {
     return staticNodeList(wrapAll(call('querySelectorAll', this[ID], String(selectors))));
   },
   getElementsByTagName(name) {
-    return htmlCollection(() => wrapAll(native.byTag(this[ID], String(name))));
+    const id = this[ID];
+    return htmlCollection(liveQuery(() => wrapAll(native.byTag(id, String(name)))));
   },
   getElementsByClassName(names) {
-    return htmlCollection(() => wrapAll(native.byClass(this[ID], String(names))));
+    const id = this[ID];
+    return htmlCollection(liveQuery(() => wrapAll(native.byClass(id, String(names)))));
   },
 };
 const parentNodeAccessors = {
@@ -963,7 +965,8 @@ class Document extends Node {
   }
 
   get links() {
-    return htmlCollection(() => [...this.querySelectorAll('a[href], area[href]')]);
+    const root = this;
+    return htmlCollection(liveQuery(() => [...root.querySelectorAll('a[href], area[href]')]));
   }
 
   get scripts() {
@@ -1151,7 +1154,7 @@ class Document extends Node {
     const markup = writing.join('');
     writing = null;
     const parsed = wrap(native.parseDocument(markup));
-    for (const child of Array.from(parsed.childNodes)) {
+    for (const child of snapshot(parsed.childNodes)) {
       if (child.nodeType === 10) continue;
       this.appendChild(this.adoptNode(child));
     }
@@ -1244,7 +1247,7 @@ class NodeIterator {
   }
   step(forward) {
     const nodes = [];
-    const visit = node => { nodes.push(node); for (const child of node.childNodes) visit(child); };
+    const visit = node => { nodes.push(node); for (const child of snapshot(node.childNodes)) visit(child); };
     visit(this.root);
     let index = nodes.indexOf(this.referenceNode);
     if (index < 0) {
@@ -1288,7 +1291,7 @@ const serializeXml = (node, inherited, prefixes) => {
     case 7: return `<?${node.target} ${node.data}?>`;
     case 8: return `<!--${node.data}-->`;
     case 9:
-    case 11: return [...node.childNodes].map((child) => serializeXml(child, inherited, prefixes)).join('');
+    case 11: return snapshot(node.childNodes).map((child) => serializeXml(child, inherited, prefixes)).join('');
     case 10: return `<!DOCTYPE ${node.name}>`;
     case 1: break;
     default: return '';

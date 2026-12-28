@@ -92,7 +92,7 @@ const rangeText = (state) => {
       if (comparePoints([node, node.data.length], start) <= 0 || comparePoints([node, 0], end) >= 0) return;
       text += node.data.slice(node === start[0] ? start[1] : 0, node === end[0] ? end[1] : node.data.length);
     } else {
-      for (const child of node.childNodes) visit(child);
+      for (const child of snapshot(node.childNodes)) visit(child);
     }
   };
   visit(commonAncestor(state));
@@ -118,7 +118,7 @@ const rangeRects = (state) => {
     const contained = node.nodeType === 1 &&
       comparePoints([node, 0], start) > 0 && comparePoints([node, boundaryLength(node)], end) < 0;
     if (contained && !inside) rects.push(...node.getClientRects());
-    for (const child of node.childNodes) visit(child, contained);
+    for (const child of snapshot(node.childNodes)) visit(child, contained);
   };
   visit(commonAncestor(state), false);
   return rects;
@@ -174,7 +174,7 @@ const transferContents = (range, state, copy) => {
   }
   let common = startNode;
   while (!common.contains(endNode)) common = common.parentNode;
-  const children = [...common.childNodes];
+  const children = snapshot(common.childNodes);
   const partial = children.filter((child) => partiallyContained(state, child));
   const first = startNode.contains(endNode) ? null : partial[0];
   const last = endNode.contains(startNode) ? null : partial[partial.length - 1];
@@ -211,7 +211,7 @@ const deleteRangeContents = (range) => {
   }
   const removed = [];
   const visit = (node) => {
-    for (const child of node.childNodes) {
+    for (const child of snapshot(node.childNodes)) {
       if (rangeContains(state, child)) removed.push(child);
       else if (partiallyContained(state, child)) visit(child);
     }

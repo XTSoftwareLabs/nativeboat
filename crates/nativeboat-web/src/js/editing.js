@@ -40,7 +40,7 @@ const isShownText = (node) =>
   node.nodeType === 3 && node.data.length > 0 && page.textRects(node[ID], 0, node.data.length).length > 0;
 // A block with nothing in it that still draws a line, as generated content
 // or a height gives it, holds the caret at its start.
-const holdsContent = (node, host) => [...node.childNodes].some((child) => isShownText(child) ||
+const holdsContent = (node, host) => snapshot(node.childNodes).some((child) => isShownText(child) ||
   (child.nodeType === 1 && (isAtom(child, host) || isBlock(child) || holdsContent(child, host))));
 const isEmptyLine = (node, host) => {
   if (node.nodeType !== 1 || node === host || isAtom(node, host) || !isBlock(node)) return false;

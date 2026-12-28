@@ -579,13 +579,13 @@ const renderedText = (element) => {
     const breaks = node.localName === 'p' ? 2 : blockDisplays.has(display) ? 1 : 0;
     if (breaks) items.push(breaks);
     if (!opaqueText.has(node.localName)) {
-      for (const child of node.childNodes) collect(child);
+      for (const child of snapshot(node.childNodes)) collect(child);
     }
     if (display === 'table-cell' && followedBy(node, 'table-cell')) items.push('\t');
     if (display === 'table-row' && !lastRow(node)) items.push('\n');
     if (breaks) items.push(breaks);
   };
-  for (const child of element.childNodes) collect(child);
+  for (const child of snapshot(element.childNodes)) collect(child);
   let text = '';
   let breaks = 0;
   let space = false;
@@ -1338,11 +1338,11 @@ class HTMLFormElement extends HTMLElement {
     // Boa loses `this` in arrows nested in arrows, so the id is captured.
     // The collection keeps its form.
     const form = this;
-    return htmlCollection(() =>
+    return htmlCollection(liveQuery(() =>
       [...document.querySelectorAll(listed)].filter(
         (control) => (control.localName !== 'input' || control.type !== 'image') && native.formOwner(control[ID]) === form[ID],
       ),
-    );
+    ));
   }
 
   get length() {
