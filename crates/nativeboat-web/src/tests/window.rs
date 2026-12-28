@@ -289,9 +289,11 @@ fn scripts_scroll_by_whole_device_pixels() {
         r#"
         const box = [...document.querySelectorAll('*')].find((element) => element.getBoundingClientRect().width === 100);
         // The box is 97.5 by 46.25 pixels, its content 299.5 by 400.25, and a device pixel 0.8 pixels.
-        box.scrollLeft = 1000; box.scrollTop = 1000; eq([box.scrollLeft, box.scrollTop], [201.6, 353.6], 'whole range');
-        box.scrollLeft = 10.39; eq(box.scrollLeft, 10.4, 'nearest'); box.scrollLeft = 10.6; eq(box.scrollLeft, 10.4, 'nearest below'); box.scrollLeft = 11.2; eq(box.scrollLeft, 11.2, 'whole');
-        box.scrollTo(0.5, 0.39); eq([box.scrollLeft, box.scrollTop], [0.8, 0], 'halves round up'); box.scrollBy(0.3, 0); eq(box.scrollLeft, 0.8, 'small steps');
+        // Offsets keep single precision, as Chromium's do (at 1.2, 30 reads 29.999998092651367).
+        const f = Math.fround;
+        box.scrollLeft = 1000; box.scrollTop = 1000; eq([box.scrollLeft, box.scrollTop], [f(201.6), f(353.6)], 'whole range');
+        box.scrollLeft = 10.39; eq(box.scrollLeft, f(10.4), 'nearest'); box.scrollLeft = 10.6; eq(box.scrollLeft, f(10.4), 'nearest below'); box.scrollLeft = 11.2; eq(box.scrollLeft, f(11.2), 'whole');
+        box.scrollTo(0.5, 0.39); eq([box.scrollLeft, box.scrollTop], [f(0.8), 0], 'halves round up'); box.scrollBy(0.3, 0); eq(box.scrollLeft, f(0.8), 'small steps');
         box.scrollTo(-3, -1); eq([box.scrollLeft, box.scrollTop], [0, 0], 'outside');
         "#,
     );
@@ -314,11 +316,12 @@ fn geometry_focus_and_observers() {
         // Boxes lie at fractions of pixels; these sizes are whole ones.
         eq([even.clientWidth, even.clientHeight, even.clientLeft, even.clientTop], [98, 46, 1, 2], 'client'); eq([odd.clientWidth, odd.clientHeight, odd.clientLeft, odd.clientTop], [0, 0, 0, 0], 'no client');
         eq([even.scrollWidth, even.scrollHeight, odd.scrollWidth, odd.scrollHeight], [300, 400, 0, 0], 'scroll size');
-        // Scrolls are whole device pixels, 0.8 pixels each here.
-        even.scrollTop = 30; even.scrollLeft = 'x'; eq([even.scrollLeft, even.scrollTop], [0, 30.4], 'scroll'); even.scrollTo(4, 6.4); eq([even.scrollLeft, even.scrollTop], [4, 6.4], 'scroll to');
-        even.scrollBy(0.8, 0.8); eq(even.scrollTop, 7.2, 'scroll by'); even.scrollTo({ top: 2.4 }); eq([even.scrollLeft, even.scrollTop], [4.8, 2.4], 'scroll options');
-        even.scrollBy({ left: 0.8 }); eq(even.scrollLeft, 5.6, 'scroll by options'); even.scroll(); even.scrollTo(-5, -5); eq(even.scrollTop, 0, 'clamped');
-        window.scrollTo(0, 50.4); eq(window.scrollY, 50.4, 'window scroll'); window.scrollBy(0, 4); window.scroll(0, 0.8); eq(document.documentElement.scrollTop, 0.8, 'document scroll');
+        // Scrolls are whole device pixels, 0.8 pixels each here, kept in single precision as Chromium keeps them.
+        const f = Math.fround;
+        even.scrollTop = 30; even.scrollLeft = 'x'; eq([even.scrollLeft, even.scrollTop], [0, f(30.4)], 'scroll'); even.scrollTo(4, 6.4); eq([even.scrollLeft, even.scrollTop], [4, f(6.4)], 'scroll to');
+        even.scrollBy(0.8, 0.8); eq(even.scrollTop, f(7.2), 'scroll by'); even.scrollTo({ top: 2.4 }); eq([even.scrollLeft, even.scrollTop], [f(4.8), f(2.4)], 'scroll options');
+        even.scrollBy({ left: 0.8 }); eq(even.scrollLeft, f(5.6), 'scroll by options'); even.scroll(); even.scrollTo(-5, -5); eq(even.scrollTop, 0, 'clamped');
+        window.scrollTo(0, 50.4); eq(window.scrollY, f(50.4), 'window scroll'); window.scrollBy(0, 4); window.scroll(0, 0.8); eq(document.documentElement.scrollTop, f(0.8), 'document scroll');
         even.scrollIntoView(); even.scrollIntoViewIfNeeded();
         const b = ids('#b'); eq(b.offsetParent, ids('#a'), 'offset parent'); eq(document.body.offsetParent, null, 'body offset parent');
         eq([b.offsetWidth, b.offsetHeight].join() === '100,50' || [b.offsetWidth, b.offsetHeight].join() === '0,0', true, 'offset size');
