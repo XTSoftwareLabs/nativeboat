@@ -2754,6 +2754,12 @@ fn perform_absolute_layout_on_absolute_children(
             known_dimensions.height = Some(f32_max(new_height_raw, 0.0));
             known_dimensions = known_dimensions.maybe_apply_aspect_ratio(aspect_ratio).maybe_clamp(min_size, max_size);
         }
+        // An automatic width fits the inset-modified containing block, as in
+        // block layout.
+        let inset_width = match (left, right) {
+            (None, None) => container_width,
+            _ => f32_max(container_width - left.unwrap_or(0.0) - right.unwrap_or(0.0), 0.0),
+        };
         let final_size = match (known_dimensions.width, known_dimensions.height) {
             (Some(width), Some(height)) => Size { width, height },
             _ => {
@@ -2762,7 +2768,7 @@ fn perform_absolute_layout_on_absolute_children(
                     known_dimensions,
                     constants.node_inner_size,
                     Size {
-                        width: AvailableSpace::Definite(container_width.maybe_clamp(min_size.width, max_size.width)),
+                        width: AvailableSpace::Definite(inset_width.maybe_clamp(min_size.width, max_size.width)),
                         height: AvailableSpace::Definite(
                             container_height.maybe_clamp(min_size.height, max_size.height),
                         ),
@@ -2780,7 +2786,7 @@ fn perform_absolute_layout_on_absolute_children(
             final_size.map(Some),
             constants.node_inner_size,
             Size {
-                width: AvailableSpace::Definite(container_width.maybe_clamp(min_size.width, max_size.width)),
+                width: AvailableSpace::Definite(inset_width.maybe_clamp(min_size.width, max_size.width)),
                 height: AvailableSpace::Definite(container_height.maybe_clamp(min_size.height, max_size.height)),
             },
             SizingMode::ContentSize,
