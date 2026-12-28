@@ -1035,7 +1035,8 @@ fn keys_the_page_leaves_alone_scroll_the_nearest_scroller() {
     assert!(press(&mut fixture, "ArrowDown", false, false));
     assert_eq!(tops(&mut fixture), "40,0,0");
     assert!(press(&mut fixture, "PageDown", false, false));
-    assert_eq!(tops(&mut fixture), "127.5,0,0");
+    // 127.5 pixels are 191.25 device pixels at 1.5; scrolls are whole ones.
+    assert_eq!(tops(&mut fixture), "127.33333587646484,0,0");
     assert!(press(&mut fixture, "End", true, false));
     assert_eq!(tops(&mut fixture), "900,0,0");
     // At its end the keys reach the viewport.
@@ -1048,7 +1049,7 @@ fn keys_the_page_leaves_alone_scroll_the_nearest_scroller() {
     assert_eq!(tops(&mut fixture), "0,0,40");
     // Space pages, Shift+Space back.
     assert!(press(&mut fixture, " ", false, false));
-    assert_eq!(tops(&mut fixture), "87.5,0,40");
+    assert_eq!(tops(&mut fixture), "87.33333587646484,0,40");
     assert!(press(&mut fixture, " ", false, true));
     assert_eq!(tops(&mut fixture), "0,0,40");
     // A focused text field keeps its keys.
@@ -1058,7 +1059,7 @@ fn keys_the_page_leaves_alone_scroll_the_nearest_scroller() {
     // In editable content Page Down scrolls and moves the caret along.
     fixture.eval("ed.focus(); getSelection().collapse(ed.firstChild.firstChild, 2)");
     assert!(press(&mut fixture, "PageDown", false, false));
-    assert_eq!(tops(&mut fixture), "0,87.5,0");
+    assert_eq!(tops(&mut fixture), "0,87.33333587646484,0");
     assert_eq!(fixture.eval("getSelection().anchorNode.data"), "line 4");
 }
 
@@ -2160,8 +2161,9 @@ fn scroll_offsets_stay_within_the_scroll_range() {
     fixture.renderer.render();
     assert_eq!(
         fixture.eval("const s=document.getElementById('s');s.scrollTop=99999;s.scrollLeft=-5;const a=[s.scrollTop,s.scrollLeft];s.scrollTo(1000,10);JSON.stringify(a.concat([s.scrollTop,s.scrollLeft]))"),
-        // Both scrollbars take 17 pixels of the 100 by 50 box.
-        "[467,0,10,217]"
+        // Both scrollbars take 17 pixels of the 100 by 50 box; at 1.5
+        // device pixels a pixel, the range is 750 - 50 and 450 - 125 of them.
+        "[466.6666564941406,0,10,216.6666717529297]"
     );
 }
 

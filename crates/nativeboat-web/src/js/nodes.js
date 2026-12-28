@@ -491,15 +491,20 @@ const rectOf = (element) => {
 };
 
 // Scripts scroll within the scroll range of a scroll container or the
-// viewport, as Chromium clamps them; other elements do not scroll.
+// viewport, as Chromium clamps them; other elements do not scroll. As in
+// Chromium, offsets are whole device pixels, in a range between the content
+// and the box each rounded to them: content 471.6 pixels wide in a box 402
+// wide scrolls 70 at most, and asking for 10.5 scrolls 11.
 const applyScroll = (element, left, top) => {
   const id = element[ID];
   const size = page.scrollSize(id);
   const client = page.client(id);
   const scrolls = id === native.documentElement() ||
     ['overflow-x', 'overflow-y'].some((name) => ['auto', 'scroll', 'hidden'].includes(styleValue(element, name)));
-  const range = (extent, shown) => (scrolls && extent !== undefined && shown !== undefined ? Math.max(0, extent - shown) : 0);
-  const within = (value, most) => Math.min(Math.max(0, Number.isFinite(value) ? value : 0), most);
+  const ratio = global.devicePixelRatio || 1;
+  const range = (extent, shown) =>
+    scrolls && extent !== undefined && shown !== undefined ? Math.max(0, Math.round(extent * ratio) - Math.round(shown * ratio)) : 0;
+  const within = (value, most) => Math.min(Math.max(0, Number.isFinite(value) ? Math.round(value * ratio) : 0), most) / ratio;
   const x = within(left, range(size?.[0], client?.[2]));
   const y = within(top, range(size?.[1], client?.[3]));
   // Input tracing names the scripted scrolls too, which move what the user
