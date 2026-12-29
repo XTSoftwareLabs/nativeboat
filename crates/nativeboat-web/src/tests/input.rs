@@ -465,6 +465,41 @@ fn incoming_files_are_visible_only_during_the_drop() {
     );
 }
 
+/// During an HTML5 drag the page sees no mouse events, so its hover stays
+/// where the drag started, also after the drop, until the pointer moves.
+#[test]
+fn a_drag_holds_the_hover_until_the_pointer_moves_after_the_drop() {
+    let mut page = fixture("<div id=source draggable=true>doc</div><div id=target>folder</div>");
+    let source = node(&mut page, "#source");
+    let target = node(&mut page, "#target");
+    page.check(&format!(
+        r#"
+        const source=ids('#source'), target=ids('#target'), log=[];
+        for (const element of [source, target]) {{
+          element.addEventListener('mouseover', () => log.push('over ' + element.id));
+          element.addEventListener('mouseleave', () => log.push('leave ' + element.id));
+        }}
+        target.addEventListener('dragover', (event) => event.preventDefault());
+        target.addEventListener('drop', () => log.push('drop'));
+        web.pointer('move', {source}, {{ buttons: 0, clientX: 1, clientY: 1 }});
+        web.pointer('down', {source}, {{ button: 0, buttons: 1, clientX: 1, clientY: 1 }});
+        web.pointer('move', {source}, {{ buttons: 1, clientX: 12, clientY: 1 }});
+        eq(log.splice(0), ['over source'], 'the drag starts over the source');
+        web.pointer('move', {target}, {{ buttons: 1, clientX: 12, clientY: 30 }});
+        web.pointer('leave', null, {{}});
+        web.pointer('move', {target}, {{ buttons: 1, clientX: 12, clientY: 30 }});
+        web.pointer('up', {target}, {{ button: 0, buttons: 0, clientX: 12, clientY: 30 }});
+        eq(log.splice(0), ['drop'], 'no hover during the drag');
+        assert(!target.matches(':hover'), 'the drop target is not hovered');
+        web.pointer('hover', {source}, {{ clientX: 12, clientY: 1 }});
+        eq(log.length, 0, 'a still pointer where the drag started');
+        web.pointer('move', {target}, {{ buttons: 0, clientX: 13, clientY: 30 }});
+        eq(log.splice(0), ['leave source', 'over target'], 'the next move hovers again');
+        assert(target.matches(':hover'), 'the target is hovered');
+        "#
+    ));
+}
+
 #[test]
 fn drag_lifecycle_cancellation_threshold_and_file_transfers() {
     let mut page = fixture(

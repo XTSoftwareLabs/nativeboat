@@ -2903,6 +2903,9 @@ const focusTargetOf = (element) => {
 
 let dragCandidate = null;
 let drag = null;
+// Where the pointer was when an HTML5 drag started: Chromium's page sees
+// it there until the pointer moves after the drop.
+let frozenPointer = null;
 let suppressDragClick = false;
 let externalDrag = null;
 const dragTransfer = () => {
@@ -3218,7 +3221,17 @@ const web = {
   pointer(kind, id, init = {}) {
     let target = id === null ? null : targetOf(id);
     const event = { view: global, ...init };
-    lastPointer = kind === 'leave' ? null : { ...init };
+    // The first move after a drag lets the hover follow the pointer again.
+    if (frozenPointer && !drag && kind === 'move') {
+      frozenPointer = null;
+      native.freezePointer(null);
+      native.hover(id);
+    }
+    // While a drag holds the pointer the page sees no mouse events, so the
+    // hover and the pointer's last position stay where it started, except
+    // for what a still pointer there comes over.
+    const frozen = frozenPointer !== null && kind !== 'hover';
+    if (!frozen) lastPointer = kind === 'leave' ? null : { ...init };
     if (kind !== 'click' && kind !== 'dblclick') {
       // A move with no button held releases the capture a lost release
       // left.
@@ -3230,11 +3243,11 @@ const web = {
       }
     }
     if (kind === 'leave') {
-      updateHover(null, event);
+      if (!frozen) updateHover(null, event);
       if (drag) dragMove(null, event);
       return false;
     }
-    updateHover(target, event);
+    if (!frozen) updateHover(target, event);
     // What is under a still pointer changed: boundary events only.
     if (kind === 'hover') return false;
     const options = { ...event, bubbles: true, cancelable: true, composed: true };
@@ -3252,6 +3265,8 @@ const web = {
           }
           if (dragFire(drag.source, 'dragstart', event).allowed) {
             suppressDragClick = true;
+            frozenPointer = [init.clientX, init.clientY];
+            native.freezePointer(init.clientX, init.clientY);
           } else { drag = null; dragCandidate = null; }
         }
         if (drag && outsideWindow(init) && dragOut(event)) return true;

@@ -197,6 +197,10 @@ pub struct Dom {
     /// part, of scroll containers whose scrollbars the page paints.
     pub(crate) scrollbar_parts: ScrollbarParts,
     pub(crate) focus_visible: bool,
+    /// Where the page last saw the pointer, while an HTML5 drag holds it
+    /// there: Chromium's pages get no mouse events during a drag, and
+    /// until the pointer moves after the drop.
+    pub(crate) frozen_pointer: Option<(f32, f32)>,
     /// Where an element that paints its own text takes text input, as an
     /// EditContext's selection bounds give it: the element, and a rectangle
     /// from its border box's corner.
@@ -279,6 +283,7 @@ impl Dom {
             active: None,
             scrollbar_parts: (None, None),
             focus_visible: false,
+            frozen_pointer: None,
             input_bounds: None,
             version: 0,
             details_toggles: Vec::new(),
@@ -1006,6 +1011,17 @@ impl Dom {
     /// such as an IME's candidates shows there while it has the focus.
     pub fn set_input_bounds(&mut self, bounds: Option<(NodeId, [f32; 4])>) {
         self.input_bounds = bounds;
+    }
+
+    /// Where the page sees the pointer while a drag holds it, if one does.
+    pub fn frozen_pointer(&self) -> Option<(f32, f32)> {
+        self.frozen_pointer
+    }
+
+    /// Holds the page's pointer at a point during and after a drag, or
+    /// lets it follow the mouse again.
+    pub fn set_frozen_pointer(&mut self, point: Option<(f32, f32)>) {
+        self.frozen_pointer = point;
     }
 
     /// The element under the pointer.

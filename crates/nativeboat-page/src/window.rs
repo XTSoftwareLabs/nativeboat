@@ -1319,7 +1319,9 @@ impl PageWindow {
     /// Hovers what is under a still pointer now that the page changed, as
     /// Chromium recomputes its hover state after layout, scrolling and
     /// removals: boundary events, without a move. A pressed button keeps
-    /// what it pressed, as do a dragged scrollbar and a resize.
+    /// what it pressed, as do a dragged scrollbar and a resize. After an
+    /// HTML5 drag, until the pointer moves, the page sees the pointer where
+    /// the drag started, as Chromium's last mouse event left it.
     fn rehover(&self) {
         let Some((x, y, buttons, modifiers)) = self.pointed.get() else {
             return;
@@ -1330,6 +1332,7 @@ impl PageWindow {
         let Some(document) = self.page.document() else {
             return;
         };
+        let (x, y) = document.borrow().frozen_pointer().unwrap_or((x, y));
         let target = self.page.element_from_point(x, y);
         if document.borrow().hovered() == target {
             return;
@@ -1366,7 +1369,11 @@ impl PageWindow {
             self.page.element_from_point(x, y)
         };
         let document = self.page.document();
-        if let Some(document) = &document {
+        // A drag holds the hover where it started, as the page's script
+        // does.
+        if let Some(document) = &document
+            && document.borrow().frozen_pointer().is_none()
+        {
             document.borrow_mut().set_hovered(target);
         }
         let numbers = [
