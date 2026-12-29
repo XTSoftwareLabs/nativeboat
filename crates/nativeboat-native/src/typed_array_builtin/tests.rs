@@ -223,16 +223,12 @@ fn element_reads_answer_from_the_elements() {
     assert!(
         matches!(ops::get(&mut realm, &holey, &Key::Index(0)), Ok(Value::Number(read)) if read == 1.0)
     );
-    assert_eq!(
-        text(&mut realm, ops::get(&mut realm, &holey, &Key::Index(1))),
-        "undefined"
-    );
+    let read = ops::get(&mut realm, &holey, &Key::Index(1));
+    assert_eq!(text(&mut realm, read), "undefined");
     let array_prototype = Value::Object(realm.array_prototype.clone());
     ops::set(&mut realm, &array_prototype, &Key::Index(1), s("hole")).unwrap();
-    assert_eq!(
-        text(&mut realm, ops::get(&mut realm, &holey, &Key::Index(1))),
-        "hole"
-    );
+    let read = ops::get(&mut realm, &holey, &Key::Index(1));
+    assert_eq!(text(&mut realm, read), "hole");
     let lengths = crate::string::LookupCache::new();
     for _ in 0..2 {
         assert!(
