@@ -637,6 +637,13 @@ fn find_through(start: &Object, key: &Key) -> Found {
                 if let Some(property) = current.own_property(key) {
                     return Err(Found::Property(property));
                 }
+                // A typed array owns every numeric key: one it holds no
+                // element for reads undefined, not its prototypes'.
+                if matches!(current.data().kind, Kind::TypedArray(_))
+                    && crate::typed_array_builtin::numeric_key(key).is_some()
+                {
+                    return Err(Found::Missing);
+                }
                 Ok(current.data().prototype.clone())
             }
         }
