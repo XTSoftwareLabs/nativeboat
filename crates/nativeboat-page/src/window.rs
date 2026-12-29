@@ -1334,7 +1334,9 @@ impl PageWindow {
         };
         let (x, y) = document.borrow().frozen_pointer().unwrap_or((x, y));
         let target = self.page.element_from_point(x, y);
-        if document.borrow().hovered() == target {
+        // What held a removed element under the pointer hovers already,
+        // and gets the boundary events of being newly under it.
+        if document.borrow().hovered() == target && !document.borrow().hover_detached() {
             return;
         }
         document.borrow_mut().set_hovered(target);
