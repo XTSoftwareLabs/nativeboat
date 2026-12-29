@@ -186,6 +186,27 @@ fn generic_array_iterators_normalize_receivers_lengths_and_getter_progress() {
     );
 }
 
+/// Compiled `charCodeAt` calls answer as the method they find: the built-in
+/// one on strings in place, a replacement or a receiver's own by calling it.
+#[test]
+fn char_code_at_calls_answer_as_the_method_they_find() {
+    let output = result(
+        r#"
+        const text = 'ab';
+        const out = [text.charCodeAt(1), text.charCodeAt(9), (text).charCodeAt(-0.5), text.charCodeAt('1')];
+        out.push(text.charCodeAt(...[0]), text.charCodeAt(0, 1), new String('ab').charCodeAt(1));
+        out.push({ charCodeAt: (position) => `own ${position}` }.charCodeAt(3));
+        const original = String.prototype.charCodeAt;
+        String.prototype.charCodeAt = function (position) { return `replaced ${this}${position}`; };
+        out.push(text.charCodeAt(1));
+        String.prototype.charCodeAt = original;
+        out.push(text.charCodeAt(0));
+        export const result = out.join('|');
+    "#,
+    );
+    assert_eq!(output, "98|NaN|97|98|97|97|98|own 3|replaced ab1|97");
+}
+
 #[test]
 fn array_iterator_getters_reenter_and_lengths_remain_live() {
     let output = result(

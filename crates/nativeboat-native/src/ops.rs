@@ -1360,6 +1360,37 @@ pub fn call_site(
     realm.enter(&code, this, args)
 }
 
+/// `text.charCodeAt(position)` where the method found is the built-in one,
+/// on a string with a Number: the unit at the position, or NaN outside the
+/// string, without a call. `None` leaves every other call to the call.
+pub fn char_code_at_call(
+    realm: &Realm,
+    function: &Value,
+    this: &Value,
+    args: &[Value],
+) -> Option<Value> {
+    let (Value::String(text), Value::Object(function), [Value::Number(position)]) =
+        (this, function, args)
+    else {
+        return None;
+    };
+    if realm.char_code_at.as_ref() != Some(function) {
+        return None;
+    }
+    // ToIntegerOrInfinity: NaN is 0, others truncate toward zero.
+    let position = if position.is_nan() {
+        0.0
+    } else {
+        crate::float::trunc(*position)
+    };
+    let inside = position >= 0.0 && position < text.len() as f64;
+    Some(Value::Number(if inside {
+        f64::from(text.units()[position as usize])
+    } else {
+        f64::NAN
+    }))
+}
+
 /// The `new` operator, using the same function as its new target.
 pub fn construct(realm: &mut Realm, function: &Value, args: &[Value]) -> Completion {
     construct_target(realm, function, args, function)

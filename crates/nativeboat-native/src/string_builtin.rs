@@ -1002,7 +1002,15 @@ pub(crate) fn install(realm: &mut Realm) {
         }),
     ];
     for (name, length, code) in methods {
-        realm.method(&prototype, name, length, code);
+        let function = realm.function(name, length, false, code);
+        prototype.define(
+            Key::name(name),
+            Property::hidden(Value::Object(function.clone())),
+        );
+        // Compiled calls of the original answer without calling it.
+        if name == "charCodeAt" {
+            realm.char_code_at = Some(function);
+        }
     }
     // Annex B: trimLeft and trimRight are the same functions.
     let trim_start = realm.function("trimStart", 0, false, |realm, this, _| {
