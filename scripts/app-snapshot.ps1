@@ -16,6 +16,8 @@
 # protocol of an application started with --remote-debugging-port (CDP_PORT,
 # 9333 by default), such as Electron, and saves the value in eval-NAME.txt;
 # `eval64:NAME=BASE64` takes the script in base64, for scripts with `;`.
+# `dump:NAME` keeps the native page description NATIVEBOAT_DUMP_PAGE writes,
+# as it is then, in page-NAME.txt: the page has no engine to evaluate in.
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$OutputDirectory,
@@ -409,6 +411,18 @@ foreach ($step in $Steps | Where-Object { $_ }) {
             [Snapshot]::Drag($handle, [int]$x1, [int]$y1, [int]$x2, [int]$y2)
         }
         'shot' { "shot $($value.Trim()): $(Save-Window $handle (Join-Path $OutputDirectory "shot-$($value.Trim()).png"))" }
+        'dump' {
+            # The description is rewritten at most once a second, a second
+            # after a change: wait for this state's.
+            Start-Sleep -Milliseconds 2200
+            $source = $env:NATIVEBOAT_DUMP_PAGE
+            if ($source -and (Test-Path $source)) {
+                Copy-Item $source (Join-Path $OutputDirectory "page-$($value.Trim()).txt")
+                "dump $($value.Trim())"
+            } else {
+                "dump $($value.Trim()): no page description"
+            }
+        }
         'shotall' {
             # Every visible top-level window of the process, such as an
             # auxiliary window, numbered in z-order.
