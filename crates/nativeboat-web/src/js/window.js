@@ -1010,6 +1010,7 @@ const checkResizes = () => {
       const size = `${rect.width}x${rect.height}`;
       if (size === last) continue;
       observer._targets.set(target, size);
+      if (native.tracing()) native.trace(`resize observed <${target.localName} class="${target.getAttribute('class') || ''}"> ${last ?? 'new'} -> ${size}`);
       const box = { inlineSize: rect.width, blockSize: rect.height };
       entries.push({
         target,
@@ -1219,6 +1220,12 @@ const checkIntersections = () => {
       }
       if (index === last.index && intersecting === last.intersecting) continue;
       observer._targets.set(target, { index, intersecting });
+      // Input tracing names the observations too: when they arrive orders
+      // what pages do, as a terminal pausing its rendering while hidden.
+      if (native.tracing()) {
+        const box = [targetRect.left, targetRect.top, targetRect.right - targetRect.left, targetRect.bottom - targetRect.top].map(Math.round).join(',');
+        native.trace(`intersection <${target.localName} class="${target.getAttribute('class') || ''}"> ${intersecting ? 'in' : 'out'} ${ratio.toFixed(3)} @${box}`);
+      }
       observer._records.push(new IntersectionObserverEntry({
         time,
         rootBounds: domRect(bounds),
