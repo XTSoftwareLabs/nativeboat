@@ -297,6 +297,19 @@ impl PartialEq for AttributesHash {
     }
 }
 
+/// An element's classes, split from its class attribute once and kept
+/// until its attributes change: selectors test them of every element and
+/// its ancestors on every restyle. It is a cache, so elements equal
+/// whatever their caches hold.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ClassList(core::cell::OnceCell<alloc::boxed::Box<[alloc::boxed::Box<str>]>>);
+
+impl PartialEq for ClassList {
+    fn eq(&self, _: &ClassList) -> bool {
+        true
+    }
+}
+
 /// Hashes text a word at a time, after its length.
 fn hash_text(hash: u64, text: &str) -> u64 {
     let mix = |hash: u64, word: u64| {
@@ -324,6 +337,7 @@ pub struct ElementData {
     pub(crate) name: String,
     pub(crate) attributes: Vec<(String, String)>,
     attributes_hash: AttributesHash,
+    classes: ClassList,
     pub(crate) style: InlineStyle,
     pub(crate) value: Option<String>,
     pub(crate) checked: Option<bool>,
@@ -339,6 +353,7 @@ impl ElementData {
             name,
             attributes: Vec::new(),
             attributes_hash: AttributesHash::default(),
+            classes: ClassList::default(),
             style: InlineStyle::default(),
             value: None,
             checked: None,
@@ -499,6 +514,7 @@ impl Dom {
             None => element.attributes.push((key.clone(), value.to_owned())),
         }
         element.attributes_hash = AttributesHash::default();
+        element.classes = ClassList::default();
         if key == "style" {
             element.style = InlineStyle::parse(value);
         }
@@ -530,6 +546,7 @@ impl Dom {
         };
         let (_, old) = element.attributes.remove(position);
         element.attributes_hash = AttributesHash::default();
+        element.classes = ClassList::default();
         if key == "style" {
             element.style = InlineStyle::default();
         }
@@ -584,11 +601,17 @@ impl Dom {
 
     /// Whether the class list contains `class`.
     pub fn has_class(&self, id: NodeId, class: &str) -> bool {
-        self.get_attribute(id, "class").is_some_and(|classes| {
-            classes
+        let Some(element) = self.element(id) else {
+            return false;
+        };
+        let classes = element.classes.0.get_or_init(|| {
+            self.get_attribute(id, "class")
+                .unwrap_or_default()
                 .split_ascii_whitespace()
-                .any(|candidate| candidate == class)
-        })
+                .map(alloc::boxed::Box::from)
+                .collect()
+        });
+        classes.iter().any(|candidate| **candidate == *class)
     }
 
     fn check_token(token: &str) -> Result<(), DomError> {

@@ -448,6 +448,36 @@ fn removing_the_hovered_element_hovers_what_held_it() {
 }
 
 #[test]
+fn class_lists_follow_the_class_attribute() {
+    let mut dom = Dom::new();
+    let first = element(&mut dom, "div");
+    let second = element(&mut dom, "div");
+    assert!(!dom.has_class(first, "a"));
+    dom.set_attribute(first, "class", "  a\tb ").unwrap();
+    assert!(dom.has_class(first, "a") && dom.has_class(first, "b"));
+    assert!(!dom.has_class(first, "a b") && !dom.has_class(first, ""));
+    dom.set_attribute(first, "class", "c").unwrap();
+    assert!(!dom.has_class(first, "a") && dom.has_class(first, "c"));
+    dom.set_attribute(first, "title", "x").unwrap();
+    assert!(dom.has_class(first, "c"));
+    dom.remove_attribute(first, "class");
+    assert!(!dom.has_class(first, "c"));
+    // What the lists hold is a cache: elements alike are equal.
+    dom.set_attribute(first, "class", "c").unwrap();
+    dom.set_attribute(second, "title", "x").unwrap();
+    dom.set_attribute(second, "class", "c").unwrap();
+    assert!(dom.has_class(first, "c"));
+    dom.remove_attribute(first, "title");
+    dom.set_attribute(first, "title", "x").unwrap();
+    dom.remove_attribute(first, "class");
+    dom.set_attribute(first, "class", "c").unwrap();
+    assert!(dom.element(first) == dom.element(second));
+    // Other nodes have no classes.
+    let text = dom.create_text("c");
+    assert!(!dom.has_class(text, "c"));
+}
+
+#[test]
 fn canvases_remember_their_bitmaps() {
     let mut dom = Dom::new();
     let canvas = element(&mut dom, "canvas");
