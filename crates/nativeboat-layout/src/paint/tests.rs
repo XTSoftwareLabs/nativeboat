@@ -2793,6 +2793,28 @@ fn fixed_boxes_escape_clips_inside_their_containing_block() {
 }
 
 #[test]
+fn a_menu_s_block_beneath_it_covers_the_window() {
+    // A menu in a fixed host, clipping its overflow, holds a fixed box with
+    // a negative `z-index` over the whole window: the box stacks beneath
+    // the menu but above the page, and takes the pointer everywhere
+    // outside the menu, as Chromium hovers it when the menu opens.
+    let page = render(
+        "<div id=editor style='height:250px'></div>\
+         <div style='position:fixed;top:0;left:0;width:0;height:0;z-index:2575'>\
+           <div id=menu style='position:fixed;top:100px;left:200px;overflow:hidden;z-index:2575;border-radius:8px'>\
+             <div id=block style='position:fixed;left:0;top:0;width:100%;height:100%;z-index:-1'></div>\
+             <div id=item style='width:150px;height:150px'></div>\
+           </div>\
+         </div>",
+        "body { margin: 0 }",
+    );
+    assert_eq!(page.rect("block"), Rect::new(0.0, 0.0, 400.0, 300.0));
+    assert_eq!(page.hit(200.0, 98.0).as_deref(), Some("block"));
+    assert_eq!(page.hit(10.0, 10.0).as_deref(), Some("block"));
+    assert_eq!(page.hit(210.0, 110.0).as_deref(), Some("item"));
+}
+
+#[test]
 fn isolated_boxes_keep_their_layers() {
     let red = Color::rgb(255, 0, 0);
     let blue = Color::rgb(0, 0, 255);
