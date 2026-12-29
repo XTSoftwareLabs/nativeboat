@@ -405,12 +405,46 @@ fn removing_nodes_clears_interaction_state() {
     assert_eq!(dom.version(), version + 1);
     dom.remove(div);
     assert_eq!(dom.focused(), None);
-    assert_eq!(dom.hovered(), None);
+    // The pointer hovers what held the removed element.
+    assert_eq!(dom.hovered(), Some(body));
     assert_eq!(dom.active(), None);
     dom.set_hovered(Some(body));
     dom.set_active(Some(body));
     dom.remove(div);
     assert_eq!(dom.hovered(), Some(body));
+}
+
+#[test]
+fn removing_the_hovered_element_hovers_what_held_it() {
+    let (mut dom, body) = page();
+    let host = element(&mut dom, "div");
+    dom.append_child(body, host).unwrap();
+    let root = dom
+        .attach_shadow(host, ShadowRootMode::Open, false)
+        .unwrap();
+    let inner = element(&mut dom, "span");
+    let leaf = element(&mut dom, "b");
+    dom.append_child(root, inner).unwrap();
+    dom.append_child(inner, leaf).unwrap();
+    // An element removed from inside another leaves that one hovered.
+    dom.set_hovered(Some(leaf));
+    assert!(!dom.hover_detached());
+    dom.remove(leaf);
+    assert_eq!(dom.hovered(), Some(inner));
+    // The pointer is owed a hit test until it is given one.
+    assert!(dom.hover_detached());
+    dom.set_hovered(Some(inner));
+    assert!(!dom.hover_detached());
+    // One removed from a shadow root leaves its host hovered.
+    dom.append_child(inner, leaf).unwrap();
+    dom.set_hovered(Some(leaf));
+    dom.remove(inner);
+    assert_eq!(dom.hovered(), Some(host));
+    // One removed from the document itself leaves nothing hovered.
+    let html = dom.document_element().unwrap();
+    dom.set_hovered(Some(body));
+    dom.remove(html);
+    assert_eq!(dom.hovered(), None);
 }
 
 #[test]

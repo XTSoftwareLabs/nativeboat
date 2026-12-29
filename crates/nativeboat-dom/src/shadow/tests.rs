@@ -107,7 +107,7 @@ fn shadow_roots_cannot_be_inserted_and_hosts_cannot_enter_their_shadow_trees() {
 }
 
 #[test]
-fn removing_a_host_clears_focus_hover_and_activation_inside_its_shadow_tree() {
+fn removing_a_host_clears_focus_and_activation_inside_its_shadow_tree() {
     let (mut dom, body) = page();
     let host = element(&mut dom, body, "div");
     let root = dom
@@ -120,7 +120,8 @@ fn removing_a_host_clears_focus_hover_and_activation_inside_its_shadow_tree() {
     assert_eq!(dom.focused(), Some(button));
     dom.remove(host);
     assert_eq!(dom.focused(), None);
-    assert_eq!(dom.hovered(), None);
+    // What held the host hovers instead.
+    assert_eq!(dom.hovered(), Some(body));
     assert_eq!(dom.active(), None);
 }
 

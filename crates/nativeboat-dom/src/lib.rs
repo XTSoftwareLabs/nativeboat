@@ -192,6 +192,9 @@ pub struct Dom {
     pub(crate) shown: Vec<NodeId>,
     pub(crate) focused: Option<NodeId>,
     pub(crate) hovered: Option<NodeId>,
+    /// Whether the hovered element holds the hover only because what was
+    /// under the pointer was removed from it.
+    pub(crate) hover_detached: bool,
     pub(crate) active: Option<NodeId>,
     /// The scrollbar parts under the pointer and pressed, by element and
     /// part, of scroll containers whose scrollbars the page paints.
@@ -280,6 +283,7 @@ impl Dom {
             shown: Vec::new(),
             focused: None,
             hovered: None,
+            hover_detached: false,
             active: None,
             scrollbar_parts: (None, None),
             focus_visible: false,
@@ -763,11 +767,19 @@ impl Dom {
         {
             self.focused = None;
         }
+        // The pointer still hovers what held the removed element, as in
+        // Blink: its ancestors keep `:hover` until the pointer is next hit
+        // tested, rather than all losing and regaining it.
         if self
             .hovered
             .is_some_and(|node| self.shadow_including_contains(child, node))
         {
-            self.hovered = None;
+            self.hovered = if self.is_element(parent) {
+                Some(parent)
+            } else {
+                self.shadow_host(parent)
+            };
+            self.hover_detached = true;
         }
         if self
             .active
@@ -1029,8 +1041,17 @@ impl Dom {
         self.hovered
     }
 
+    /// Whether the hovered element holds the hover only because what was
+    /// under the pointer was removed from it: the pointer is owed a hit
+    /// test and the boundary events it gives, even where it finds the
+    /// hovered element.
+    pub fn hover_detached(&self) -> bool {
+        self.hover_detached
+    }
+
     /// Sets the element under the pointer.
     pub fn set_hovered(&mut self, node: Option<NodeId>) {
+        self.hover_detached = false;
         if self.hovered != node {
             self.hovered = node;
             self.touch();
