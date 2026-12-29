@@ -301,7 +301,7 @@ $keys = @{
     up = 0x26; down = 0x28; left = 0x25; right = 0x27; home = 0x24; end = 0x23; pageup = 0x21; pagedown = 0x22
     ctrl = 0x11; control = 0x11; shift = 0x10; alt = 0x12; comma = 0xBC; period = 0xBE; backquote = 0xC0
     backslash = 0xDC; slash = 0xBF; minus = 0xBD; equals = 0xBB; semicolon = 0xBA; quote = 0xDE
-    bracketleft = 0xDB; bracketright = 0xDD
+    bracketleft = 0xDB; bracketright = 0xDD; apps = 0x5D; contextmenu = 0x5D
 }
 function Get-VirtualKey([string]$name) {
     $lower = $name.ToLowerInvariant()
