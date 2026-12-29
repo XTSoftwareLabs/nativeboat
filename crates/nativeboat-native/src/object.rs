@@ -1454,10 +1454,16 @@ impl Object {
     }
 
     /// The id of the realm a function was made in, or 0.
-    pub(crate) fn home(&self) -> u32 {
+    /// The code a call runs and the id of the realm a compiled function
+    /// was made in, 0 for other callables, read in one borrow.
+    pub(crate) fn code_and_home(&self) -> Option<(NativeCode, u32)> {
         match &self.data().kind {
-            Kind::Function { realm, .. } => *realm,
-            _ => 0,
+            Kind::Function { code, realm, .. } => Some((code.clone(), *realm)),
+            Kind::BoundFunction { code, .. } | Kind::BuiltinConstructor { code, .. } => {
+                Some((code.clone(), 0))
+            }
+            Kind::Proxy(proxy) => proxy.call.clone().map(|code| (code, 0)),
+            _ => None,
         }
     }
 

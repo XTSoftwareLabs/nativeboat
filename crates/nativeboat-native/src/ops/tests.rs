@@ -1201,6 +1201,51 @@ fn site_caches_remember_two_places() {
     assert_eq!(read(&mut realm, &below), "left");
 }
 
+/// Calls and calls written in source run every kind of callable: compiled
+/// and native functions, bound functions, built-in constructors and
+/// callable proxies; anything else is not a function.
+#[test]
+fn calls_run_every_kind_of_callable() {
+    let mut realm = Realm::new();
+    let global = Value::Object(realm.global.clone());
+    let named =
+        |realm: &mut Realm, base: &Value, name: &str| get(realm, base, &Key::name(name)).unwrap();
+    let echo = Value::Object(realm.function("echo", 1, false, |_, _, args| {
+        Ok(args.first().cloned().unwrap_or_default())
+    }));
+    let bind = named(&mut realm, &echo, "bind");
+    let bound = call(
+        &mut realm,
+        &bind,
+        echo.clone(),
+        &[Value::Undefined, Value::str("bound")],
+    )
+    .unwrap();
+    let number = named(&mut realm, &global, "Number");
+    let proxy_constructor = named(&mut realm, &global, "Proxy");
+    let handler = Value::Object(realm.object());
+    let proxy = construct(&mut realm, &proxy_constructor, &[echo.clone(), handler]).unwrap();
+    for (callee, argument, expected) in [
+        (&echo, Value::str("plain"), "plain"),
+        (&bound, Value::Undefined, "bound"),
+        (&number, Value::str("2"), "2"),
+        (&proxy, Value::str("proxied"), "proxied"),
+    ] {
+        let args = [argument];
+        let value = call(&mut realm, callee, Value::Undefined, &args).unwrap();
+        assert_eq!(text(&mut realm, &value), expected);
+        let value = call_site(&mut realm, callee, Value::Undefined, &args, "f").unwrap();
+        assert_eq!(text(&mut realm, &value), expected);
+    }
+    let error = call(&mut realm, &Value::Number(1.0), Value::Undefined, &[]).unwrap_err();
+    assert_eq!(
+        thrown(&mut realm, error),
+        "TypeError: value is not a function"
+    );
+    let error = call_site(&mut realm, &Value::Null, Value::Undefined, &[], "g").unwrap_err();
+    assert_eq!(thrown(&mut realm, error), "TypeError: g is not a function");
+}
+
 /// One-argument calls of the built-in `charCodeAt` on a string with a
 /// Number, and of Map and Set lookups on their own kinds, are answered in
 /// place; any other method, receiver or arguments are left to the call.

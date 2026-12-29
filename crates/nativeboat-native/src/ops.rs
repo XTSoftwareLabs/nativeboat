@@ -1309,14 +1309,11 @@ pub fn in_operator(realm: &mut Realm, key: &Value, target: &Value) -> Result<boo
 
 /// Calls a function value.
 pub fn call(realm: &mut Realm, function: &Value, this: Value, args: &[Value]) -> Completion {
-    let code = function.as_object().and_then(Object::code);
-    let Some((code, _)) = code else {
+    let code = function.as_object().and_then(Object::code_and_home);
+    let Some((code, home)) = code else {
         return Err(realm.throw(ErrorKind::Type, "value is not a function"));
     };
-    if let Some(home) = function
-        .as_object()
-        .and_then(|object| realm.home_of(object))
-    {
+    if let Some(home) = realm.home_of(home) {
         // SAFETY: a realm that keeps its functions home stays where it is
         // until it drops, which removes it, and runs on this thread.
         return unsafe { &mut *home }.enter(&code, this, args);
@@ -1333,14 +1330,11 @@ pub fn call_site(
     args: &[Value],
     site: &str,
 ) -> Completion {
-    let code = function.as_object().and_then(Object::code);
-    let Some((code, _)) = code else {
+    let code = function.as_object().and_then(Object::code_and_home);
+    let Some((code, home)) = code else {
         return Err(realm.throw(ErrorKind::Type, &format!("{site} is not a function")));
     };
-    if let Some(home) = function
-        .as_object()
-        .and_then(|object| realm.home_of(object))
-    {
+    if let Some(home) = realm.home_of(home) {
         // SAFETY: as in `call`.
         return unsafe { &mut *home }.enter(&code, this, args);
     }
