@@ -64,6 +64,9 @@ jobs:
           VSCODE_SETTINGS: ${{ inputs.settings }}
           STEPS: ${{ inputs.steps }}
         run: |
+          # Runners differ in processor, which CPU times depend on.
+          $processor = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+          Write-Host "runner processor: $processor, $([Environment]::ProcessorCount) logical"
           # Stack samples of a process (the main one by default), while VS
           # Code runs.
           $sampler = $null
