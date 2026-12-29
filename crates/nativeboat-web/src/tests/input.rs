@@ -856,6 +856,59 @@ fn page_lifecycle_and_frames() {
     );
 }
 
+/// Clicks are pointer events, as in Chromium: the mouse's from its pointer,
+/// a script's from none. The context menu key opens the focused element's
+/// menu as it is let go, Shift+F10 as it is pressed, at the selection's
+/// caret or the element's middle.
+#[test]
+fn clicks_and_the_context_menu_key_fire_pointer_events() {
+    let mut page =
+        fixture("<button id=b>Button</button><div id=edit contenteditable>hello world</div>");
+    let button = node(&mut page, "#b");
+    let edit = node(&mut page, "#edit");
+    let host = page.host.host_object();
+    page.host
+        .context()
+        .global_object()
+        .set(js_string!("hostObject"), host, false, page.host.context())
+        .unwrap();
+    page.check(&format!(
+        r#"
+        const log = []; const menus = []; hostObject.contextMenu = (params) => menus.push(params);
+        for (const type of ['click', 'auxclick', 'contextmenu']) {{
+          document.addEventListener(type, (event) => log.push([type, event.target.id, event.constructor.name, event.pointerId, event.pointerType, event.isPrimary, event.detail, event.button, event.buttons]));
+        }}
+        let at; document.addEventListener('contextmenu', (event) => {{ at = [event.clientX, event.clientY]; }});
+        let pressed; document.addEventListener('pointerdown', (event) => {{ pressed = [event.pointerId, event.pointerType, event.isPrimary, event.pressure]; }});
+        web.pointer('down', {button}, {{ button: 0, buttons: 1 }}); eq(pressed, [1, 'mouse', true, 0.5], 'a press');
+        web.pointer('up', {button}, {{ button: 0 }});
+        web.pointer('click', {button}, {{ button: 0, detail: 1 }}); web.pointer('click', {button}, {{ button: 1 }}); ids('#b').click();
+        eq(log, [['click', 'b', 'PointerEvent', 1, 'mouse', false, 1, 0, 0], ['auxclick', 'b', 'PointerEvent', 1, 'mouse', false, 1, 1, 0], ['click', 'b', 'PointerEvent', -1, '', false, 0, 0, 0]], 'clicks');
+        log.length = 0; ids('#b').addEventListener('contextmenu', (event) => event.preventDefault(), {{ once: true }});
+        web.pointer('click', {button}, {{ button: 2 }});
+        eq(log.splice(0), [['contextmenu', 'b', 'PointerEvent', 1, 'mouse', false, 0, 2, 0]], 'a context click'); eq(menus.length, 0, 'cancelled');
+        web.focus({button}); getSelection().removeAllRanges();
+        eq(web.key(true, {{ key: 'ContextMenu' }}), false, 'the press'); eq(log.length, 0, 'nothing on the press');
+        eq(web.key(false, {{ key: 'ContextMenu' }}), true, 'the release');
+        const box = ids('#b').getBoundingClientRect();
+        eq(log.splice(0), [['contextmenu', 'b', 'PointerEvent', 1, 'mouse', false, 0, -1, 0]], 'from the keyboard');
+        eq(at, [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)], 'at the middle of the button');
+        eq(menus.pop().menuSourceType, 'keyboard', 'the keyboard menu');
+        web.key(true, {{ key: 'ContextMenu', ctrlKey: true }}); web.key(false, {{ key: 'ContextMenu', ctrlKey: true }}); eq(log.length, 0, 'not with a modifier');
+        ids('#b').addEventListener('keyup', (event) => event.preventDefault(), {{ once: true }});
+        web.key(true, {{ key: 'ContextMenu' }}); eq(web.key(false, {{ key: 'ContextMenu' }}), true, 'a cancelled release'); eq(log.length, 0, 'not after a cancelled release');
+        web.focus({edit}); const text = ids('#edit').firstChild;
+        const range = document.createRange(); range.setStart(text, 2); range.setEnd(text, 5);
+        getSelection().removeAllRanges(); getSelection().addRange(range);
+        const caret = document.createRange(); caret.setStart(text, 2); const [rect] = caret.getClientRects();
+        web.key(true, {{ key: 'F10' }}); eq(log.length, 0, 'F10 alone');
+        eq(web.key(true, {{ key: 'F10', shiftKey: true }}), true, 'Shift+F10'); eq(log.splice(0).map((entry) => entry[1]), ['edit'], 'the editing host');
+        eq(at, [Math.round(rect.x), Math.round(rect.y + rect.height / 2)], 'at the selection start');
+        delete hostObject.contextMenu;
+        "#
+    ));
+}
+
 #[test]
 fn uncancelled_context_clicks_describe_their_target_to_the_application() {
     let mut page = fixture(

@@ -78,7 +78,8 @@ fn listeners_options_and_cancellation() {
         eq([pressed.offsetX, pressed.pageY], offsets.slice(0, 1).concat([6]), 'offsets after dispatch');
         assert(mouse.getModifierState('Control') && !mouse.getModifierState('Shift') && !mouse.getModifierState('Fn'), 'modifiers');
         const key = new KeyboardEvent('keydown', { key: 'a', shiftKey: true }); assert(key.getModifierState('Shift') && key.key === 'a', 'keyboard');
-        assert(new PointerEvent('pointerdown').isPrimary && new WheelEvent('wheel', { deltaY: 3 }).deltaY === 3, 'pointer wheel');
+        const own = new PointerEvent('pointerdown'); eq([own.pointerId, own.pointerType, own.isPrimary, own.width, own.pressure], [0, '', false, 1, 0], 'a page pointer event');
+        assert(new WheelEvent('wheel', { deltaY: 3 }).deltaY === 3, 'wheel');
         eq([new FocusEvent('f').relatedTarget, new InputEvent('i', { data: 'x' }).data, new ErrorEvent('e', { message: 'm' }).message], [null, 'x', 'm'], 'other events');
         for (const constructor of [CompositionEvent, PromiseRejectionEvent, SubmitEvent, ProgressEvent, MessageEvent, StorageEvent, PopStateEvent, HashChangeEvent, AnimationEvent, TransitionEvent, DragEvent, ClipboardEvent, UIEvent]) {
           assert(new constructor('t') instanceof Event, constructor.name);
