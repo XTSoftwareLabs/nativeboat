@@ -1201,6 +1201,73 @@ fn site_caches_remember_two_places() {
     assert_eq!(read(&mut realm, &below), "left");
 }
 
+/// Reads found where their site remembers, on the object or its prototype,
+/// are read in place; whatever the remembered place cannot vouch for takes
+/// the cached walk.
+#[test]
+fn reads_near_their_remembered_place_are_read_in_place() {
+    use crate::string::LookupCache;
+    static SITE: LookupCache = LookupCache::new();
+    static KEYED: LookupCache = LookupCache::new();
+    static LONE: LookupCache = LookupCache::new();
+    let mut realm = Realm::new();
+    // A prototype's getter sees the object read, and a property with only
+    // a setter reads undefined, each time.
+    let getter = realm.function("get", 0, false, |realm, this, _| {
+        get(realm, &this, &Key::name("own"))
+    });
+    let setter = realm.function("set", 1, false, |_, _, _| Ok(Value::Undefined));
+    let parent = realm.object();
+    for (name, read, write) in [("value", Some(getter), None), ("sink", None, Some(setter))] {
+        parent.define(
+            Key::name(name),
+            Property {
+                slot: Slot::Accessor {
+                    get: read,
+                    set: write,
+                },
+                enumerable: true,
+                configurable: true,
+            },
+        );
+    }
+    let child = Object::new(Some(parent.clone()), Kind::Ordinary);
+    child.define(Key::name("own"), Property::data(Value::str("mine")));
+    let base = Value::Object(child);
+    for _ in 0..2 {
+        let value = get_at(&mut realm, &base, &Key::name("value"), &SITE).unwrap();
+        assert_eq!(text(&mut realm, &value), "mine");
+        let sink = get_at(&mut realm, &base, &Key::name("sink"), &SITE).unwrap();
+        assert!(matches!(sink, Value::Undefined));
+    }
+    // An array's own properties besides its length are stored ones, so an
+    // object made from one reads them through it; its length, remembered
+    // at the same keyed site, is the array's own answer.
+    let array = realm.array(vec![Value::Number(1.0)]);
+    array.define(
+        Key::name("label"),
+        Property::data(Value::str("on the array")),
+    );
+    let made = Value::Object(Object::new(Some(array), Kind::Ordinary));
+    for _ in 0..2 {
+        let label = get_at(&mut realm, &made, &Key::name("label"), &KEYED).unwrap();
+        assert_eq!(text(&mut realm, &label), "on the array");
+    }
+    let length = get_at(&mut realm, &made, &Key::name("length"), &KEYED).unwrap();
+    assert!(strict_equals(&length, &Value::Number(1.0)));
+    // An object without a prototype lacks what it does not hold, and an
+    // index it lacks is read in full.
+    let lone = Object::new(None, Kind::Ordinary);
+    lone.define(Key::name("held"), Property::data(Value::str("held")));
+    let lone = Value::Object(lone);
+    for name in ["held", "missing", "missing"] {
+        let value = get_at(&mut realm, &lone, &Key::name(name), &LONE).unwrap();
+        assert_eq!(matches!(value, Value::Undefined), name == "missing");
+    }
+    let index = get_at(&mut realm, &lone, &Key::Index(3), &LONE).unwrap();
+    assert!(matches!(index, Value::Undefined));
+}
+
 #[test]
 fn keyed_reads_cache_string_keys_only() {
     use crate::string::LookupCache;

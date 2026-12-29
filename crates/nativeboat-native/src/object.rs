@@ -137,6 +137,42 @@ pub(crate) enum Cached {
 /// The longest prototype chain the cached lookup walks.
 const CACHED_DEPTH: usize = 8;
 
+/// What [`Object::cached_near`] found where a read's cache remembers.
+pub(crate) enum Near {
+    /// A data property's value.
+    Value(Value),
+    /// An accessor property's getter.
+    Getter(Object),
+    /// Nothing there it can be sure of: the general lookup decides.
+    Unsure,
+}
+
+/// Whether an object's own property of a string key is its stored one:
+/// arrays and string wrappers own their length themselves, and proxies,
+/// environments and typed arrays answer string keys their own ways.
+fn plain_for(data: &ObjectData, key: &Key) -> bool {
+    !data.has_mapped_arguments()
+        && match &data.kind {
+            Kind::Proxy(_) | Kind::Environment | Kind::TypedArray(_) => false,
+            Kind::Array(_) | Kind::Primitive(Wrapped::String(_)) => !is_length(key),
+            _ => true,
+        }
+}
+
+/// The stored property at `slot` of `data` when its key there is `key`.
+fn near_at(data: &ObjectData, slot: usize, key: &Key) -> Option<Near> {
+    let properties = &data.properties;
+    let entry = properties.shape.as_ref()?.keys.get(slot)?;
+    if entry.key.as_ref() != Some(key) {
+        return None;
+    }
+    Some(match properties.slots.get(slot)? {
+        Stored::Data(value) => Near::Value(value.clone()),
+        Stored::Accessor(Some(getter), _) => Near::Getter(getter.clone()),
+        Stored::Accessor(None, _) => Near::Value(Value::Undefined),
+    })
+}
+
 /// What [`Object::lookup_own`] found.
 pub(crate) enum OwnLookup {
     /// The own property.
@@ -1477,6 +1513,52 @@ impl Object {
     /// key and the objects before it lack the key, else looked up and
     /// remembered. Objects with exotic properties leave it to the general
     /// lookup.
+    /// A string key's property where `cache` remembers it, on this object
+    /// or its prototype, read in place: what most reads find, without
+    /// [`Object::cached_property`]'s walk. Its prototype's is only taken
+    /// where this object's shape shows it lacks the key.
+    pub(crate) fn cached_near(&self, key: &Key, cache: &crate::string::LookupCache) -> Near {
+        let places = cache.get();
+        let data = self.data();
+        if !plain_for(&data, key) {
+            return Near::Unsure;
+        }
+        for (holder, slot) in places {
+            if holder == 0
+                && let Some(near) = near_at(&data, slot, key)
+            {
+                return near;
+            }
+        }
+        let Some(prototype) = &data.prototype else {
+            return Near::Unsure;
+        };
+        let address = Rc::as_ptr(&prototype.0) as usize;
+        if !places.iter().any(|(holder, _)| *holder == address) {
+            return Near::Unsure;
+        }
+        let lacks = data
+            .properties
+            .shape
+            .as_ref()
+            .is_none_or(|shape| shape.bloom & bloom_bit(key_fingerprint(key)) == 0);
+        if !lacks {
+            return Near::Unsure;
+        }
+        let held = prototype.data();
+        if !plain_for(&held, key) {
+            return Near::Unsure;
+        }
+        for (holder, slot) in places {
+            if holder == address
+                && let Some(near) = near_at(&held, slot, key)
+            {
+                return near;
+            }
+        }
+        Near::Unsure
+    }
+
     pub(crate) fn cached_property(&self, key: &Key, cache: &crate::string::LookupCache) -> Cached {
         let ordinary = |data: &ObjectData| {
             !data.has_mapped_arguments()

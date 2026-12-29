@@ -682,12 +682,28 @@ pub fn get_at(
     key: &Key,
     cache: &crate::string::LookupCache,
 ) -> Completion {
-    // An array's or typed array's elements are read directly.
-    if let Value::Object(object) = base
-        && let Key::Index(index) = key
-        && let Some(value) = object.fast_element(*index)
-    {
-        return Ok(value);
+    // An array's or typed array's elements are read directly, and a
+    // property where the cache remembers it on the object or its
+    // prototype in place.
+    let near = match (base, key) {
+        (Value::Object(object), Key::Index(index)) => {
+            if let Some(value) = object.fast_element(*index) {
+                return Ok(value);
+            }
+            None
+        }
+        (Value::Object(object), Key::String(_)) => Some(object.cached_near(key, cache)),
+        (Value::String(_), Key::String(_)) if !crate::object::is_length(key) => {
+            Some(realm.string_prototype.cached_near(key, cache))
+        }
+        _ => None,
+    };
+    match near {
+        Some(crate::object::Near::Value(value)) => return Ok(value),
+        Some(crate::object::Near::Getter(getter)) => {
+            return call(realm, &Value::Object(getter), base.clone(), &[]);
+        }
+        Some(crate::object::Near::Unsure) | None => {}
     }
     // Objects read where the cache remembers the property, and primitives
     // other than a string's length on their prototype: a string's other
