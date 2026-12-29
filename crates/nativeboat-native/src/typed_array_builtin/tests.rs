@@ -170,6 +170,37 @@ fn integer_indexed_properties() {
 /// bounds and its other numeric keys read undefined whatever its prototypes
 /// hold, an array's hole reads through to them, and lengths read the same
 /// through a read's cache as without it.
+/// Element writes go to the elements: a dense element is replaced and a
+/// typed array of Numbers stores a Number, nothing outside its bounds. The
+/// rest takes the general write: indexes past an array's elements, values
+/// a typed array converts, BigInt arrays and other objects.
+#[test]
+fn element_writes_go_to_the_elements() {
+    let mut realm = Realm::new();
+    let number = |realm: &mut Realm, base: &Value, key: Key| match ops::get(realm, base, &key) {
+        Ok(Value::Number(read)) => read,
+        _ => f64::NAN,
+    };
+    let dense = array(&realm, &[1.0, 2.0]);
+    ops::set(&mut realm, &dense, &Key::Index(1), n(5.0)).unwrap();
+    assert_eq!(number(&mut realm, &dense, Key::Index(1)), 5.0);
+    ops::set(&mut realm, &dense, &Key::Index(2), n(6.0)).unwrap();
+    assert_eq!(number(&mut realm, &dense, Key::name("length")), 3.0);
+    let made = typed(&mut realm, "Int32Array", &[4.0, -5.0]);
+    let cache = crate::string::LookupCache::new();
+    ops::set_at(&mut realm, &made, &Key::Index(0), n(7.9), &cache).unwrap();
+    ops::set(&mut realm, &made, &Key::Index(9), n(1.0)).unwrap();
+    ops::set(&mut realm, &made, &Key::Index(1), s("12")).unwrap();
+    assert_eq!(number(&mut realm, &made, Key::Index(0)), 7.0);
+    assert_eq!(number(&mut realm, &made, Key::Index(1)), 12.0);
+    assert_eq!(number(&mut realm, &made, Key::name("length")), 2.0);
+    let big = new(&mut realm, "BigInt64Array", &[n(2.0)]).unwrap();
+    assert!(ops::set(&mut realm, &big, &Key::Index(0), n(1.0)).is_err());
+    let plain = Value::Object(realm.object());
+    ops::set(&mut realm, &plain, &Key::Index(0), n(8.0)).unwrap();
+    assert_eq!(number(&mut realm, &plain, Key::Index(0)), 8.0);
+}
+
 #[test]
 fn element_reads_answer_from_the_elements() {
     let mut realm = Realm::new();

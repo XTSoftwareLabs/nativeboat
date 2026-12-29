@@ -838,6 +838,16 @@ fn put(
     strict: bool,
     cache: Option<&crate::string::LookupCache>,
 ) -> Result<(), Thrown> {
+    // Element writes go straight to arrays' and typed arrays' elements.
+    let value = match (base, key) {
+        (Value::Object(object), Key::Index(index)) => {
+            match object.set_fast_element(*index, value) {
+                Ok(()) => return Ok(()),
+                Err(value) => value,
+            }
+        }
+        _ => value,
+    };
     // Most assignments replace an own data property's value.
     let value = match base {
         Value::Object(object) => match object.overwrite_data(key, value, cache) {
