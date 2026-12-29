@@ -166,6 +166,83 @@ fn integer_indexed_properties() {
     assert_eq!(debug, "Uint8Array(2)");
 }
 
+/// Element reads answer from the elements: a typed array's index outside its
+/// bounds and its other numeric keys read undefined whatever its prototypes
+/// hold, an array's hole reads through to them, and lengths read the same
+/// through a read's cache as without it.
+#[test]
+fn element_reads_answer_from_the_elements() {
+    let mut realm = Realm::new();
+    let object_prototype = Value::Object(realm.object_prototype.clone());
+    ops::set(
+        &mut realm,
+        &object_prototype,
+        &Key::Index(7),
+        s("inherited"),
+    )
+    .unwrap();
+    ops::set(
+        &mut realm,
+        &object_prototype,
+        &Key::name("1.5"),
+        s("inherited"),
+    )
+    .unwrap();
+    let made = typed(&mut realm, "Int32Array", &[4.0, -5.0]);
+    let cache = crate::string::LookupCache::new();
+    assert!(
+        matches!(ops::get(&mut realm, &made, &Key::Index(1)), Ok(Value::Number(read)) if read == -5.0)
+    );
+    assert!(
+        matches!(ops::get_at(&mut realm, &made, &Key::Index(0), &cache), Ok(Value::Number(read)) if read == 4.0)
+    );
+    assert!(matches!(
+        ops::get(&mut realm, &made, &Key::Index(7)),
+        Ok(Value::Undefined)
+    ));
+    assert!(matches!(
+        ops::get_at(&mut realm, &made, &Key::name("1.5"), &cache),
+        Ok(Value::Undefined)
+    ));
+    for key in ["Infinity", "NaN", "-Infinity", "Ix", ""] {
+        let read = ops::get_at(
+            &mut realm,
+            &made,
+            &Key::name(key),
+            &crate::string::LookupCache::new(),
+        );
+        assert!(matches!(read, Ok(Value::Undefined)), "{key}");
+    }
+    for _ in 0..2 {
+        assert!(
+            matches!(ops::get_at(&mut realm, &made, &Key::name("length"), &cache), Ok(Value::Number(read)) if read == 2.0)
+        );
+    }
+    let holey = array(&realm, &[1.0]);
+    ops::set(&mut realm, &holey, &Key::Index(2), n(3.0)).unwrap();
+    assert!(
+        matches!(ops::get(&mut realm, &holey, &Key::Index(0)), Ok(Value::Number(read)) if read == 1.0)
+    );
+    let read = ops::get(&mut realm, &holey, &Key::Index(1));
+    assert_eq!(text(&mut realm, read), "undefined");
+    let array_prototype = Value::Object(realm.array_prototype.clone());
+    ops::set(&mut realm, &array_prototype, &Key::Index(1), s("hole")).unwrap();
+    let read = ops::get(&mut realm, &holey, &Key::Index(1));
+    assert_eq!(text(&mut realm, read), "hole");
+    let lengths = crate::string::LookupCache::new();
+    for _ in 0..2 {
+        assert!(
+            matches!(ops::get_at(&mut realm, &holey, &Key::name("length"), &lengths), Ok(Value::Number(read)) if read == 3.0)
+        );
+    }
+    let inherits = realm.object();
+    assert!(inherits.set_prototype(Some(holey.as_object().unwrap().clone())));
+    let inherits = Value::Object(inherits);
+    assert!(
+        matches!(ops::get_at(&mut realm, &inherits, &Key::name("length"), &lengths), Ok(Value::Number(read)) if read == 3.0)
+    );
+}
+
 #[test]
 fn construction_from_lengths_buffers_and_sources() {
     let mut realm = Realm::new();

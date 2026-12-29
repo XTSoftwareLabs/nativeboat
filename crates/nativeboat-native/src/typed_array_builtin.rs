@@ -211,6 +211,16 @@ pub fn numeric_key(key: &Key) -> Option<f64> {
     match key {
         Key::Index(index) => Some(f64::from(*index)),
         Key::String(text) => {
+            // A canonical numeric string starts with a digit, a sign,
+            // `Infinity` or `NaN`; names such as `length` are not parsed.
+            let first = *text.units().first()?;
+            if !(first == u16::from(b'-')
+                || first == u16::from(b'I')
+                || first == u16::from(b'N')
+                || (u16::from(b'0')..=u16::from(b'9')).contains(&first))
+            {
+                return None;
+            }
             if text.units() == [u16::from(b'-'), u16::from(b'0')] {
                 return Some(-0.0);
             }

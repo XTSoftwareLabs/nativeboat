@@ -1481,7 +1481,10 @@ impl Object {
         let ordinary = |data: &ObjectData| {
             !data.has_mapped_arguments()
                 && match &data.kind {
-                    Kind::Proxy(_) | Kind::Environment | Kind::TypedArray(_) => false,
+                    Kind::Proxy(_) | Kind::Environment => false,
+                    // A typed array's numeric keys are its elements; its
+                    // other properties are ordinary.
+                    Kind::TypedArray(_) => crate::typed_array_builtin::numeric_key(key).is_none(),
                     // A string wrapper's own length and indices are its
                     // string's; its other properties, as every other
                     // wrapper's, are ordinary.
@@ -1507,6 +1510,12 @@ impl Object {
         for depth in 0..CACHED_DEPTH {
             let next = {
                 let data = current.data();
+                // An array owns its length.
+                if let Kind::Array(array) = &data.kind
+                    && is_length(key)
+                {
+                    return Cached::Found(fixed_length(array.length, array.length_writable));
+                }
                 if !ordinary(&data) {
                     return Cached::Unknown;
                 }
@@ -1531,6 +1540,19 @@ impl Object {
             }
         }
         Cached::Unknown
+    }
+
+    /// The element at an index of an array that stores it densely, or of a
+    /// typed array, read without the general lookup: a dense element is a
+    /// plain data property, and a typed array's index outside its bounds
+    /// reads undefined without consulting its prototypes. `None` leaves the
+    /// read to the general lookup.
+    pub(crate) fn fast_element(&self, index: u32) -> Option<Value> {
+        match &self.data().kind {
+            Kind::Array(array) => array.dense(index).cloned(),
+            Kind::TypedArray(view) => Some(view.get(f64::from(index)).unwrap_or(Value::Undefined)),
+            _ => None,
+        }
     }
 
     pub(crate) fn lookup_own(&self, key: &Key) -> OwnLookup {

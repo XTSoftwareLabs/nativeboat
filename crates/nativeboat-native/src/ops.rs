@@ -637,6 +637,13 @@ fn find_through(start: &Object, key: &Key) -> Found {
                 if let Some(property) = current.own_property(key) {
                     return Err(Found::Property(property));
                 }
+                // A typed array owns every numeric key: one it holds no
+                // element for reads undefined, not its prototypes'.
+                if matches!(current.data().kind, Kind::TypedArray(_))
+                    && crate::typed_array_builtin::numeric_key(key).is_some()
+                {
+                    return Err(Found::Missing);
+                }
                 Ok(current.data().prototype.clone())
             }
         }
@@ -675,6 +682,13 @@ pub fn get_at(
     key: &Key,
     cache: &crate::string::LookupCache,
 ) -> Completion {
+    // An array's or typed array's elements are read directly.
+    if let Value::Object(object) = base
+        && let Key::Index(index) = key
+        && let Some(value) = object.fast_element(*index)
+    {
+        return Ok(value);
+    }
     // Objects read where the cache remembers the property, and primitives
     // other than a string's length on their prototype: a string's other
     // own properties are its indices, and other primitives have none.
@@ -713,8 +727,14 @@ pub fn get_named(realm: &mut Realm, base: &Value, name: &'static str) -> Complet
 
 /// `GetValue` of a property reference: `base[key]`.
 pub fn get(realm: &mut Realm, base: &Value, key: &Key) -> Completion {
-    // Objects, the common base, are read in place.
+    // Objects, the common base, are read in place, an array's or typed
+    // array's elements directly.
     if let Value::Object(object) = base {
+        if let Key::Index(index) = key
+            && let Some(value) = object.fast_element(*index)
+        {
+            return Ok(value);
+        }
         return get_with_receiver(realm, object, key, base);
     }
     if let Value::String(text) = base {
