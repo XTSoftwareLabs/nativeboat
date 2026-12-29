@@ -186,10 +186,11 @@ fn generic_array_iterators_normalize_receivers_lengths_and_getter_progress() {
     );
 }
 
-/// Compiled `charCodeAt` calls answer as the method they find: the built-in
-/// one on strings in place, a replacement or a receiver's own by calling it.
+/// Compiled `charCodeAt`, `get` and `has` calls answer as the method they
+/// find: the built-in ones on their own receivers in place, a replacement,
+/// another receiver's or an object's own by calling it.
 #[test]
-fn char_code_at_calls_answer_as_the_method_they_find() {
+fn built_in_calls_answer_as_the_method_they_find() {
     let output = result(
         r#"
         const text = 'ab';
@@ -201,10 +202,19 @@ fn char_code_at_calls_answer_as_the_method_they_find() {
         out.push(text.charCodeAt(1));
         String.prototype.charCodeAt = original;
         out.push(text.charCodeAt(0));
+        const map = new Map([[1, 'one']]);
+        const set = new Set([2]);
+        out.push(map.get(1), map.get(2), map.has(1), set.has(2), set.has(1), map.get(...[1]));
+        set.get = Map.prototype.get;
+        try { set.get(2); } catch (error) { out.push(error.constructor.name); }
+        out.push({ get: (key) => `own ${key}`, has: () => 'has' }.get(4), { has: () => 'has' }.has(5));
         export const result = out.join('|');
     "#,
     );
-    assert_eq!(output, "98|NaN|97|98|97|97|98|own 3|replaced ab1|97");
+    assert_eq!(
+        output,
+        "98|NaN|97|98|97|97|98|own 3|replaced ab1|97|one||true|true|false|one|TypeError|own 4|has"
+    );
 }
 
 #[test]

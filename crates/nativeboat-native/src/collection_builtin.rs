@@ -476,7 +476,29 @@ fn tag(target: &Object, realm: &Realm, text: &str) {
     );
 }
 
-pub(crate) fn install(realm: &Realm) {
+/// `Map.prototype.get` or `has`, or `Set.prototype.has`, as `set` and
+/// `has` say, of a collection of the method's own kind: its answer without
+/// a call. `None` for other receivers, which the call refuses.
+pub(crate) fn lookup(this: &Value, key: &Value, set: bool, has: bool) -> Option<Value> {
+    let Value::Object(object) = this else {
+        return None;
+    };
+    let object = object.data();
+    let Kind::Collection(collection) = &object.kind else {
+        return None;
+    };
+    if collection.set != set {
+        return None;
+    }
+    let data = collection.data.borrow();
+    Some(if has {
+        Value::Boolean(data.positions.get(&NativeKey(key.clone())).is_some())
+    } else {
+        data.get(key).unwrap_or_default()
+    })
+}
+
+pub(crate) fn install(realm: &mut Realm) {
     for set in [false, true] {
         let prototype = Object::new(Some(realm.object_prototype.clone()), Kind::Ordinary);
         let fallback = prototype.clone();
@@ -513,8 +535,10 @@ pub(crate) fn install(realm: &Realm) {
             if set { 1 } else { 2 },
             move |realm, this, args| insert(realm, this, args, set),
         );
+        // Compiled calls of the original `get` and `has` answer without
+        // calling them.
         if !set {
-            realm.method(&prototype, "get", 1, |realm, this, args| {
+            let get = realm.function("get", 1, false, |realm, this, args| {
                 let collection = receiver(realm, &this, false)?;
                 Ok(collection
                     .data
@@ -522,8 +546,13 @@ pub(crate) fn install(realm: &Realm) {
                     .get(&arg(args, 0))
                     .unwrap_or_default())
             });
+            prototype.define(
+                Key::name("get"),
+                Property::hidden(Value::Object(get.clone())),
+            );
+            realm.map_get = Some(get);
         }
-        realm.method(&prototype, "has", 1, move |realm, this, args| {
+        let has = realm.function("has", 1, false, move |realm, this, args| {
             let collection = receiver(realm, &this, set)?;
             Ok(Value::Boolean(
                 collection
@@ -534,6 +563,15 @@ pub(crate) fn install(realm: &Realm) {
                     .is_some(),
             ))
         });
+        prototype.define(
+            Key::name("has"),
+            Property::hidden(Value::Object(has.clone())),
+        );
+        *if set {
+            &mut realm.set_has
+        } else {
+            &mut realm.map_has
+        } = Some(has);
         realm.method(&prototype, "delete", 1, move |realm, this, args| {
             let collection = receiver(realm, &this, set)?;
             let removed = collection.data.borrow_mut().delete(&arg(args, 0));

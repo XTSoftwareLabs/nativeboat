@@ -1360,23 +1360,41 @@ pub fn call_site(
     realm.enter(&code, this, args)
 }
 
-/// `text.charCodeAt(position)` where the method found is the built-in one,
-/// on a string with a Number: the unit at the position, or NaN outside the
-/// string, without a call. `None` leaves every other call to the call.
-pub fn char_code_at_call(
+/// A one-argument call of a built-in method answered without a call, where
+/// the method found is the realm's original: `charCodeAt` on a string with
+/// a Number, and `get` and `has` on a Map and `has` on a Set. `None` leaves
+/// every other call, and those receivers' errors, to the call.
+pub fn builtin_call(
     realm: &Realm,
     function: &Value,
     this: &Value,
     args: &[Value],
 ) -> Option<Value> {
-    let (Value::String(text), Value::Object(function), [Value::Number(position)]) =
-        (this, function, args)
-    else {
+    let (Value::Object(function), [argument]) = (function, args) else {
         return None;
     };
-    if realm.char_code_at.as_ref() != Some(function) {
-        return None;
+    let is = |intrinsic: &Option<Object>| intrinsic.as_ref() == Some(function);
+    if is(&realm.char_code_at) {
+        return char_code_at(this, argument);
     }
+    let (set, has) = if is(&realm.map_get) {
+        (false, false)
+    } else if is(&realm.map_has) {
+        (false, true)
+    } else if is(&realm.set_has) {
+        (true, true)
+    } else {
+        return None;
+    };
+    crate::collection_builtin::lookup(this, argument, set, has)
+}
+
+/// `text.charCodeAt(position)` with a Number: the unit at the position, or
+/// NaN outside the string.
+fn char_code_at(this: &Value, position: &Value) -> Option<Value> {
+    let (Value::String(text), Value::Number(position)) = (this, position) else {
+        return None;
+    };
     // ToIntegerOrInfinity: NaN is 0, others truncate toward zero.
     let position = if position.is_nan() {
         0.0
