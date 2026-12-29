@@ -1381,7 +1381,7 @@ pub fn char_code_at_call(
     let position = if position.is_nan() {
         0.0
     } else {
-        position.trunc()
+        crate::float::trunc(*position)
     };
     let inside = position >= 0.0 && position < text.len() as f64;
     Some(Value::Number(if inside {
