@@ -457,6 +457,71 @@ fn geometry_focus_and_observers() {
     assert!(calls.iter().any(|call| call == "focus None"));
 }
 
+/// Idle callbacks run in idle periods, as in Chromium: after the frame a
+/// page waits for has rendered, else soon. VS Code's terminal defers a
+/// resize to idle time while hidden, and its overview ruler, which reads
+/// the size in an animation frame, then keeps the old height.
+#[test]
+fn idle_callbacks_wait_for_the_frame_a_page_waits_for() {
+    let mut page = fixture("<p>x</p>");
+    page.check(
+        r#"
+        globalThis.order = [];
+        requestAnimationFrame(() => order.push('frame'));
+        requestIdleCallback((deadline) => order.push(['idle', deadline.didTimeout, deadline.timeRemaining() > 0 && deadline.timeRemaining() <= 16]));
+        const dropped = requestIdleCallback(() => order.push('dropped'));
+        cancelIdleCallback(dropped); cancelIdleCallback(dropped);
+        throws(() => requestIdleCallback(1), 'TypeError', 'bad callback');
+        "#,
+    );
+    page.settle();
+    page.check(
+        r#"
+        eq(order, [], 'idle waits for the frame');
+        web.frame(); eq(order, ['frame'], 'the frame first');
+        "#,
+    );
+    page.settle();
+    page.check(
+        r#"
+        eq(order, ['frame', ['idle', false, false]], 'then the idle period, with no frame due');
+        order.length = 0;
+        // With no frame due, a period starts soon, and callbacks posted
+        // during one run in the next.
+        requestIdleCallback(() => { order.push('first'); requestIdleCallback(() => order.push('next')); });
+        "#,
+    );
+    page.settle();
+    page.check(
+        r#"
+        eq(order, ['first', 'next'], 'chained periods');
+        order.length = 0;
+        // A timeout runs a callback while a frame keeps it waiting.
+        requestAnimationFrame(() => order.push('frame'));
+        requestIdleCallback((deadline) => order.push(['late', deadline.didTimeout, deadline.timeRemaining()]), { timeout: 1 });
+        "#,
+    );
+    page.settle();
+    page.check(
+        r#"
+        eq(order, [['late', true, 0]], 'timed out');
+        web.frame();
+        "#,
+    );
+    page.settle();
+    page.check(
+        r#"
+        // A cancelled frame lets the period start.
+        order.length = 0;
+        const frame = requestAnimationFrame(() => order.push('cancelled frame'));
+        requestIdleCallback(() => order.push('idle'));
+        cancelAnimationFrame(frame);
+        "#,
+    );
+    page.settle();
+    page.check("eq(order, ['idle'], 'no frame to wait for');");
+}
+
 #[test]
 fn globals_and_hooks() {
     let mut page = fixture("<p id=p>x</p>");
