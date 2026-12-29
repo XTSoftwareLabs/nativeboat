@@ -3327,6 +3327,23 @@ impl Emitter<'_> {
         let invoke = self.fail(&format!(
             "ops::call_site(realm, &__callee, __this, &__arguments, {site})"
         ));
+        // `text.charCodeAt(position)`, as string scanners call it in their
+        // loops, is answered in place while the method is the built-in one.
+        let char_code_at = !call.optional
+            && call.arguments.len() == 1
+            && !matches!(call.arguments[0], Argument::SpreadElement(_))
+            && matches!(
+                call.callee.get_inner_expression(),
+                Expression::StaticMemberExpression(member)
+                    if !member.optional
+                        && member.property.name == "charCodeAt"
+                        && !matches!(&member.object, Expression::Super(_))
+            );
+        if char_code_at {
+            return format!(
+                "{{ {callee}{guard}{arguments}match ops::char_code_at_call(realm, &__callee, &__this, &__arguments) {{ Some(__unit) => __unit, None => {invoke} }} }}"
+            );
+        }
         format!("{{ {callee}{guard}{arguments}{invoke} }}")
     }
 

@@ -1201,6 +1201,37 @@ fn site_caches_remember_two_places() {
     assert_eq!(read(&mut realm, &below), "left");
 }
 
+/// Calls of the built-in `charCodeAt` on a string with a Number are
+/// answered in place, as ToIntegerOrInfinity positions them; any other
+/// method, receiver or arguments are left to the call.
+#[test]
+fn built_in_char_code_at_calls_are_answered_in_place() {
+    let mut realm = Realm::new();
+    let prototype = Value::Object(realm.string_prototype.clone());
+    let method = get(&mut realm, &prototype, &Key::name("charCodeAt")).unwrap();
+    let text = Value::str("ab");
+    let unit = |realm: &Realm, args: &[Value]| char_code_at_call(realm, &method, &text, args);
+    let number = |value: Option<Value>| match value {
+        Some(Value::Number(number)) => number,
+        other => panic!("not a number: {other:?}"),
+    };
+    assert_eq!(number(unit(&realm, &[Value::Number(1.0)])), 98.0);
+    assert_eq!(number(unit(&realm, &[Value::Number(f64::NAN)])), 97.0);
+    assert_eq!(number(unit(&realm, &[Value::Number(-0.5)])), 97.0);
+    assert_eq!(number(unit(&realm, &[Value::Number(1.9)])), 98.0);
+    for outside in [-1.0, 2.0, f64::INFINITY] {
+        assert!(number(unit(&realm, &[Value::Number(outside)])).is_nan());
+    }
+    // Other arguments, receivers and methods take the call.
+    assert!(unit(&realm, &[Value::str("1")]).is_none());
+    assert!(unit(&realm, &[]).is_none());
+    assert!(
+        char_code_at_call(&realm, &method, &Value::Number(1.0), &[Value::Number(0.0)]).is_none()
+    );
+    let other = get(&mut realm, &prototype, &Key::name("charAt")).unwrap();
+    assert!(char_code_at_call(&realm, &other, &text, &[Value::Number(0.0)]).is_none());
+}
+
 /// Reads found where their site remembers, on the object or its prototype,
 /// are read in place; whatever the remembered place cannot vouch for takes
 /// the cached walk.
