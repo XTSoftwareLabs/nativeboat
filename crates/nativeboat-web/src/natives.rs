@@ -700,6 +700,18 @@ pub(crate) const DOM: &[(&str, DomOp)] = &[
         dom.borrow_mut().set_hovered(target);
         Ok(JsValue::undefined())
     }),
+    ("freezePointer", |dom, args, context| {
+        let point = if args.get_or_undefined(0).is_null_or_undefined() {
+            None
+        } else {
+            Some((
+                number(args, 0, context)? as f32,
+                number(args, 1, context)? as f32,
+            ))
+        };
+        dom.borrow_mut().set_frozen_pointer(point);
+        Ok(JsValue::undefined())
+    }),
     ("currentDocument", |dom, _, _| {
         Ok(JsValue::from(dom.borrow().document().0))
     }),
