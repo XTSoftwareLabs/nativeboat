@@ -664,6 +664,19 @@ pub(super) const OPERATIONS: &[(&str, DomOp)] = &[
         dom.borrow_mut().set_hovered(target);
         unit()
     }),
+    // Holds the page's pointer at a point while an HTML5 drag runs and
+    // after its drop, or with no point lets it follow the mouse again.
+    ("freezePointer", |dom, realm, args| {
+        let point = match args.first() {
+            Some(Value::Undefined | Value::Null) | None => None,
+            Some(_) => Some((
+                number(realm, args, 0)? as f32,
+                number(realm, args, 1)? as f32,
+            )),
+        };
+        dom.borrow_mut().set_frozen_pointer(point);
+        unit()
+    }),
     // The document a page showing it made current, while it handles input
     // or renders.
     ("currentDocument", |dom, _, _| {

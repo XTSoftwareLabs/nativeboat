@@ -865,6 +865,57 @@ fn animation_events_of_frames_rendered_while_the_page_runs_wait_for_it() {
 }
 
 #[test]
+fn a_drag_holds_the_hover_where_it_started() {
+    let fixture = Fixture::new();
+    fixture.window.render();
+    let page = fixture.window.page();
+    let document = page.document().unwrap();
+    let editor = page.element_from_point(10.0, 10.0).unwrap();
+    let pointed = |kind, buttons, y| {
+        fixture.window.handle(&Event::Pointer {
+            kind,
+            button: 0,
+            buttons,
+            count: 0,
+            x: 10.0,
+            y,
+            modifiers: Modifiers::default(),
+        })
+    };
+    assert!(!pointed(PointerKind::Move, 0, 10.0));
+    assert_eq!(document.borrow().hovered(), Some(editor));
+    // The script holds the pointer where a drag started over the editor:
+    // moves below it and the drop there leave the hover on the editor.
+    document.borrow_mut().set_frozen_pointer(Some((10.0, 10.0)));
+    assert!(!pointed(PointerKind::Move, 1, 120.0));
+    assert_eq!(document.borrow().hovered(), Some(editor));
+    pointed(PointerKind::Up, 0, 120.0);
+    assert_eq!(document.borrow().hovered(), Some(editor));
+    fixture.take();
+    // What comes under the held point is hovered, not what is under the
+    // drop.
+    let bold = document.borrow_mut().create_element("b").unwrap();
+    let text = document.borrow_mut().create_text("bold words ");
+    document.borrow_mut().append_child(bold, text).unwrap();
+    let first = document.borrow().first_child(editor);
+    document
+        .borrow_mut()
+        .insert_before(editor, bold, first)
+        .unwrap();
+    fixture.window.render();
+    assert_eq!(document.borrow().hovered(), Some(bold));
+    assert_eq!(
+        fixture.take(),
+        [alloc::format!("pointer hover {} detail=0", bold.0)]
+    );
+    // Let go, the pointer's moves hover again.
+    document.borrow_mut().set_frozen_pointer(None);
+    assert_eq!(document.borrow().frozen_pointer(), None);
+    pointed(PointerKind::Move, 0, 120.0);
+    assert_ne!(document.borrow().hovered(), Some(bold));
+}
+
+#[test]
 fn a_still_pointer_hovers_what_comes_under_it_when_the_page_changes() {
     let fixture = Fixture::new();
     fixture.window.render();
