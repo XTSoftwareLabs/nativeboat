@@ -232,8 +232,10 @@ Object.defineProperty(MouseEvent.prototype, 'which', {
 MouseEvent.prototype.getModifierState = function (key) {
   return { Control: this.ctrlKey, Shift: this.shiftKey, Alt: this.altKey, Meta: this.metaKey }[key] || false;
 };
+// A page's own pointer events default as the specification has them; the
+// mouse's carry its pointer, as `firePointer` gives it.
 const PointerEvent = eventClass('PointerEvent', MouseEvent, {
-  pointerId: 1,
+  pointerId: 0,
   width: 1,
   height: 1,
   pressure: 0,
@@ -241,8 +243,8 @@ const PointerEvent = eventClass('PointerEvent', MouseEvent, {
   tiltX: 0,
   tiltY: 0,
   twist: 0,
-  pointerType: 'mouse',
-  isPrimary: true,
+  pointerType: '',
+  isPrimary: false,
 });
 const WheelEvent = eventClass('WheelEvent', MouseEvent, {
   deltaX: 0,

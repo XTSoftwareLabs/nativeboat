@@ -131,12 +131,15 @@ const activate = (target, init, trusted = true) => {
       };
     }
   }
-  const event = new MouseEvent('click', {
+  // A click no pointer made, a script's or the keyboard's, has no pointer
+  // and no count, as Chromium's simulated clicks.
+  const event = new PointerEvent('click', {
     bubbles: true,
     cancelable: true,
     composed: true,
     view: global,
-    detail: 1,
+    detail: 0,
+    pointerId: -1,
     ...init,
   });
   event[STATE].trusted = trusted;
@@ -897,6 +900,13 @@ const movePointerInPlace = () => {
 // buttons coming up end it.
 let pointerCapture = null;
 let pendingCapture = null;
+// The mouse's pointer events, as Chromium fires them: its pointer, primary,
+// pressed at half pressure while a button is down.
+const firePointer = (target, type, init) =>
+  fire(target, PointerEvent, type, { pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: init.buttons ? 0.5 : 0, ...init });
+// Clicks are pointer events too, though not primary ones.
+const clickPointer = { pointerId: 1, pointerType: 'mouse', isPrimary: false };
+
 const capturePointer = (element, pointerId, capture) => {
   if (Number(pointerId) !== 1) throw new DOMException('No active pointer with the given id is found.', 'NotFoundError');
   if (capture) {
@@ -911,8 +921,8 @@ const processPointerCapture = (init) => {
   pointerCapture = pendingCapture;
   const options = { view: global, ...init, bubbles: true, composed: true };
   // An element taken out of its document loses the capture to it.
-  if (lost) fire(lost.isConnected ? lost : document, PointerEvent, 'lostpointercapture', options);
-  if (pointerCapture) fire(pointerCapture, PointerEvent, 'gotpointercapture', options);
+  if (lost) firePointer(lost.isConnected ? lost : document, 'lostpointercapture', options);
+  if (pointerCapture) firePointer(pointerCapture, 'gotpointercapture', options);
 };
 // As Chromium looks again once a frame that changed the page has rendered.
 let hoverCheckQueued = false;
@@ -2753,18 +2763,18 @@ const updateHover = (next, init) => {
   const old = ancestorsOf(previous);
   const fresh = ancestorsOf(next);
   if (previous) {
-    fire(previous, PointerEvent, 'pointerout', { ...init, bubbles: true, cancelable: true, relatedTarget: next });
+    firePointer(previous, 'pointerout', { ...init, bubbles: true, cancelable: true, relatedTarget: next });
     fire(previous, MouseEvent, 'mouseout', { ...init, bubbles: true, cancelable: true, relatedTarget: next });
     for (const element of old.filter((item) => !fresh.includes(item))) {
-      fire(element, PointerEvent, 'pointerleave', { ...init, relatedTarget: next });
+      firePointer(element, 'pointerleave', { ...init, relatedTarget: next });
       fire(element, MouseEvent, 'mouseleave', { ...init, relatedTarget: next });
     }
   }
   if (next) {
-    fire(next, PointerEvent, 'pointerover', { ...init, bubbles: true, cancelable: true, relatedTarget: previous });
+    firePointer(next, 'pointerover', { ...init, bubbles: true, cancelable: true, relatedTarget: previous });
     fire(next, MouseEvent, 'mouseover', { ...init, bubbles: true, cancelable: true, relatedTarget: previous });
     for (const element of fresh.filter((item) => !old.includes(item)).reverse()) {
-      fire(element, PointerEvent, 'pointerenter', { ...init, relatedTarget: previous });
+      firePointer(element, 'pointerenter', { ...init, relatedTarget: previous });
       fire(element, MouseEvent, 'mouseenter', { ...init, relatedTarget: previous });
     }
   }
@@ -3103,6 +3113,55 @@ const contextMenuParams = (target, init) => {
   };
 };
 
+// Where a caret at a boundary point shows: the middle of its left edge.
+const caretMiddle = (node, offset) => {
+  const before = node.childNodes?.[offset - 1], after = node.childNodes?.[offset];
+  const [text, at] = node.nodeType === 3 ? [node, offset]
+    : after?.nodeType === 3 ? [after, 0]
+    : before?.nodeType === 3 ? [before, before.data.length]
+    : [null, 0];
+  const [rect] = text ? page.textRects(text[ID], at, at) : [];
+  if (rect) return [rect[0], rect[1] + rect[3] / 2];
+  const element = node.nodeType === 1 ? node : node.parentElement;
+  if (!element) return null;
+  const box = element.getBoundingClientRect();
+  return [box.x, box.y + box.height / 2];
+};
+
+// The context menu the keyboard opens, as Chromium's menu for no pointer:
+// on the focused element, else what is there; at the selection's carets
+// when it is a range or in an editing host, else at the middle of the
+// focused element's visible part, else by the viewport's corner. A text
+// field's own caret is not placed in the document, so its menu opens at its
+// middle.
+const keyboardContextMenu = () => {
+  const focused = wrap(native.focused());
+  const current = isTextControl(focused) ? null : getSelection();
+  const range = current?.rangeCount ? current.getRangeAt(0) : null;
+  let point = null;
+  if (range && (!range.collapsed || editingHostOf(range.startContainer))) {
+    const start = caretMiddle(range.startContainer, range.startOffset);
+    const end = caretMiddle(range.endContainer, range.endOffset);
+    if (start && end) point = [Math.min(start[0], end[0]), Math.min(start[1], end[1])];
+  }
+  if (!point && focused) {
+    const box = focused.getBoundingClientRect();
+    const left = Math.max(box.left, 0), top = Math.max(box.top, 0);
+    const right = Math.max(left, Math.min(box.right, global.innerWidth));
+    const bottom = Math.max(top, Math.min(box.bottom, global.innerHeight));
+    point = [(left + right) / 2, (top + bottom) / 2];
+  }
+  const [x, y] = (point ?? [1, 1]).map((value) => Math.round(value));
+  const target = focused ?? document.elementFromPoint(x, y) ?? document.documentElement;
+  const init = {
+    view: global, clientX: x, clientY: y, screenX: x + global.screenX, screenY: y + global.screenY,
+    button: -1, buttons: 0, detail: 0, ...clickPointer, bubbles: true, cancelable: true, composed: true,
+  };
+  if (fire(target, PointerEvent, 'contextmenu', init).allowed) {
+    host.contextMenu?.({ ...contextMenuParams(target, init), menuSourceType: 'keyboard' });
+  }
+};
+
 const web = {
   // The find a frame's embedder asks for, as Electron's findInFrame: the
   // next match, case-insensitively, after the selection (before it, when
@@ -3195,7 +3254,7 @@ const web = {
         }
         if (drag && outsideWindow(init) && dragOut(event)) return true;
         if (drag) { dragMove(target, event); return true; }
-        const pointer = fire(target, PointerEvent, 'pointermove', options).allowed;
+        const pointer = firePointer(target, 'pointermove', options).allowed;
         const allowed = fire(target, MouseEvent, 'mousemove', options).allowed && pointer;
         pointerExtend(init);
         return !allowed;
@@ -3207,7 +3266,7 @@ const web = {
         if (target && !target.isConnected) target = document.elementFromPoint(init.clientX, init.clientY);
         suppressDragClick = false;
         lastPressed = target;
-        const pointer = fire(target, PointerEvent, 'pointerdown', options).allowed;
+        const pointer = firePointer(target, 'pointerdown', options).allowed;
         popoverPointer('down', target);
         const allowed = fire(target, MouseEvent, 'mousedown', { ...options, detail: init.detail ?? 1 }).allowed && pointer;
         if (allowed && (init.button ?? 0) === 0) {
@@ -3247,7 +3306,7 @@ const web = {
         dragCandidate = null;
         mouseSelection = null;
         if (drag) { dragMove(target, event); finishDrag(event, true); return true; }
-        const pointer = fire(target, PointerEvent, 'pointerup', options).allowed;
+        const pointer = firePointer(target, 'pointerup', options).allowed;
         popoverPointer('up', target);
         const allowed = fire(target, MouseEvent, 'mouseup', options).allowed && pointer;
         // The release ends a capture, and the pointer hovers what it is
@@ -3271,12 +3330,14 @@ const web = {
         if (suppressDragClick) { suppressDragClick = false; return true; }
         if ((init.button ?? 0) === 2) {
           // An uncancelled context click opens the application's menu.
-          const allowed = fire(target, MouseEvent, 'contextmenu', options).allowed;
+          const allowed = fire(target, PointerEvent, 'contextmenu', { ...options, ...clickPointer, detail: 0 }).allowed;
           if (allowed) host.contextMenu?.(contextMenuParams(target, init));
           return !allowed;
         }
-        if ((init.button ?? 0) !== 0) return !fire(target, MouseEvent, 'auxclick', options).allowed;
-        return !activate(target, { ...event, detail: init.detail ?? 1 });
+        if ((init.button ?? 0) !== 0) {
+          return !fire(target, PointerEvent, 'auxclick', { ...options, ...clickPointer, detail: init.detail ?? 1 }).allowed;
+        }
+        return !activate(target, { ...event, ...clickPointer, detail: init.detail ?? 1 });
       case 'dblclick':
         return !fire(target, MouseEvent, 'dblclick', { ...options, detail: 2 }).allowed;
       default:
@@ -3335,6 +3396,11 @@ const web = {
       if (control) nativeEditBefore.delete(target);
       const allowed = fire(target, KeyboardEvent, 'keyup', options).allowed;
       if (allowed && painted && init.key === ' ' && isButton(target)) activate(target, {});
+      // Windows opens the context menu as its key is let go.
+      if (allowed && init.key === 'ContextMenu' && !init.shiftKey && !init.ctrlKey && !init.altKey && !init.metaKey) {
+        keyboardContextMenu();
+        return true;
+      }
       return !allowed;
     }
     const plain = !init.ctrlKey && !init.altKey && !init.metaKey;
@@ -3347,6 +3413,10 @@ const web = {
     }
     let allowed = fire(target, KeyboardEvent, 'keydown', options).allowed;
     if (composing) return !allowed;
+    if (allowed && init.key === 'F10' && init.shiftKey && plain) {
+      keyboardContextMenu();
+      return true;
+    }
     if (allowed && init.key === 'Escape' && plain && !init.shiftKey && popoverEscape()) return true;
     if (allowed && init.key === 'Tab' && plain && moveFocus(!!init.shiftKey)) return true;
     const command = allowed && commandKey(init);
