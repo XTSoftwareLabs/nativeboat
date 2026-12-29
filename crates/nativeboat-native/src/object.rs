@@ -1555,6 +1555,32 @@ impl Object {
         }
     }
 
+    /// Writes an element of an array that stores it densely, or a Number
+    /// to an element of a typed array of Numbers, without the general
+    /// lookup: a dense element is a writable data property, a Number needs
+    /// no content conversion, and a typed array's index outside its bounds
+    /// writes nothing. `Err` gives the value back for the general write.
+    pub(crate) fn set_fast_element(&self, index: u32, value: Value) -> Result<(), Value> {
+        let mut data = self.data_mut();
+        let old = match &mut data.kind {
+            Kind::Array(array) => match array.elements.get_mut(index as usize) {
+                Some(Some(slot)) => core::mem::replace(slot, value),
+                _ => return Err(value),
+            },
+            Kind::TypedArray(view)
+                if !view.element.is_bigint() && matches!(value, Value::Number(_)) =>
+            {
+                view.set(f64::from(index), &value);
+                return Ok(());
+            }
+            _ => return Err(value),
+        };
+        // The old value is dropped once the object is no longer borrowed.
+        drop(data);
+        drop(old);
+        Ok(())
+    }
+
     pub(crate) fn lookup_own(&self, key: &Key) -> OwnLookup {
         let data = self.data();
         match &data.kind {
