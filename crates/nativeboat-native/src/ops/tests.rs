@@ -1201,16 +1201,16 @@ fn site_caches_remember_two_places() {
     assert_eq!(read(&mut realm, &below), "left");
 }
 
-/// Calls of the built-in `charCodeAt` on a string with a Number are
-/// answered in place, as ToIntegerOrInfinity positions them; any other
-/// method, receiver or arguments are left to the call.
+/// One-argument calls of the built-in `charCodeAt` on a string with a
+/// Number, and of Map and Set lookups on their own kinds, are answered in
+/// place; any other method, receiver or arguments are left to the call.
 #[test]
-fn built_in_char_code_at_calls_are_answered_in_place() {
+fn built_in_calls_are_answered_in_place() {
     let mut realm = Realm::new();
     let prototype = Value::Object(realm.string_prototype.clone());
     let method = get(&mut realm, &prototype, &Key::name("charCodeAt")).unwrap();
-    let text = Value::str("ab");
-    let unit = |realm: &Realm, args: &[Value]| char_code_at_call(realm, &method, &text, args);
+    let ab = Value::str("ab");
+    let unit = |realm: &Realm, args: &[Value]| builtin_call(realm, &method, &ab, args);
     let number = |value: Option<Value>| match value {
         Some(Value::Number(number)) => number,
         other => panic!("not a number: {other:?}"),
@@ -1225,11 +1225,58 @@ fn built_in_char_code_at_calls_are_answered_in_place() {
     // Other arguments, receivers and methods take the call.
     assert!(unit(&realm, &[Value::str("1")]).is_none());
     assert!(unit(&realm, &[]).is_none());
-    assert!(
-        char_code_at_call(&realm, &method, &Value::Number(1.0), &[Value::Number(0.0)]).is_none()
-    );
+    assert!(builtin_call(&realm, &method, &Value::Number(1.0), &[Value::Number(0.0)]).is_none());
     let other = get(&mut realm, &prototype, &Key::name("charAt")).unwrap();
-    assert!(char_code_at_call(&realm, &other, &text, &[Value::Number(0.0)]).is_none());
+    assert!(builtin_call(&realm, &other, &ab, &[Value::Number(0.0)]).is_none());
+    assert!(builtin_call(&realm, &Value::Undefined, &ab, &[Value::Number(0.0)]).is_none());
+    // A Map's get and has and a Set's has look up their own kinds.
+    let global = Value::Object(realm.global.clone());
+    let make = |realm: &mut Realm, name: &str| {
+        let constructor = get(realm, &global, &Key::name(name)).unwrap();
+        construct(realm, &constructor, &[]).unwrap()
+    };
+    let map = make(&mut realm, "Map");
+    let set = make(&mut realm, "Set");
+    let method =
+        |realm: &mut Realm, of: &Value, name: &str| get(realm, of, &Key::name(name)).unwrap();
+    let map_set = method(&mut realm, &map, "set");
+    call(
+        &mut realm,
+        &map_set,
+        map.clone(),
+        &[Value::Number(1.0), Value::str("one")],
+    )
+    .unwrap();
+    let set_add = method(&mut realm, &set, "add");
+    call(&mut realm, &set_add, set.clone(), &[Value::Number(2.0)]).unwrap();
+    let (map_get, map_has, set_has) = (
+        method(&mut realm, &map, "get"),
+        method(&mut realm, &map, "has"),
+        method(&mut realm, &set, "has"),
+    );
+    let one = [Value::Number(1.0)];
+    let two = [Value::Number(2.0)];
+    let found = builtin_call(&realm, &map_get, &map, &one).unwrap();
+    assert_eq!(text(&mut realm, &found), "one");
+    let missing = builtin_call(&realm, &map_get, &map, &two).unwrap();
+    assert!(matches!(missing, Value::Undefined));
+    assert!(matches!(
+        builtin_call(&realm, &map_has, &map, &one),
+        Some(Value::Boolean(true))
+    ));
+    assert!(matches!(
+        builtin_call(&realm, &set_has, &set, &two),
+        Some(Value::Boolean(true))
+    ));
+    assert!(matches!(
+        builtin_call(&realm, &set_has, &set, &one),
+        Some(Value::Boolean(false))
+    ));
+    // Other receivers are the call's to refuse.
+    let plain = Value::Object(realm.object());
+    for receiver in [&set, &plain, &Value::Number(1.0)] {
+        assert!(builtin_call(&realm, &map_get, receiver, &one).is_none());
+    }
 }
 
 /// Reads found where their site remembers, on the object or its prototype,
