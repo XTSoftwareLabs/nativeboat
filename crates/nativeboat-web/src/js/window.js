@@ -2760,6 +2760,8 @@ const updateHover = (next, init) => {
   const previous = hovered;
   if (previous === next) return;
   hovered = next;
+  // Tracing names what the pointer hovers now.
+  if (native.tracing()) native.trace(`hover ${next ? `<${next.localName} class="${next.getAttribute('class') ?? ''}">` : 'none'} at ${init.clientX},${init.clientY}`);
   const old = ancestorsOf(previous);
   const fresh = ancestorsOf(next);
   if (previous) {
