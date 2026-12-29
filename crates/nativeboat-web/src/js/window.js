@@ -709,14 +709,67 @@ const requestAnimationFrame = (callback) => {
 };
 const cancelAnimationFrame = (handle) => {
   frames.delete(handle);
+  // An idle period waiting for a frame no longer due starts now.
+  if (frames.size === 0 && idleAfterFrame) {
+    idleAfterFrame = false;
+    setTimeout(runIdle, 1);
+  }
+};
+// Idle callbacks run in idle periods, as Chromium runs them: a period
+// starts once the frame a page waits for has rendered, else soon. So a
+// terminal's resize deferred to idle time comes after the animation frame
+// its overview ruler reads its size in. Callbacks posted during a period
+// wait for the next, and a timeout runs a callback once it passes.
+const idleCallbacks = new Map();
+let nextIdle = 1;
+let idleQueued = false;
+let idleAfterFrame = false;
+const scheduleIdle = () => {
+  if (idleQueued) return;
+  idleQueued = true;
+  if (frames.size > 0) idleAfterFrame = true;
+  else setTimeout(runIdle, 1);
+};
+const runIdle = () => {
+  idleQueued = false;
+  const start = performance.now();
+  // Up to the next frame when one is due, else 50 milliseconds.
+  const budget = frames.size > 0 ? 16 : 50;
+  const timeRemaining = () => Math.max(0, budget - (performance.now() - start));
+  for (const [handle, entry] of [...idleCallbacks]) {
+    if (!idleCallbacks.has(handle)) continue;
+    if (timeRemaining() === 0) break;
+    idleCallbacks.delete(handle);
+    clearTimeout(entry.timer);
+    try {
+      entry.callback({ didTimeout: false, timeRemaining });
+    } catch (error) {
+      host.report(error, false);
+    }
+  }
+  if (idleCallbacks.size) scheduleIdle();
 };
 const requestIdleCallback = (callback, options = {}) => {
-  const start = performance.now();
-  return setTimeout(() => {
-    callback({ didTimeout: false, timeRemaining: () => Math.max(0, 50 - (performance.now() - start)) });
-  }, Math.min(1, Number(options.timeout) || 1));
+  if (typeof callback !== 'function') throw new TypeError('The callback must be a function');
+  const handle = nextIdle++;
+  const entry = { callback, timer: undefined };
+  const timeout = Number(options?.timeout) || 0;
+  if (timeout > 0) {
+    entry.timer = setTimeout(() => {
+      if (!idleCallbacks.delete(handle)) return;
+      callback({ didTimeout: true, timeRemaining: () => 0 });
+    }, timeout);
+  }
+  idleCallbacks.set(handle, entry);
+  scheduleIdle();
+  return handle;
 };
-const cancelIdleCallback = (handle) => clearTimeout(handle);
+const cancelIdleCallback = (handle) => {
+  const entry = idleCallbacks.get(handle);
+  if (!entry) return;
+  idleCallbacks.delete(handle);
+  clearTimeout(entry.timer);
+};
 
 // Media queries and computed styles. --------------------------------------------
 
@@ -3493,6 +3546,11 @@ const web = {
       } catch (error) {
         host.report(error, false);
       }
+    }
+    // The idle period starts once this frame has rendered.
+    if (idleAfterFrame) {
+      idleAfterFrame = false;
+      setTimeout(runIdle, 0);
     }
   },
 
