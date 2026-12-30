@@ -2483,8 +2483,9 @@ pub(crate) fn control_pointer(
             pointer(window, hwnd, message, wparam, lparam, false);
         }
         WM_MOUSELEAVE => {
-            LAST_MOVE.set(None);
-            leave(window);
+            if leave(window) {
+                LAST_MOVE.set(None);
+            }
         }
         _ => {}
     }
@@ -2506,7 +2507,11 @@ pub(crate) fn control_cursor(window: WindowId) -> bool {
     true
 }
 
-fn leave(window: WindowId) {
+/// Tells the page the pointer left the window, unless a press holds it or
+/// it only went over one of the window's own child windows; returns whether
+/// it left. Over a child window the pointer stays where it was, so the
+/// moves Windows then sends from the child to the same point are no moves.
+fn leave(window: WindowId) -> bool {
     // A press in the window holds the pointer until it is released.
     // SAFETY: reads this thread's capture and the window it belongs to; the
     // handles are compared only.
@@ -2515,7 +2520,7 @@ fn leave(window: WindowId) {
         (!captured.is_null()).then(|| GetAncestor(captured, GA_ROOT))
     };
     if captor.is_some() && captor == hwnd(window) {
-        return;
+        return false;
     }
     let mut point = POINT::default();
     // SAFETY: reads the cursor position and the window under it.
@@ -2538,6 +2543,7 @@ fn leave(window: WindowId) {
             },
         );
     }
+    !inside
 }
 
 /// Gives the owning application the first chance to cancel a queued key.
@@ -2921,9 +2927,10 @@ fn handle(
             Some(0)
         }
         WM_MOUSELEAVE => {
-            LAST_MOVE.set(None);
             scrollbar::leave(window, id);
-            leave(window);
+            if leave(window) {
+                LAST_MOVE.set(None);
+            }
             Some(0)
         }
         WM_SETCURSOR if (lparam & 0xFFFF) as u32 == HTCLIENT => {

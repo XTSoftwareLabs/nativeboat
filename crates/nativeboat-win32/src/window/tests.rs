@@ -750,10 +750,13 @@ fn pointer_messages_become_events() {
         }]
     );
     // Windows repeats a move when windows change under a still pointer;
-    // pages get no event for it, as in Chromium. A key change is new.
+    // pages get no event for it, as in Chromium, whatever modifiers it
+    // carries. A button change is new.
     send(root, WM_MOUSEMOVE, flags, at);
     assert!(events.take().is_empty());
     send(root, WM_MOUSEMOVE, flags & !(MK_SHIFT as usize), at);
+    assert!(events.take().is_empty());
+    send(root, WM_MOUSEMOVE, flags & !(MK_XBUTTON2 as usize), at);
     assert_eq!(events.take().len(), 1);
     let x1 = (u32::from(XBUTTON1) << 16) as usize;
     let x2 = (u32::from(XBUTTON2) << 16) as usize;
@@ -823,7 +826,13 @@ fn leaving_the_window() {
     let inside = root as usize;
     under.expect().once().returning(move |_| inside as HWND);
     under.expect().once().returning(|_| null_mut());
+    send(root, WM_MOUSEMOVE, 0, pack(7, 7));
+    assert_eq!(events.take().len(), 1);
+    // Over one of the window's own windows, the pointer has not left, and
+    // the move Windows sends from there to the same point is no move.
     send(root, WM_MOUSELEAVE, 0, 0);
+    assert!(events.take().is_empty());
+    send(root, WM_MOUSEMOVE, 0, pack(7, 7));
     assert!(events.take().is_empty());
     send(root, WM_MOUSELEAVE, 0, 0);
     assert!(matches!(
@@ -833,6 +842,9 @@ fn leaving_the_window() {
             ..
         }]
     ));
+    // Back from outside, the pointer moved in.
+    send(root, WM_MOUSEMOVE, 0, pack(7, 7));
+    assert_eq!(events.take().len(), 1);
     // A press holds the pointer, as in Chromium: a drag outside the window
     // does not leave it until the release.
     let left = |events: &[Event]| {
