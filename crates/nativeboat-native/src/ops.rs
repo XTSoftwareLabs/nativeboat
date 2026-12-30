@@ -682,6 +682,24 @@ pub fn get_at(
     key: &Key,
     cache: &crate::string::LookupCache,
 ) -> Completion {
+    // A string's units and length and an array's length, the commonest
+    // reads of loops, need no lookup.
+    match (base, key) {
+        (Value::String(text), Key::Index(index)) => {
+            if let Some(unit) = text.units().get(*index as usize) {
+                return Ok(Value::String(JsStr::from_units(&[*unit])));
+            }
+        }
+        (Value::String(text), _) if crate::object::is_length(key) => {
+            return Ok(Value::Number(text.len() as f64));
+        }
+        (Value::Object(object), _) if crate::object::is_length(key) => {
+            if let Some(length) = object.array_length() {
+                return Ok(Value::Number(f64::from(length)));
+            }
+        }
+        _ => {}
+    }
     // An array's or typed array's elements are read directly, and a
     // property where the cache remembers it on the object or its
     // prototype in place.
@@ -760,7 +778,7 @@ pub fn get(realm: &mut Realm, base: &Value, key: &Key) -> Completion {
                     return Ok(Value::String(JsStr::from_units(&[*unit])));
                 }
             }
-            Key::String(name) if name.units() == [0x6C, 0x65, 0x6E, 0x67, 0x74, 0x68] => {
+            Key::String(_) if crate::object::is_length(key) => {
                 return Ok(Value::Number(text.len() as f64));
             }
             Key::String(_) | Key::Symbol(_) => {}
