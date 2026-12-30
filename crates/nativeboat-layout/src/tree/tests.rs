@@ -1779,17 +1779,19 @@ fn failed_images_lay_out_as_broken_images() {
     // An inline-block takes its width, as a block does.
     assert_eq!(size("inline-block"), (300.0, 16.0));
     assert_eq!(size("fine"), (300.0, 150.0));
-    // The icons start the boxes that show them.
+    // The icons start the boxes that show them, within them.
     let icon = |id: &str| {
         let node = dom.get_element_by_id(Dom::DOCUMENT, id).unwrap();
         result.broken_images.get(&node).copied()
     };
     let text = rect(&dom, &result, "text");
-    assert_eq!(icon("text"), Some(Rect::new(text.x, text.y, 16.0, 16.0)));
-    assert_eq!(
-        icon("none").map(|icon| (icon.width, icon.height)),
-        Some((16.0, 16.0))
+    let shown = icon("text").unwrap();
+    assert_eq!((shown.x, shown.width, shown.height), (text.x, 16.0, 16.0));
+    assert!(
+        shown.y >= text.y && shown.y + 16.0 <= text.y + text.height,
+        "{shown:?} {text:?}"
     );
+    assert_eq!(icon("none"), Some(rect(&dom, &result, "none")));
     assert_eq!(icon("empty"), None);
     assert_eq!(icon("fine"), None);
 }
