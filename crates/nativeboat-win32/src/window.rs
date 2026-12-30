@@ -2482,10 +2482,8 @@ pub(crate) fn control_pointer(
         {
             pointer(window, hwnd, message, wparam, lparam, false);
         }
-        WM_MOUSELEAVE => {
-            if leave(window) {
-                LAST_MOVE.set(None);
-            }
+        WM_MOUSELEAVE if leave(window) => {
+            LAST_MOVE.set(None);
         }
         _ => {}
     }
