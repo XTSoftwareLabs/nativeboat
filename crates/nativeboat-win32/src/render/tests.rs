@@ -1223,6 +1223,33 @@ fn images_are_drawn() {
     assert_eq!(canvas.pixel(5, 25), WHITE);
 }
 
+/// Broken images draw Chromium's icon stretched into their rectangle, its
+/// larger picture above a scale of 1.5: the page's grey edge at the top
+/// left, green hills at the bottom.
+#[test]
+fn broken_images_draw_chromium_s_icon() {
+    for scale in [1, 2] {
+        let canvas = Canvas::new(16 * scale, 16 * scale);
+        paint(
+            canvas.dc,
+            &[DisplayItem::Image {
+                rect: Rect::new(0.0, 0.0, 16.0, 16.0),
+                url: nativeboat_layout::BROKEN_IMAGE.to_owned(),
+            }],
+            scale as f32,
+            (0.0, 0.0),
+        );
+        let (r, g, b) = canvas.pixel(0, 0);
+        assert!(
+            (140..220).contains(&r) && r == g && b.abs_diff(g) < 4,
+            "{:?}",
+            (r, g, b)
+        );
+        let (r, g, b) = canvas.pixel(4 * scale, 14 * scale);
+        assert!(g > r + 30 && g > b + 30, "{:?}", (r, g, b));
+    }
+}
+
 #[test]
 fn video_frames_are_sampled_bilinearly_as_chromium_composites_them() {
     // Eight black columns but the fourth, white, two rows tall.

@@ -81,6 +81,18 @@ derive from Microsoft's native-keymap 3.3.9 and its Chromium DOM code table.
 Retain these licenses and notices when redistributing the tables or binaries
 containing them.
 
+### Broken image icon
+
+The broken-image icons in `crates/nativeboat-win32/src/render/broken_image.png`
+and `broken_image@2x.png` are Chromium's (`third_party/blink/public/default_100_percent/blink/broken_image.png`
+and its 200 percent version), which the renderer draws for images that fail
+to load, as Chromium does.
+
+- The Chromium Authors: [BSD license](crates/nativeboat-win32/src/render/LICENSE-chromium).
+
+Retain this license and notice when redistributing the icons or binaries
+containing them.
+
 ### Regular expression matcher
 
 `crates/nativeboat-regexp-build/vendor` retains unmodified registry source and

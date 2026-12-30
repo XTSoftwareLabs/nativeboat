@@ -266,6 +266,8 @@ pub struct LayoutResult {
     /// The containing blocks of absolutely positioned and fixed elements:
     /// the element whose box places them, or `None` for the viewport's.
     pub containers: HashMap<NodeId, Option<NodeId>>,
+    /// Where broken images show their icon, by image element.
+    pub broken_images: HashMap<NodeId, Rect>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -310,6 +312,8 @@ struct Node {
     /// a child floats, or an in-flow block child that starts no context of
     /// its own does (see [`mark_floats`]).
     holds_floats: bool,
+    /// Whether this is the icon of a broken image, its parent.
+    broken_icon: bool,
     /// A replaced element's style with its percentage `width` and
     /// `max-width` resolved against zero, which its min-content
     /// contribution takes where they are cyclic.
@@ -1639,6 +1643,7 @@ impl Builder<'_> {
             fixed_table: false,
             text_line: None,
             holds_floats: false,
+            broken_icon: false,
             compressed: None,
             intrinsic_limits: [None, None],
         });
@@ -2987,6 +2992,7 @@ impl Builder<'_> {
                 ..Style::DEFAULT
             },
         );
+        self.nodes[icon].broken_icon = true;
         self.nodes[index].children.push(icon);
         if let Some(alt) = alt.filter(|alt| !alt.trim().is_empty()) {
             let mut after_space = true;
@@ -3635,6 +3641,10 @@ pub fn native_control(
 /// own.
 pub const VIDEO_FRAME: &str = "nativeboat-video-frame:";
 
+/// The image key of the icon broken images show, Chromium's, which the
+/// renderer has built in.
+pub const BROKEN_IMAGE: &str = "nativeboat-broken-image:";
+
 /// The media a `<video>` or `<audio>` element plays: its `src`, else its
 /// first `<source>` child's.
 pub fn media_url(dom: &Dom, element: NodeId) -> Option<&str> {
@@ -3768,6 +3778,9 @@ fn collect_results(
     };
     if let Some(dom) = node.dom {
         result.boxes.insert(dom, geometry);
+    }
+    if node.broken_icon {
+        result.broken_images.insert(container, geometry.rect);
     }
     if let Some((element, Some(pseudo))) = generated.get(&index) {
         result

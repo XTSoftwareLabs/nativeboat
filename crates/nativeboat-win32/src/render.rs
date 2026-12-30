@@ -177,6 +177,27 @@ fn placed(item: &DisplayItem, rect: Rect, size: (f32, f32)) -> DisplayItem {
     }
 }
 
+/// The key of Chromium's broken-image icon in the picture for a device
+/// `scale`: its 14 by 16 one, or above 1.5 its 28 by 32 one, added the
+/// first time it is drawn. Chromium draws it stretched into 16 by 16.
+fn broken_image(scale: f32) -> &'static str {
+    let (key, bytes): (&'static str, &[u8]) = if scale > 1.5 {
+        (
+            "nativeboat-broken-image@2x:",
+            include_bytes!("render/broken_image@2x.png"),
+        )
+    } else {
+        (
+            nativeboat_layout::BROKEN_IMAGE,
+            include_bytes!("render/broken_image.png"),
+        )
+    };
+    if !IMAGES.with_borrow(|images| images.contains_key(key)) {
+        add_image(key, bytes);
+    }
+    key
+}
+
 /// Decodes an image (PNG, JPEG, GIF, BMP, ICO, TIFF or WebP, and formats a
 /// codec installed on the system reads, or an SVG file, which becomes a
 /// vector image) and makes it available to display lists under `url`;
@@ -1636,6 +1657,11 @@ impl Painter {
     }
 
     fn image(&mut self, rect: Rect, url: &str) {
+        let url = if url == nativeboat_layout::BROKEN_IMAGE {
+            broken_image(self.scale)
+        } else {
+            url
+        };
         if let Some(vector) = VECTORS.with_borrow(|vectors| vectors.get(url).cloned()) {
             let (size, items) = &*vector;
             for item in items {

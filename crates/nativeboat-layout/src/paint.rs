@@ -2351,7 +2351,21 @@ impl Painter<'_> {
                 radii,
             });
         }
-        if self.dom.local_name(*node) == Some("img")
+        if let Some(&icon) = self.layout.broken_images.get(node) {
+            // A broken image shows its icon where it fits in its box.
+            let content = frame.local(geometry.content_box());
+            let icon = frame.local(icon);
+            let fits = icon.x >= content.x - 0.01
+                && icon.y >= content.y - 0.01
+                && icon.x + icon.width <= content.x + content.width + 0.01
+                && icon.y + icon.height <= content.y + content.height + 0.01;
+            if fits {
+                items.push(DisplayItem::Image {
+                    rect: icon,
+                    url: crate::tree::BROKEN_IMAGE.to_owned(),
+                });
+            }
+        } else if self.dom.local_name(*node) == Some("img")
             && let Some(src) = self.dom.get_attribute(*node, "src")
         {
             let content = frame.local(geometry.content_box());
