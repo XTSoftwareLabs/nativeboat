@@ -306,6 +306,10 @@ struct Node {
     /// A control showing text, as a text field or a text area: where its
     /// line of text lies, which gives the box its baseline.
     text_line: Option<TextLine>,
+    /// Whether the box places floats in the formatting context it sits in:
+    /// a child floats, or an in-flow block child that starts no context of
+    /// its own does (see [`mark_floats`]).
+    holds_floats: bool,
     /// A replaced element's style with its percentage `width` and
     /// `max-width` resolved against zero, which its min-content
     /// contribution takes where they are cyclic.
@@ -1068,7 +1072,7 @@ fn compute_formatting_context(
         || style.size.height != taffy::Dimension::auto()
         || style.min_size.height != auto
         || style.max_size.height != auto
-        || !holds_floats(tree, index)
+        || !tree.nodes[index].holds_floats
     {
         return compute_block_layout(tree, node, inputs, None);
     }
@@ -1118,16 +1122,24 @@ fn compute_formatting_context(
 
 /// Whether floats lie in a block's formatting context: among its children
 /// or in the blocks among them that start none of their own.
-fn holds_floats(tree: &Tree<'_>, index: usize) -> bool {
-    tree.nodes[index].children.iter().any(|&child| {
-        let node = &tree.nodes[child];
-        node.style.float != taffy::style::Float::None
-            || (matches!(node.kind, Kind::Container(Mode::Block))
+/// Marks the boxes under `index` that place floats in the formatting
+/// context they sit in, and returns whether `index` does.
+fn mark_floats(nodes: &mut [Node], index: usize) -> bool {
+    let children = core::mem::take(&mut nodes[index].children);
+    let mut holds = false;
+    for &child in &children {
+        let inner = mark_floats(nodes, child);
+        let node = &nodes[child];
+        holds |= node.style.float != taffy::style::Float::None
+            || (inner
+                && matches!(node.kind, Kind::Container(Mode::Block))
                 && node.style.position != taffy::Position::Absolute
                 && node.style.overflow.x == taffy::Overflow::Visible
-                && node.style.overflow.y == taffy::Overflow::Visible
-                && holds_floats(tree, child))
-    })
+                && node.style.overflow.y == taffy::Overflow::Visible);
+    }
+    nodes[index].children = children;
+    nodes[index].holds_floats = holds;
+    holds
 }
 
 /// Lays a grid out, a table's at the widths its columns take.
@@ -1356,6 +1368,12 @@ impl LayoutBlockContainer for Tree<'_> {
                     Kind::Container(Mode::Block)
                 ) =>
             {
+                // A block placing floats in the shared context, or beside
+                // floats, is laid out again: a layout from the cache would
+                // not place its floats there, nor know the ones beside it.
+                if self.nodes[usize::from(node)].holds_floats || context.has_active_floats(0.0) {
+                    return compute_block_layout(self, node, inputs, Some(context));
+                }
                 compute_cached_layout(self, node, inputs, |tree, node, inputs| {
                     compute_block_layout(tree, node, inputs, Some(context))
                 })
@@ -1620,6 +1638,7 @@ impl Builder<'_> {
             cell_width: None,
             fixed_table: false,
             text_line: None,
+            holds_floats: false,
             compressed: None,
             intrinsic_limits: [None, None],
         });
@@ -4733,6 +4752,7 @@ fn layout_pass(
             (width, height),
         );
     }
+    mark_floats(&mut builder.nodes, viewport);
     let generation = options.measurer.generation();
     let mut reused = 0;
     if cache.generation == generation && !cache.nodes.is_empty() {
