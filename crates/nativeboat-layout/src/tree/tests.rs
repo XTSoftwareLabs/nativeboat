@@ -1566,6 +1566,24 @@ fn table_cells_align_their_content_vertically() {
     assert_eq!(y("f"), 0.0);
 }
 
+/// Boxes that start their own formatting context sit beside the floats
+/// before them, also those floated inside an earlier sibling, as VS Code's
+/// settings place a boolean's description beside its floated check box.
+#[test]
+fn formatting_context_roots_sit_beside_earlier_floats() {
+    let (dom, result) = lay_out(
+        "<div class=w><div><i class=f></i></div><div id=nested class=flex>a</div></div>\
+         <div class=w><i class=f></i><div id=direct class=flex>a</div></div>\
+         <div class=w><div><i class=f></i></div><div id=clip style='overflow:hidden'>a</div></div>\
+         <div class=w style='position:relative;height:100px'><div style='position:absolute;top:0;left:0;width:200px;padding:12px 14px 26px'>\
+         <div style='height:20px'>Title</div><div><div><i class='f t'>x</i></div><div id=row class=flex>Controls whether</div></div></div></div>",
+        "body { margin: 0; font-size: 10px; line-height: 18px } .w { width: 200px } \
+         .f { float: left; width: 18px; height: 18px; margin-right: 9px } .t { overflow: hidden } \
+         .flex { display: flex }",
+    );
+    let x = |id: &str| rect(&dom, &result, id).x;
+    let found = [x("nested"), x("direct"), x("clip"), x("row") - 14.0];
+    assert_eq!(found, [27.0; 4], "{found:?}");
 /// A text area laid out as a block has the baseline of its first line,
 /// which reaches an inline flex box holding it through a clipping block:
 /// lined up with the strut, the line is as tall as the box. A box without
