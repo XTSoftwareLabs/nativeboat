@@ -142,8 +142,9 @@ fn scroll_position(hwnd: HWND, bar: SCROLLBAR_CONSTANTS) -> i32 {
     info.nPos
 }
 
-/// Moves to where the pointer already is, with the same keys held, reach
-/// no page, as in Chromium: after a click as much as after another move.
+/// Moves to where the pointer already is, with the same buttons held, reach
+/// no page, as in Chromium: after a click as much as after another move,
+/// and whatever modifier keys are held.
 #[test]
 fn moves_to_where_the_pointer_already_is_are_dropped() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -162,7 +163,8 @@ fn moves_to_where_the_pointer_already_is_are_dropped() {
     assert!(!repeated(WM_LBUTTONUP, 0, at(5, 6)), "a release is no move");
     assert!(repeated(WM_MOUSEMOVE, 0, at(5, 6)), "after the click");
     assert!(!repeated(WM_MOUSEMOVE, 0, at(6, 6)), "moved");
-    assert!(!repeated(WM_MOUSEMOVE, 8, at(6, 6)), "another key held");
+    assert!(repeated(WM_MOUSEMOVE, 8, at(6, 6)), "Ctrl held");
+    assert!(!repeated(WM_MOUSEMOVE, 2, at(6, 6)), "another button held");
     assert!(
         !repeated(WM_XBUTTONUP, (2 << 16) | 8, at(6, 6)),
         "an extra button"

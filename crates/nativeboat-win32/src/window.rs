@@ -2299,15 +2299,18 @@ fn wheel_step(window: WindowId, id: u64, dx: f32, dy: f32) -> (f32, f32) {
 }
 
 local! {
-    /// The screen point of the last mouse message and the keys held after
-    /// it.
+    /// The screen point of the last mouse message and the buttons held
+    /// after it.
     static LAST_MOVE: Cell<Option<(POINT, WPARAM)>> = const { Cell::new(None) };
 }
 
 /// Whether a mouse message is a move to where the pointer already is, with
-/// the same keys held, which Windows sends when windows change under a
+/// the same buttons held, which Windows sends when windows change under a
 /// still pointer and when a click releases the mouse; Chromium drops these,
-/// so pages see no mouse move. After a click that changed what is under the
+/// so pages see no mouse move. Modifier keys do not count: Windows sends no
+/// move for a key, so a still pointer's move with Ctrl held came from a
+/// window changing under it, as the caret's input window moves when Ctrl+L
+/// selects a line, and VS Code took it for a Ctrl+hover over a link. After a click that changed what is under the
 /// pointer, VS Code places a hover where the element is, not where a move
 /// last put the pointer.
 fn repeated_move(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
@@ -2317,9 +2320,10 @@ fn repeated_move(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bo
     };
     // SAFETY: converts a point of this live window's client area.
     unsafe { ClientToScreen(hwnd, &mut point) };
-    // The keys the message leaves held: an extra button's high word names
-    // the button, not a held key.
-    let keys = wparam & 0xFFFF;
+    // The buttons the message leaves held: an extra button's high word
+    // names the button, not a held key.
+    let keys =
+        wparam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2) as WPARAM;
     let last = LAST_MOVE.replace(Some((point, keys)));
     message == WM_MOUSEMOVE
         && last.is_some_and(|(at, flags)| at.x == point.x && at.y == point.y && flags == keys)
