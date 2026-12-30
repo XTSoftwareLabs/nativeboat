@@ -1630,6 +1630,14 @@ impl Object {
         Cached::Unknown
     }
 
+    /// An array's length, without a lookup; `None` for other objects.
+    pub(crate) fn array_length(&self) -> Option<u32> {
+        match &self.data().kind {
+            Kind::Array(array) => Some(array.length),
+            _ => None,
+        }
+    }
+
     /// The element at an index of an array that stores it densely, or of a
     /// typed array, read without the general lookup: a dense element is a
     /// plain data property, and a typed array's index outside its bounds
@@ -2241,7 +2249,10 @@ fn fixed_length(length: u32, writable: bool) -> Property {
 }
 
 pub(crate) fn is_length(key: &Key) -> bool {
-    matches!(key, Key::String(name) if name.units() == LENGTH)
+    // Compared as an array of fixed size, which compiles to a few loads
+    // rather than a call to `memcmp`.
+    matches!(key, Key::String(name)
+        if <&[u16; 6]>::try_from(name.units()).is_ok_and(|units| *units == LENGTH))
 }
 
 /// Whether a String wrapper owns this key itself.
@@ -2249,7 +2260,7 @@ fn owned_by_text(text: &JsStr, key: &Key) -> bool {
     matches!(key, Key::Index(index) if (*index as usize) < text.len()) || is_length(key)
 }
 
-const LENGTH: &[u16] = &[0x6C, 0x65, 0x6E, 0x67, 0x74, 0x68];
+const LENGTH: [u16; 6] = [0x6C, 0x65, 0x6E, 0x67, 0x74, 0x68];
 
 /// Sets an array's length: an integral number up to 2³² − 1. Shrinking
 /// deletes elements from the end and stops at a non-configurable one, which

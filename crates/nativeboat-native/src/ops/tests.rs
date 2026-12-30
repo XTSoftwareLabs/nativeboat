@@ -1246,6 +1246,31 @@ fn calls_run_every_kind_of_callable() {
     assert_eq!(thrown(&mut realm, error), "TypeError: g is not a function");
 }
 
+/// A string's units and length and an array's length read at a place in
+/// the program without a lookup; other objects' lengths and units outside
+/// the string take the lookup.
+#[test]
+fn lengths_and_units_read_in_place() {
+    use crate::string::LookupCache;
+    static SITE: LookupCache = LookupCache::new();
+    let mut realm = Realm::new();
+    let length = Key::name("length");
+    let ab = Value::str("ab");
+    let unit = get_at(&mut realm, &ab, &Key::Index(1), &SITE).unwrap();
+    assert_eq!(text(&mut realm, &unit), "b");
+    let outside = get_at(&mut realm, &ab, &Key::Index(2), &SITE).unwrap();
+    assert!(matches!(outside, Value::Undefined));
+    let count = get_at(&mut realm, &ab, &length, &SITE).unwrap();
+    assert!(matches!(count, Value::Number(count) if count == 2.0));
+    let array = Value::Object(realm.array(vec![Value::Null; 3]));
+    let count = get_at(&mut realm, &array, &length, &SITE).unwrap();
+    assert!(matches!(count, Value::Number(count) if count == 3.0));
+    let object = realm.object();
+    object.define(length.clone(), Property::data(Value::Number(5.0)));
+    let count = get_at(&mut realm, &Value::Object(object), &length, &SITE).unwrap();
+    assert!(matches!(count, Value::Number(count) if count == 5.0));
+}
+
 /// One-argument calls of the built-in `charCodeAt` on a string with a
 /// Number, and of Map and Set lookups on their own kinds, are answered in
 /// place; any other method, receiver or arguments are left to the call.
