@@ -882,10 +882,9 @@ impl Realm {
         HOMES.0.borrow_mut().push((self.id, address));
     }
 
-    /// The realm to call a function in from this one: the realm it was made
-    /// in when that one keeps its functions home, else this one.
-    pub(crate) fn home_of(&self, function: &Object) -> Option<*mut Realm> {
-        let home = function.home();
+    /// The realm to call a function made in realm `home` in from this one:
+    /// that realm when it keeps its functions home, else this one (`None`).
+    pub(crate) fn home_of(&self, home: u32) -> Option<*mut Realm> {
         if home == 0 || home == self.id {
             return None;
         }
