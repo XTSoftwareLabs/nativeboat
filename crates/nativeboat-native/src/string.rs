@@ -187,6 +187,17 @@ impl<const N: usize> fmt::Debug for StaticStr<N> {
     }
 }
 
+/// The strings of one code unit below 256.
+static UNITS: [StaticStr<1>; 256] = {
+    let mut units = [const { StaticStr::from_units([0]) }; 256];
+    let mut unit = 0;
+    while unit < 256 {
+        units[unit] = StaticStr::from_units([unit as u16]);
+        unit += 1;
+    }
+    units
+};
+
 /// The payload bits of the UTF-8 continuation byte at `at`.
 const fn continuation(bytes: &[u8], at: usize) -> u32 {
     (bytes[at] as u32) & 0x3f
@@ -296,6 +307,13 @@ impl JsStr {
 
     /// A string of the given code units.
     pub fn from_units(units: &[u16]) -> JsStr {
+        // Strings of one unit below 256, which reads of strings' units and
+        // short slices make in loops, are shared rather than allocated.
+        if let [unit] = units
+            && let Some(shared) = UNITS.get(usize::from(*unit))
+        {
+            return shared.header.str();
+        }
         JsStr::build(units.len(), |slots| slots.copy_from_slice(units))
     }
 
