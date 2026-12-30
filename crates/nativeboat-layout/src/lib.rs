@@ -36,6 +36,6 @@ pub use paint::{Caret, Highlight, Scene, Span, TextQuery, scene, scene_over, sce
 pub use styles::{SelectorState, Styles};
 pub use text::{FontMetrics, TextMeasurer};
 pub use tree::{
-    BoxGeometry, LayoutCache, LayoutOptions, LayoutResult, TextRun, VIDEO_FRAME, layout,
-    layout_cached, media_url, native_control, video_picture,
+    BROKEN_IMAGE, BoxGeometry, LayoutCache, LayoutOptions, LayoutResult, TextRun, VIDEO_FRAME,
+    layout, layout_cached, media_url, native_control, video_picture,
 };

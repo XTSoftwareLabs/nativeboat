@@ -2559,6 +2559,45 @@ fn images(items: &[DisplayItem]) -> Vec<Rect> {
         .collect()
 }
 
+/// Broken images paint Chromium's icon where their boxes show it, but not
+/// in a box too small for it; loaded images paint their pictures.
+#[test]
+fn broken_images_paint_their_icon() {
+    let dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<img id=a src=bad.png><img src=bad.png width=10 height=10><img src=ok.png>",
+    ));
+    let sheets = [SheetRef {
+        sheet: user_agent_stylesheet(),
+        origin: Origin::UserAgent,
+    }];
+    let styles = Styles::compute(&dom, &sheets, &StyleEnvironment::default());
+    let options = LayoutOptions {
+        viewport: (400.0, 300.0),
+        measurer: &Mono,
+        image_size: &|url| (url != "bad.png").then_some((40.0, 20.0)),
+        image_failed: &|url| url == "bad.png",
+    };
+    let layout = layout(&dom, &styles, &options);
+    let painted = scene(&dom, &styles, &layout, (400.0, 300.0));
+    let shown: Vec<(&str, Rect)> = painted
+        .tree
+        .root
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            DisplayItem::Image { rect, url } => Some((url.as_str(), *rect)),
+            _ => None,
+        })
+        .collect();
+    let a = layout.boxes[&dom.get_element_by_id(Dom::DOCUMENT, "a").unwrap()].rect;
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(
+        shown[0],
+        (crate::tree::BROKEN_IMAGE, Rect::new(a.x, a.y, 16.0, 16.0))
+    );
+    assert_eq!(shown[1].0, "ok.png");
+}
+
 #[test]
 fn image_elements_fit_their_pictures_and_clip_them_to_their_content_edge() {
     // The test images are 40 by 20; each box is 80 by 80 unless styled.

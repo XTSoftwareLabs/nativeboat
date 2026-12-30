@@ -1421,6 +1421,7 @@ fn generated_content_needs_items() {
         fixed_table: false,
         text_line: None,
         holds_floats: false,
+        broken_icon: false,
         compressed: None,
         intrinsic_limits: [None, None],
     });
@@ -1778,6 +1779,19 @@ fn failed_images_lay_out_as_broken_images() {
     // An inline-block takes its width, as a block does.
     assert_eq!(size("inline-block"), (300.0, 16.0));
     assert_eq!(size("fine"), (300.0, 150.0));
+    // The icons start the boxes that show them.
+    let icon = |id: &str| {
+        let node = dom.get_element_by_id(Dom::DOCUMENT, id).unwrap();
+        result.broken_images.get(&node).copied()
+    };
+    let text = rect(&dom, &result, "text");
+    assert_eq!(icon("text"), Some(Rect::new(text.x, text.y, 16.0, 16.0)));
+    assert_eq!(
+        icon("none").map(|icon| (icon.width, icon.height)),
+        Some((16.0, 16.0))
+    );
+    assert_eq!(icon("empty"), None);
+    assert_eq!(icon("fine"), None);
 }
 
 #[test]
