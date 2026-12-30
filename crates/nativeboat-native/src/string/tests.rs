@@ -74,6 +74,20 @@ fn substrings_share_long_buffers_and_compare_by_content() {
     assert_eq!(long.to_rust_lossy(), "quick brown fox jumps over");
 }
 
+/// Strings of one unit below 256 are shared rather than allocated, and
+/// appending to one leaves it as it was; other units are their own.
+#[test]
+fn single_units_below_256_are_shared() {
+    let a = JsStr::from_units(&[0x61]);
+    assert!(a.ptr_eq(&JsStr::from_units(&[0x61])));
+    assert_eq!(a.to_rust_lossy(), "a");
+    assert_eq!(JsStr::from_units(&[0xff]).units(), [0xff]);
+    let wide = JsStr::from_units(&[0x4e2d]);
+    assert!(!wide.ptr_eq(&JsStr::from_units(&[0x4e2d])));
+    assert_eq!(a.concat(&JsStr::from("b")).to_rust_lossy(), "ab");
+    assert_eq!(a.to_rust_lossy(), "a");
+}
+
 #[test]
 fn static_strings_are_shared_without_counting() {
     static ASCII: StaticStr<3> = StaticStr::new("pos");
