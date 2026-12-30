@@ -594,6 +594,54 @@ fn pointer_input_and_hover() {
     ));
 }
 
+/// Related targets in shadow trees are retargeted as targets are (DOM, the
+/// dispatch algorithm), as in Chromium: VS Code's context menu, in a shadow
+/// root, covers the editor with a block, and the editor's `mouseleave`
+/// names the menu's host; out and over events within a shadow tree stay in
+/// it.
+#[test]
+fn pointers_coming_over_shadow_trees_leave_light_ancestors() {
+    let mut page = fixture(PAGE);
+    page.check(
+        r#"
+        const idOf = (element) => element[Object.getOwnPropertySymbols(element).find((symbol) => String(symbol) === 'Symbol(nativeboat.node)')];
+        const editor = document.createElement('div');
+        const span = editor.appendChild(document.createElement('div')).appendChild(document.createElement('span'));
+        const host = document.createElement('div');
+        document.body.append(editor, host);
+        const view = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('div'));
+        const block = view.appendChild(document.createElement('div'));
+        const log = [];
+        editor.addEventListener('mouseleave', (event) => log.push('leave ' + (event.relatedTarget === host)));
+        editor.addEventListener('mouseover', () => log.push('over editor'));
+        host.addEventListener('mouseenter', () => log.push('enter host'));
+        view.addEventListener('mouseenter', () => log.push('enter view'));
+        web.pointer('move', idOf(span), { clientX: 1, clientY: 1 });
+        eq(log, ['over editor'], 'over');
+        log.length = 0;
+        web.pointer('move', idOf(block), { clientX: 1, clientY: 1 });
+        eq(log, ['leave true', 'enter host', 'enter view'], 'boundary');
+        // Within the shadow tree, the out and over events stay in it: the
+        // host would be its own related target.
+        let seen = null;
+        document.addEventListener('mouseout', (event) => log.push('document out ' + (event.relatedTarget === host)));
+        view.addEventListener('mouseout', (event) => { seen = event; log.push('view out ' + (event.relatedTarget === view)); });
+        log.length = 0;
+        web.pointer('move', idOf(view), { clientX: 1, clientY: 1 });
+        eq(log, ['view out true'], 'inside');
+        eq([seen.target, seen.relatedTarget], [null, null], 'cleared');
+        log.length = 0;
+        web.pointer('move', idOf(span), { clientX: 1, clientY: 1 });
+        eq(log, ['view out false', 'document out false', 'over editor'], 'back');
+        const focus = new FocusEvent('focusout', { relatedTarget: block, composed: true, bubbles: true });
+        let related = null;
+        document.addEventListener('focusout', (event) => { related = event.relatedTarget; });
+        span.dispatchEvent(focus);
+        eq([related, focus.relatedTarget], [host, host], 'focus');
+        "#,
+    );
+}
+
 /// A captured pointer's moves and release go to the element that captured
 /// it wherever the pointer is, as in Chromium: VS Code's minimap slider
 /// listens on itself for a drag's moves, and natively the drag stopped once

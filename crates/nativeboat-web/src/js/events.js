@@ -571,7 +571,26 @@ const dispatch = (target, event, legacy) => {
   state.dispatching = true;
   state.target = target;
   const path = [];
-  for (let current = target; current; current = parentOf(current, event, target)) path.push(current);
+  // A related target in a shadow tree is retargeted for each listener, as
+  // the target is; the path stops where a node would be its own related
+  // target, and an event whose target is its own goes nowhere (DOM, the
+  // dispatch algorithm): VS Code's editor leaving for its context menu sees
+  // the menu's shadow host, as in Chromium.
+  const related = shadowRootIds.length && !legacy && isNode(event._relatedTarget) ? event._relatedTarget : null;
+  const relatedTargets = related ? [] : null;
+  const root = related ? native.root(idOf(target)) : null;
+  const inDocument = related ? native.shadowHost(root) === null : true;
+  if (!related || retargetFor(related, target) !== target || target === related) {
+    for (let current = target; current; current = parentOf(current, event, target)) {
+      if (related) {
+        const own = retargetFor(related, current);
+        const inside = current === global || inDocument || (isNode(current) && native.root(idOf(current)) === root);
+        if (current !== target && !inside && current === own) break;
+        relatedTargets.push(own);
+      }
+      path.push(current);
+    }
+  }
   state.path = path;
   if (legacy) state.target = legacy;
   // Listeners outside a shadow tree see its host as the target.
@@ -581,17 +600,24 @@ const dispatch = (target, event, legacy) => {
   const phaseAt = (index, other) => (index === 0 || (targets && targets[index] === path[index]) ? 2 : other);
   for (let index = path.length - 1; index >= 0 && !state.stop; index--) {
     if (targets) state.target = targets[index];
+    if (relatedTargets) event._relatedTarget = relatedTargets[index];
     invoke(path[index], event, phaseAt(index, 1), true);
   }
   for (let index = 0; index < path.length && !state.stop; index++) {
     if (index > 0 && !state.bubbles && phaseAt(index, 3) !== 2) continue;
     if (targets) state.target = targets[index];
+    if (relatedTargets) event._relatedTarget = relatedTargets[index];
     invoke(path[index], event, phaseAt(index, 3), false);
   }
   // A target left inside a shadow tree is cleared, as browsers do.
-  if (targets) {
+  if (targets && path.length) {
     const last = targets[targets.length - 1];
-    state.target = isNode(last) && native.shadowHost(native.root(idOf(last))) !== null ? null : last;
+    const lastRelated = relatedTargets?.[relatedTargets.length - 1];
+    const inShadow = (node) => isNode(node) && native.shadowHost(native.root(idOf(node))) !== null;
+    if (inShadow(last) || inShadow(lastRelated)) {
+      state.target = null;
+      if (relatedTargets) event._relatedTarget = null;
+    } else state.target = last;
   }
   state.dispatching = false;
   state.phase = 0;
