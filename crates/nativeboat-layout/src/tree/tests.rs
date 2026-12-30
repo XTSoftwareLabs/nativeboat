@@ -1566,6 +1566,24 @@ fn table_cells_align_their_content_vertically() {
     assert_eq!(y("f"), 0.0);
 }
 
+/// A text area laid out as a block has the baseline of its first line,
+/// which reaches an inline flex box holding it through a clipping block:
+/// lined up with the strut, the line is as tall as the box. A box without
+/// text gives its bottom edge, below which the strut's descent reaches.
+#[test]
+fn text_areas_give_their_containers_their_first_baseline() {
+    let (dom, result) = lay_out(
+        "<div><div class=wrap><div class=clip><textarea id=area></textarea></div></div></div><div id=next></div>\
+         <div><div class=wrap><div class=clip><div class=plain></div></div></div></div><div id=after></div>",
+        "body { margin: 0; font-size: 10px; line-height: 20px } .wrap { display: inline-flex } \
+         .clip { overflow: hidden } textarea, .plain { display: block; width: 50px; height: 30px; \
+         margin: 0; padding: 0; border: 0; font-size: 10px; line-height: 20px }",
+    );
+    assert_eq!(rect(&dom, &result, "area").height, 30.0);
+    assert_eq!(rect(&dom, &result, "next").y, 30.0);
+    assert!(rect(&dom, &result, "after").y > 60.0);
+}
+
 #[test]
 fn baseline_alignment_lines_up_first_lines() {
     let (dom, result) = lay_out(

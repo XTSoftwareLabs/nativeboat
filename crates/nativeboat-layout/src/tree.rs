@@ -303,10 +303,9 @@ struct Node {
     /// Whether a table's columns take their widths from its first row
     /// (`table-layout: fixed` with a width).
     fixed_table: bool,
-    /// A control showing a line of text, as a text field: the line's height
-    /// and how far below its top the baseline lies. The line sits in the
-    /// middle of the content box and gives the box its baseline.
-    text_line: Option<(f32, f32)>,
+    /// A control showing text, as a text field or a text area: where its
+    /// line of text lies, which gives the box its baseline.
+    text_line: Option<TextLine>,
     /// A replaced element's style with its percentage `width` and
     /// `max-width` resolved against zero, which its min-content
     /// contribution takes where they are cyclic.
@@ -730,38 +729,48 @@ fn layout_beside_floats(
     layout_text(tree, node, inputs, &content, Some(&bands))
 }
 
+/// The line of text a control shows: its height, how far below its top the
+/// baseline lies, and whether it sits in the middle of the content box, as
+/// a one-line field's, or at its top, as a text area's first line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TextLine {
+    height: f32,
+    above: f32,
+    centered: bool,
+}
+
+/// Where a text control's baseline lies below its border box's top, in a
+/// box `height` tall: on its line of text.
+fn text_baseline(node: &Node, height: f32, line: TextLine) -> f32 {
+    let style = &node.style;
+    let top = style.padding.top.resolve_or_zero(None, CalcStore::resolve)
+        + style.border.top.resolve_or_zero(None, CalcStore::resolve);
+    if !line.centered {
+        return top + line.above;
+    }
+    let below = style
+        .padding
+        .bottom
+        .resolve_or_zero(None, CalcStore::resolve)
+        + style
+            .border
+            .bottom
+            .resolve_or_zero(None, CalcStore::resolve);
+    let content = height - top - below;
+    top + (content - line.height) / 2.0 + line.above
+}
+
 /// Where the baseline of an atomic box lies below its border box's top:
 /// that of its first line, or the first row of a table; a text field's
 /// line of text, in the middle of its content box, as Chromium places it; a
-/// replaced element or a box without lines, or one that clips its content,
-/// sits on its bottom edge.
+/// replaced element or a box without lines, as a text area, or one that
+/// clips its content, sits on its bottom edge.
 fn atom_baseline(node: &Node, output: &LayoutOutput) -> f32 {
     let bottom = output.size.height;
     let clips = node.style.overflow.x != taffy::Overflow::Visible
         || node.style.overflow.y != taffy::Overflow::Visible;
-    if let Some((line, above)) = node.text_line {
-        let top = node
-            .style
-            .padding
-            .top
-            .resolve_or_zero(None, CalcStore::resolve)
-            + node
-                .style
-                .border
-                .top
-                .resolve_or_zero(None, CalcStore::resolve);
-        let below = node
-            .style
-            .padding
-            .bottom
-            .resolve_or_zero(None, CalcStore::resolve)
-            + node
-                .style
-                .border
-                .bottom
-                .resolve_or_zero(None, CalcStore::resolve);
-        let content = bottom - top - below;
-        return top + (content - line) / 2.0 + above;
+    if let Some(line) = node.text_line.filter(|line| line.centered) {
+        return text_baseline(node, bottom, line);
     }
     match node.kind {
         Kind::Leaf { .. } => bottom,
@@ -1235,6 +1244,11 @@ fn compute_node_kind(
                     measure_leaf(width, height, ratio, known, available.width)
                 });
             output.margins_can_collapse_through |= marker;
+            // A text control in block or flex layout has the first baseline
+            // of its text, as its container's baseline may come from it.
+            output.baselines.first = tree.nodes[index]
+                .text_line
+                .map(|line| text_baseline(&tree.nodes[index], output.size.height, line));
             if !tree.nodes[index].children.is_empty() {
                 // Positioned author decorations use this control's
                 // already measured box without changing its size.
@@ -3156,15 +3170,21 @@ impl Builder<'_> {
                     | ControlKind::Password
                     | ControlKind::ComboBox
                     | ControlKind::Button
+                    | ControlKind::TextArea
             ) {
                 let measurer = self.options.measurer;
-                let line = if matches!(kind, ControlKind::TextBox | ControlKind::Password) {
+                let height = if matches!(kind, ControlKind::TextBox | ControlKind::Password) {
                     field_line_height(style, measurer)
                 } else {
                     line_height(style, measurer)
                 };
-                let above = above_baseline(measurer, &font_of(style), line);
-                self.nodes[index].text_line = Some((line, above));
+                let above = above_baseline(measurer, &font_of(style), height);
+                self.nodes[index].text_line = Some(TextLine {
+                    height,
+                    above,
+                    // A text area's text starts on its first line.
+                    centered: kind != ControlKind::TextArea,
+                });
             }
             if matches!(kind, ControlKind::CheckBox | ControlKind::Radio) && style.author_appearance
             {
