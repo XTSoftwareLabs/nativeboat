@@ -474,6 +474,7 @@ pub(crate) fn on_collecting_thread() -> bool {
 }
 
 /// Whether enough objects were made since the last collection for another.
+#[inline]
 pub fn due() -> bool {
     with_registry(|registry| registry.made.get() >= THRESHOLD && !registry.collecting.get())
         .unwrap_or(false)
@@ -492,11 +493,18 @@ pub struct Collected {
 
 /// Collects when enough objects were made since the last collection, as
 /// the host does between its steps; `NATIVEBOAT_TRACE_GC` reports each
-/// collection on standard error.
+/// collection on standard error. Every call checks, so the check is inlined
+/// and the collection is not.
+#[inline]
 pub fn collect_when_due() {
-    if !due() {
-        return;
+    if due() {
+        collect_due();
     }
+}
+
+#[cold]
+#[inline(never)]
+fn collect_due() {
     let start = crate::platform::now();
     // Objects alive, and those the registry still has entries for: the
     // memory of those gone stays until their entries go.
