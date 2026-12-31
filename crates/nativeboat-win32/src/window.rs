@@ -2299,15 +2299,18 @@ fn wheel_step(window: WindowId, id: u64, dx: f32, dy: f32) -> (f32, f32) {
 }
 
 local! {
-    /// The screen point of the last mouse message and the keys held after
-    /// it.
+    /// The screen point of the last mouse message and the buttons held
+    /// after it.
     static LAST_MOVE: Cell<Option<(POINT, WPARAM)>> = const { Cell::new(None) };
 }
 
 /// Whether a mouse message is a move to where the pointer already is, with
-/// the same keys held, which Windows sends when windows change under a
+/// the same buttons held, which Windows sends when windows change under a
 /// still pointer and when a click releases the mouse; Chromium drops these,
-/// so pages see no mouse move. After a click that changed what is under the
+/// so pages see no mouse move. Modifier keys do not count: Windows sends no
+/// move for a key, so a still pointer's move with Ctrl held came from a
+/// window changing under it, as the caret's input window moves when Ctrl+L
+/// selects a line, and VS Code took it for a Ctrl+hover over a link. After a click that changed what is under the
 /// pointer, VS Code places a hover where the element is, not where a move
 /// last put the pointer.
 fn repeated_move(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
@@ -2317,9 +2320,10 @@ fn repeated_move(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bo
     };
     // SAFETY: converts a point of this live window's client area.
     unsafe { ClientToScreen(hwnd, &mut point) };
-    // The keys the message leaves held: an extra button's high word names
-    // the button, not a held key.
-    let keys = wparam & 0xFFFF;
+    // The buttons the message leaves held: an extra button's high word
+    // names the button, not a held key.
+    let keys =
+        wparam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2) as WPARAM;
     let last = LAST_MOVE.replace(Some((point, keys)));
     message == WM_MOUSEMOVE
         && last.is_some_and(|(at, flags)| at.x == point.x && at.y == point.y && flags == keys)
@@ -2478,9 +2482,8 @@ pub(crate) fn control_pointer(
         {
             pointer(window, hwnd, message, wparam, lparam, false);
         }
-        WM_MOUSELEAVE => {
+        WM_MOUSELEAVE if leave(window) => {
             LAST_MOVE.set(None);
-            leave(window);
         }
         _ => {}
     }
@@ -2502,7 +2505,11 @@ pub(crate) fn control_cursor(window: WindowId) -> bool {
     true
 }
 
-fn leave(window: WindowId) {
+/// Tells the page the pointer left the window, unless a press holds it or
+/// it only went over one of the window's own child windows; returns whether
+/// it left. Over a child window the pointer stays where it was, so the
+/// moves Windows then sends from the child to the same point are no moves.
+fn leave(window: WindowId) -> bool {
     // A press in the window holds the pointer until it is released.
     // SAFETY: reads this thread's capture and the window it belongs to; the
     // handles are compared only.
@@ -2511,7 +2518,7 @@ fn leave(window: WindowId) {
         (!captured.is_null()).then(|| GetAncestor(captured, GA_ROOT))
     };
     if captor.is_some() && captor == hwnd(window) {
-        return;
+        return false;
     }
     let mut point = POINT::default();
     // SAFETY: reads the cursor position and the window under it.
@@ -2534,6 +2541,7 @@ fn leave(window: WindowId) {
             },
         );
     }
+    !inside
 }
 
 /// Gives the owning application the first chance to cancel a queued key.
@@ -2917,9 +2925,10 @@ fn handle(
             Some(0)
         }
         WM_MOUSELEAVE => {
-            LAST_MOVE.set(None);
             scrollbar::leave(window, id);
-            leave(window);
+            if leave(window) {
+                LAST_MOVE.set(None);
+            }
             Some(0)
         }
         WM_SETCURSOR if (lparam & 0xFFFF) as u32 == HTCLIENT => {
