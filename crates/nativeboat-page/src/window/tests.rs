@@ -139,7 +139,7 @@ fn dragged_elements_show_painted_on_their_own_by_the_pointer() {
     let fixture = Fixture::new();
     fixture.window.render();
     let page = fixture.window.page();
-    let editor = page.element_from_point(10.0, 10.0).unwrap().0;
+    let editor = page.element_from_point(10.0, 10.0).unwrap();
     assert!(page.show_drag_image(editor, (2.0, 3.0), (10.0, 10.0)));
     page.move_drag_image((20.0, 20.0));
     page.hide_drag_image();
