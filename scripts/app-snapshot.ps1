@@ -12,6 +12,7 @@
 # `dclick:X,Y`, `tclick:X,Y` (a triple click), `drag:X1,Y1,X2,Y2` (client
 # pixels) and `shot:NAME` (saves shot-NAME.png);
 # `shotall:NAME` saves every visible window of the process (shot-NAME-N.png).
+# `size:WIDTH,HEIGHT` resizes the main window to that client size.
 # `eval:NAME=EXPRESSION` evaluates script in the page through the DevTools
 # protocol of an application started with --remote-debugging-port (CDP_PORT,
 # 9333 by default), such as Electron, and saves the value in eval-NAME.txt;
@@ -72,6 +73,18 @@ public static class Snapshot {
     }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int width, int height, uint flags);
+    // Resizes the window so that its client area is width x height.
+    public static void Size(IntPtr window, int width, int height) {
+        RECT outer, inner;
+        GetWindowRect(window, out outer);
+        GetClientRect(window, out inner);
+        int frameWidth = (outer.Right - outer.Left) - (inner.Right - inner.Left);
+        int frameHeight = (outer.Bottom - outer.Top) - (inner.Bottom - inner.Top);
+        // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+        SetWindowPos(window, IntPtr.Zero, 0, 0, width + frameWidth, height + frameHeight, 0x0002 | 0x0004 | 0x0010);
+    }
     [DllImport("user32.dll", EntryPoint = "PostMessageW")] static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendMessageTimeout(IntPtr h, uint message, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code, uint type);
@@ -410,6 +423,7 @@ foreach ($step in $Steps | Where-Object { $_ }) {
             $x1, $y1, $x2, $y2 = $value -split ','
             [Snapshot]::Drag($handle, [int]$x1, [int]$y1, [int]$x2, [int]$y2)
         }
+        'size' { $w, $h = $value -split ','; [Snapshot]::Size($handle, [int]$w, [int]$h) }
         'shot' { "shot $($value.Trim()): $(Save-Window $handle (Join-Path $OutputDirectory "shot-$($value.Trim()).png"))" }
         'dump' {
             # The description is rewritten at most once a second, a second
