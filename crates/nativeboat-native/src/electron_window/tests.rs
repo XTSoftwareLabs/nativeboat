@@ -307,6 +307,86 @@ fn page_loads_and_window_messages_become_events() {
 }
 
 #[test]
+fn screen_readers_and_the_program_change_accessibility_support() {
+    let mut session = shimforge::Session::new();
+    shimforge::mock!(session, crate::electron_app::screen_reader, fn() -> bool)
+        .expect()
+        .returning(|| false);
+    let mut realm = Realm::new();
+    realm.node_library = Some(library);
+    let emitter = event_emitter(&mut realm).unwrap().unwrap();
+    let (instance, contents, app) = (realm.object(), realm.object(), realm.object());
+    for object in [&instance, &contents, &app] {
+        make_emitter(&mut realm, &emitter, object, None).unwrap();
+    }
+    crate::electron_app::install(&realm, &app);
+    realm.register_electron_window(5, instance, contents);
+    realm.electron_app = Some(app.clone());
+    let log = Log::default();
+    let listener = recorder(&realm, &log, "changed");
+    listen(&mut realm, &app, "accessibility-support-changed", listener);
+    let target = Value::Object(app.clone());
+    let call = |realm: &mut Realm, name: &str, args: &[Value]| {
+        let method = ops::get(realm, &target, &Key::name(name)).unwrap();
+        ops::call(realm, &method, target.clone(), args)
+    };
+    assert!(matches!(
+        call(&mut realm, "isAccessibilitySupportEnabled", &[]),
+        Ok(Value::Boolean(false))
+    ));
+    let context = (&mut realm as *mut Realm).cast::<c_void>();
+    // A screen reader that starts turns support on, which is told once.
+    // SAFETY: the realm outlives these calls on this thread.
+    unsafe {
+        assert!(window_event(context, 5, WindowEvent::ScreenReader));
+        assert!(window_event(context, 5, WindowEvent::ScreenReader));
+    }
+    assert_eq!(entries(&log), ["changed true"]);
+    assert!(matches!(
+        call(&mut realm, "isAccessibilitySupportEnabled", &[]),
+        Ok(Value::Boolean(true))
+    ));
+    // The program's choices are told, even one that changes nothing.
+    call(
+        &mut realm,
+        "setAccessibilitySupportEnabled",
+        &[Value::Boolean(true)],
+    )
+    .unwrap();
+    let property = Key::name("accessibilitySupportEnabled");
+    ops::set(&mut realm, &target, &property, Value::Boolean(false)).unwrap();
+    assert_eq!(entries(&log), ["changed true", "changed false"]);
+    // Turned off, support comes back when a screen reader asks again.
+    // SAFETY: as above.
+    unsafe { window_event(context, 5, WindowEvent::ScreenReader) };
+    assert_eq!(entries(&log), ["changed true"]);
+    // A listener's error reaches the program that chose, or waits for the
+    // host step; without an app, nobody is told.
+    let throwing = realm.function("", 0, false, |realm, _, _| {
+        Err(realm.throw(crate::ErrorKind::Range, "listener"))
+    });
+    listen(
+        &mut realm,
+        &app,
+        "accessibility-support-changed",
+        Value::Object(throwing),
+    );
+    assert!(call(&mut realm, "setAccessibilitySupportEnabled", &[]).is_err());
+    assert_eq!(entries(&log), ["changed false"]);
+    // SAFETY: as above.
+    unsafe { window_event(context, 5, WindowEvent::ScreenReader) };
+    assert_eq!(realm.host_errors.len(), 1);
+    realm.electron_app = None;
+    realm.electron_accessibility_seen = false;
+    // SAFETY: as above.
+    unsafe { window_event(context, 5, WindowEvent::ScreenReader) };
+    assert_eq!(realm.host_errors.len(), 1);
+    assert!(realm.electron_accessibility_seen);
+    assert_eq!(entries(&log), ["changed true"]);
+    drop(session);
+}
+
+#[test]
 fn keys_reach_before_input_listeners_which_may_keep_them_from_the_page() {
     let mut realm = Realm::new();
     realm.node_library = Some(library);
