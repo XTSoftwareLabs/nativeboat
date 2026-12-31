@@ -17,6 +17,16 @@ fn close(actual: Color, expected: Color) -> bool {
         && (actual.a - expected.a).abs() < 0.01
 }
 
+/// Relative luminance is WCAG's, as Chromium computes it.
+#[test]
+fn relative_luminance_is_wcags() {
+    assert_eq!(Color::BLACK.relative_luminance(), 0.0);
+    assert!((Color::WHITE.relative_luminance() - 1.0).abs() < 1e-6);
+    // Dark channels are linear; others follow the sRGB curve.
+    assert!((Color::rgb(10, 10, 10).relative_luminance() - 0.003_035).abs() < 1e-5);
+    assert!((Color::rgb(31, 31, 31).relative_luminance() - 0.013_702).abs() < 1e-5);
+}
+
 #[test]
 fn keywords_and_names() {
     assert_eq!(parse("red"), Some(Color::rgb(255, 0, 0)));

@@ -32,6 +32,7 @@ fn theme() -> Scrollbars {
         }),
         corner: background,
         platform: None,
+        colors: None,
     }
 }
 
@@ -185,7 +186,15 @@ fn scrollbars_with_nothing_to_scroll_paint_no_thumb() {
     for look in [Look::Classic, Look::Fluent] {
         let geometry = fits(look.thickness(1.0), look.button_length(1.0));
         let mut items = Vec::new();
-        platform_items(look, &geometry, (0.0, 0.0), (None, None), 1.0, &mut items);
+        platform_items(
+            look,
+            None,
+            &geometry,
+            (0.0, 0.0),
+            (None, None),
+            1.0,
+            &mut items,
+        );
         let thumb = if look == Look::Classic {
             Color::rgb(193, 193, 193)
         } else {
@@ -417,7 +426,15 @@ fn fluent_scrollbars_paint_as_chromium_does_since_release_135() {
     );
     let mut items = Vec::new();
     let none = (None, None);
-    platform_items(Look::Fluent, &geometry, (0.0, 50.0), none, 1.0, &mut items);
+    platform_items(
+        Look::Fluent,
+        None,
+        &geometry,
+        (0.0, 50.0),
+        none,
+        1.0,
+        &mut items,
+    );
     let (track, thumb) = (Color::rgb(252, 252, 252), Color::rgb(139, 139, 139));
     // Arrows keep their color where the content cannot scroll further.
     assert_eq!(
@@ -459,6 +476,7 @@ fn fluent_scrollbars_paint_as_chromium_does_since_release_135() {
     let pointer = (Some(Hit::Thumb(1)), Some(Hit::Button(1, false)));
     platform_items(
         Look::Fluent,
+        None,
         &geometry,
         (0.0, 50.0),
         pointer,
@@ -470,6 +488,69 @@ fn fluent_scrollbars_paint_as_chromium_does_since_release_135() {
     assert_eq!(up[1].0 - up[0].0, 7.0);
 }
 
+/// Fluent scrollbars that `scrollbar-color` styles keep their shapes in its
+/// colors, as VS Code's webviews get them: the track and buttons in the
+/// track color, the thumb and arrows in the thumb color. A hovered or
+/// pressed part stands out from its own color and then from its
+/// background, as Chromium blends them toward white over a dark track.
+#[test]
+fn fluent_scrollbars_paint_in_scrollbar_colors() {
+    let geometry = fluent_geometry(1.0);
+    let (thumb, track) = (Color::rgba(121, 121, 121, 0.4), Color::rgb(31, 31, 31));
+    let colored = Some((thumb, track));
+    let mut items = Vec::new();
+    let none = (None, None);
+    platform_items(
+        Look::Fluent,
+        colored,
+        &geometry,
+        (0.0, 50.0),
+        none,
+        1.0,
+        &mut items,
+    );
+    assert_eq!(
+        colors(&items),
+        [
+            track, thumb, thumb, thumb, track, thumb, thumb, thumb, track
+        ]
+    );
+    let mut items = Vec::new();
+    let pointer = (Some(Hit::Thumb(1)), Some(Hit::Button(1, false)));
+    platform_items(
+        Look::Fluent,
+        colored,
+        &geometry,
+        (0.0, 50.0),
+        pointer,
+        1.0,
+        &mut items,
+    );
+    let (lit, button) = (Color::rgb(167, 167, 167), Color::rgb(72, 72, 72));
+    assert_eq!(colors(&items)[4..9], [track, lit, button, lit, thumb]);
+    // A transparent thumb stays transparent, and over a light track parts
+    // darken toward Chromium's darkest gray; one that already stands out
+    // keeps its color.
+    let light = Some((Color::TRANSPARENT, Color::rgb(240, 240, 240)));
+    let mut items = Vec::new();
+    platform_items(
+        Look::Fluent,
+        light,
+        &geometry,
+        (0.0, 50.0),
+        pointer,
+        1.0,
+        &mut items,
+    );
+    let found = colors(&items);
+    assert_eq!(found[5], Color::TRANSPARENT);
+    assert!(found[6].r < 240, "{:?}", found[6]);
+    assert_eq!(
+        blend_for_contrast(Color::BLACK, Color::WHITE, 3.0),
+        Color::BLACK
+    );
+}
+
 #[test]
 fn fluent_arrows_fit_device_pixels_at_fractional_scales() {
     // At 125% a button 19 by 23 device pixels holds an arrow 13 wide and 7
@@ -478,6 +559,7 @@ fn fluent_arrows_fit_device_pixels_at_fractional_scales() {
     let mut items = Vec::new();
     platform_items(
         Look::Fluent,
+        None,
         &geometry,
         (0.0, 50.0),
         (None, None),

@@ -167,6 +167,13 @@ fn standard_scrollbars_override_parts_without_changing_scrollability() {
     );
     assert_eq!(a.axes[1].thumb.0[1].background, Color::rgb(255, 0, 0));
     assert_eq!(a.axes[1].bar.0[0].background, Color::rgb(0, 0, 255));
+    // Only bars that `scrollbar-color` alone styles keep a look's shapes in
+    // its colors: thin ones do not.
+    assert_eq!(a.colors, None);
+    assert_eq!(
+        styles.scrollbars(id("b")).unwrap().colors,
+        Some((Color::rgb(255, 0, 0), Color::rgb(0, 0, 255)))
+    );
     assert_eq!(
         styles.get(id("b")).unwrap().scrollbar_width,
         nativeboat_css::types::ScrollbarWidth::Auto

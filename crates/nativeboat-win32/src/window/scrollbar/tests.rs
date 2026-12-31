@@ -34,6 +34,7 @@ fn theme() -> Scrollbars {
         }),
         corner: background,
         platform: None,
+        colors: None,
     }
 }
 

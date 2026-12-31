@@ -2013,8 +2013,12 @@ impl Painter<'_> {
                 thickness,
             }
         });
-        let styled = self.styles.scrollbars(*node);
         let (look, pixel) = self.layout.scrollbars;
+        // Bars that only `scrollbar-color` styles may keep the look's
+        // shapes, in its colors.
+        let styled = self.styles.scrollbars(*node);
+        let colors = styled.and_then(|style| style.colors_under(look));
+        let styled = styled.filter(|_| colors.is_none());
         let parts = if styled.is_some() {
             (0.0, scrollbar::MINIMUM_THUMB)
         } else {
@@ -2034,9 +2038,15 @@ impl Painter<'_> {
         ])];
         match styled {
             Some(style) => scrollbar::styled_items(style, &bars, hover, pressed, &mut items),
-            None => {
-                scrollbar::platform_items(look, &bars, scroll, (hover, pressed), pixel, &mut items)
-            }
+            None => scrollbar::platform_items(
+                look,
+                colors,
+                &bars,
+                scroll,
+                (hover, pressed),
+                pixel,
+                &mut items,
+            ),
         }
         items.push(DisplayItem::PopTransform);
         if items.len() > 2 {
@@ -3224,18 +3234,21 @@ impl Painter<'_> {
             scroll_y,
             // Scrollbars no author CSS styles are drawn as the browser's.
             scrollbars: Some(Box::new(
-                self.styles.scrollbars(*node).cloned().unwrap_or_else(|| {
-                    let axis = |overflow: Overflow| {
-                        (
-                            matches!(overflow, Overflow::Auto | Overflow::Scroll),
-                            overflow == Overflow::Scroll,
+                self.styles.scrollbars(*node).cloned().map_or_else(
+                    || {
+                        let axis = |overflow: Overflow| {
+                            (
+                                matches!(overflow, Overflow::Auto | Overflow::Scroll),
+                                overflow == Overflow::Scroll,
+                            )
+                        };
+                        nativeboat_ir::Scrollbars::platform(
+                            self.layout.scrollbars.0,
+                            [axis(style.overflow_x), axis(style.overflow_y)],
                         )
-                    };
-                    nativeboat_ir::Scrollbars::platform(
-                        self.layout.scrollbars.0,
-                        [axis(style.overflow_x), axis(style.overflow_y)],
-                    )
-                }),
+                    },
+                    |bars| bars.under(self.layout.scrollbars.0),
+                ),
             )),
             clip,
             opacity: (frame.opacity < 1.0).then_some(frame.opacity),
@@ -3684,14 +3697,17 @@ pub fn scene_over(
         scrollbars: Some(Box::new(
             html.and_then(|node| styles.scrollbars(node))
                 .cloned()
-                .unwrap_or_else(|| {
-                    let axis =
-                        |overflow: Overflow| (!fixed(overflow), overflow == Overflow::Scroll);
-                    nativeboat_ir::Scrollbars::platform(
-                        layout.scrollbars.0,
-                        [axis(overflow_x), axis(overflow_y)],
-                    )
-                }),
+                .map_or_else(
+                    || {
+                        let axis =
+                            |overflow: Overflow| (!fixed(overflow), overflow == Overflow::Scroll);
+                        nativeboat_ir::Scrollbars::platform(
+                            layout.scrollbars.0,
+                            [axis(overflow_x), axis(overflow_y)],
+                        )
+                    },
+                    |bars| bars.under(layout.scrollbars.0),
+                ),
         )),
         items: vec![DisplayItem::Fill {
             rect: Rect::new(0.0, 0.0, content_width, content_height),

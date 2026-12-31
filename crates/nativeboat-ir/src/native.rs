@@ -600,6 +600,11 @@ pub struct Scrollbars {
     /// them in, with arrow buttons; their parts' paint is then unused.
     #[serde(default)]
     pub platform: Option<crate::scrollbar::Look>,
+    /// The thumb and track colors of `scrollbar-color`, when it is all that
+    /// styles the bars: a look that keeps its shapes for them paints its
+    /// parts in these colors (see [`Scrollbars::under`]).
+    #[serde(default)]
+    pub colors: Option<(Color, Color)>,
 }
 
 impl ScrollbarPaint {
@@ -634,7 +639,25 @@ impl Scrollbars {
             }),
             corner: hidden,
             platform: Some(look),
+            colors: None,
         }
+    }
+
+    /// The scrollbars as the browser draws them in `look`: Fluent ones keep
+    /// their shapes in the colors `scrollbar-color` gives them, as Chromium
+    /// draws them, where other looks paint those colors as author styles.
+    pub fn under(mut self, look: crate::scrollbar::Look) -> Self {
+        if self.colors_under(look).is_some() {
+            self.platform = Some(look);
+        }
+        self
+    }
+
+    /// The thumb and track colors `look` paints the bars in, if it keeps
+    /// its shapes for `scrollbar-color`'s.
+    pub fn colors_under(&self, look: crate::scrollbar::Look) -> Option<(Color, Color)> {
+        self.colors
+            .filter(|_| look == crate::scrollbar::Look::Fluent)
     }
 }
 
