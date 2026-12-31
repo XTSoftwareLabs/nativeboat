@@ -241,6 +241,51 @@ fn native_image_clipboard_reads_png_first_and_falls_back_to_dib() {
 }
 
 #[test]
+fn clipboard_contents_carry_the_image_as_a_png_file() {
+    let store = Store::default();
+    let mut session = Session::new();
+    fake(&mut session, &store, true);
+    formats(&mut session);
+    let png = || {
+        super::super::read_clipboard_contents()
+            .unwrap()
+            .into_iter()
+            .find(|(kind, _)| *kind == "image/png")
+            .map(|(_, data)| data.chars().map(|byte| byte as u8).collect::<Vec<u8>>())
+    };
+    // The PNG format's own file is pasted as it is, byte for byte.
+    let mut file = PNG.to_vec();
+    file.extend_from_slice(&[0, 0x80, 0xff]);
+    store
+        .lock()
+        .unwrap()
+        .insert(0xc004, handle_of(&file) as usize);
+    assert_eq!(png(), Some(file));
+    // A PNG format holding no PNG file gives way to the bitmap, encoded.
+    store
+        .lock()
+        .unwrap()
+        .insert(0xc004, handle_of(b"invalid PNG") as usize);
+    store.lock().unwrap().insert(
+        u32::from(CF_DIB),
+        handle_of(&dib(24, 1, 1, &[], &[0, 0, 255, 0])) as usize,
+    );
+    let encoded = png().unwrap();
+    assert!(encoded.starts_with(PNG));
+    assert_eq!(add_image("pasted-bitmap", &encoded), Some((1.0, 1.0)));
+    assert_eq!(
+        image_pixels("pasted-bitmap"),
+        Some((1, 1, vec![255, 0, 0, 255]))
+    );
+    // A bitmap that does not decode is no image.
+    store
+        .lock()
+        .unwrap()
+        .insert(u32::from(CF_DIB), handle_of(b"bad DIB") as usize);
+    assert_eq!(png(), None);
+}
+
+#[test]
 fn image_snapshot_uses_one_open_and_png_precedes_native_bitmap_on_write() {
     let mut session = Session::new();
     formats(&mut session);

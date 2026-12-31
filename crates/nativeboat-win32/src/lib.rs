@@ -80,7 +80,7 @@ mod window;
 
 pub use canvas::{
     canvas_draw, canvas_encode, canvas_read, canvas_release, canvas_write, image_draw,
-    image_encode, image_from_pixels, image_pixels, measure_text,
+    image_encode, image_from_pixels, image_pixels, measure_text, pixels_png,
 };
 pub use clipboard::{
     clipboard_formats, has_clipboard_format, read_clipboard_buffer, read_clipboard_contents,

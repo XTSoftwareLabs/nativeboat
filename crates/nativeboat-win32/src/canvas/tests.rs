@@ -519,6 +519,12 @@ fn images_are_encoded_redrawn_and_made_from_pixels() {
     );
     assert_eq!(image_pixels("short.png").unwrap().2, CLEAR);
     assert_eq!(image_from_pixels("empty.png", (0, 1), &[]), None);
+    // Pixels encode as a PNG file without an image to keep.
+    let png = pixels_png((2, 2), &pixels).unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    assert_eq!(crate::add_image("decoded.png", &png), Some((2.0, 2.0)));
+    assert_eq!(image_pixels("decoded.png").unwrap().2, pixels);
+    assert_eq!(pixels_png((0, 2), &pixels), None);
     assert_eq!(
         image_draw(
             "pixels.png",

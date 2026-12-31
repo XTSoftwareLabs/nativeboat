@@ -432,7 +432,10 @@ Object.assign(navigator, {
       const contents = page.readClipboardContents();
       if (contents === null) return clipboardDenied();
       const items = {};
-      for (const [type, data] of contents) if (clipboardTypes.includes(type)) items[type] = new Blob([data], { type });
+      for (const [type, data] of contents) {
+        if (type === 'image/png') items[type] = new Blob([clipboardBytes(data)], { type });
+        else if (clipboardTypes.includes(type)) items[type] = new Blob([data], { type });
+      }
       return [Reflect.construct(ClipboardItem, [items, { [clipboardRead]: true }])];
     },
     // Chromium writes one item, of the formats it supports.
@@ -1895,6 +1898,12 @@ class Blob {
 // The formats navigator.clipboard reads and writes.
 const clipboardTypes = ['text/plain', 'text/html'];
 const clipboardRead = Symbol('read');
+// The clipboard's image comes as a PNG file, one character for each byte.
+const clipboardBytes = (data) => {
+  const bytes = new Uint8Array(data.length);
+  for (let index = 0; index < data.length; index++) bytes[index] = data.charCodeAt(index);
+  return bytes;
+};
 
 class ClipboardItem {
   constructor(items, options = {}) {
@@ -2025,7 +2034,11 @@ const replaceSelection = (target, text, inputType, data = null) => {
 // Fires a clipboard event at the focused element.
 const clipboardEvent = (type, contents = []) => {
   const clipboardData = new DataTransfer();
-  for (const [format, data] of contents) clipboardData.setData(format, data);
+  // Chromium pastes an image as a file named image.png.
+  for (const [format, data] of contents) {
+    if (format === 'image/png') clipboardData.items.add(new File([clipboardBytes(data)], 'image.png', { type: format }));
+    else clipboardData.setData(format, data);
+  }
   if (type === 'paste') transfers.get(clipboardData).mode = 'readonly';
   const target = document.activeElement || document.documentElement;
   const { allowed } = fire(target, ClipboardEvent, type, { bubbles: true, cancelable: true, composed: true, clipboardData });
