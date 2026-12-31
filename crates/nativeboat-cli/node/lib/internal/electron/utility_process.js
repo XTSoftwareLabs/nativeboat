@@ -608,6 +608,7 @@ class UtilityProcess extends EventEmitter {
     super();
     this._child = null;
     this._exited = false;
+    this._killed = false;
     this.stdout = relay(piped(options.stdio, 1));
     this.stderr = relay(piped(options.stdio, 2));
     this._link = new Link('p', (encoded) => {
@@ -653,7 +654,9 @@ class UtilityProcess extends EventEmitter {
       connect(child.stderr, this.stderr);
       child.on('spawn', () => this.emit('spawn'));
       child.on('error', (error) => this._fail(error));
-      child.on('exit', (code) => this._exit(typeof code === 'number' ? code : 1));
+      // Electron ends a killed process with Chromium's normal exit code,
+      // so `kill()` reports 0.
+      child.on('exit', (code) => this._exit(this._killed ? 0 : typeof code === 'number' ? code : 1));
     });
     this._modulePath = modulePath;
   }
@@ -669,7 +672,8 @@ class UtilityProcess extends EventEmitter {
 
   kill() {
     if (!this._child || this._exited) return false;
-    return this._child.kill();
+    this._killed = this._child.kill();
+    return this._killed;
   }
 
   _fail(error) {
