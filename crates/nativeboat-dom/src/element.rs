@@ -323,9 +323,16 @@ impl InlineStyle {
         }) {
             self.expand_declaration(shorthand);
         }
+        // A shorthand takes the place of the first of its longhands.
+        let mut place = self.declarations.len();
         if let Some(longhands) = longhands_of(&name) {
-            self.declarations
-                .retain(|(existing, _, _)| !longhands.iter().any(|id| id.name() == existing));
+            let held = |existing: &String| longhands.iter().any(|id| id.name() == existing);
+            place = self
+                .declarations
+                .iter()
+                .position(|(existing, _, _)| held(existing))
+                .unwrap_or(place);
+            self.declarations.retain(|(existing, _, _)| !held(existing));
         }
         // A declaration already there keeps its place, as CSSOM's
         // setProperty keeps it.
@@ -335,7 +342,7 @@ impl InlineStyle {
             .find(|(existing, _, _)| *existing == name)
         {
             Some(declaration) => *declaration = (name, value, important),
-            None => self.declarations.push((name, value, important)),
+            None => self.declarations.insert(place, (name, value, important)),
         }
     }
 
