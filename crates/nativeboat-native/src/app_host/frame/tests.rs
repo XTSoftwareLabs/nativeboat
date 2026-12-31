@@ -532,6 +532,51 @@ fn full_screen_covers_the_monitor_and_state_changes_become_events() {
 }
 
 #[test]
+fn running_screen_readers_asking_for_a_window_are_reported_once() {
+    use crate::app_host::{SendMessageW, set_window_event_handler};
+    use core::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    const WM_GETOBJECT: u32 = 0x003d;
+    const OBJID_CLIENT: isize = -4;
+    let _lock = lock_host_tests();
+    let mut session = shimforge::Session::new();
+    shimforge::mock!(session, crate::electron_app::screen_reader, fn() -> bool)
+        .expect()
+        .returning(|| RUNNING.load(Ordering::Relaxed));
+    let window = create(&options(&[])).unwrap();
+    let hwnd = window.0 as Hwnd;
+    EVENTS.lock().unwrap().clear();
+    set_window_event_handler(core::ptr::null_mut(), Some(record_event));
+    let found = || {
+        let mut events = EVENTS.lock().unwrap();
+        let count = events
+            .iter()
+            .filter(|(owner, event)| {
+                *owner == window.0 && *event == WindowEvent::ScreenReader as u8
+            })
+            .count();
+        events.clear();
+        count
+    };
+    // SAFETY: the messages go to the test's own window.
+    unsafe { SendMessageW(hwnd, WM_GETOBJECT, 0, OBJID_CLIENT) };
+    assert_eq!(found(), 0, "no screen reader runs");
+    RUNNING.store(true, Ordering::Relaxed);
+    // Only the client object counts, and only the first time.
+    // SAFETY: as above.
+    unsafe {
+        SendMessageW(hwnd, WM_GETOBJECT, 0, 0);
+        SendMessageW(hwnd, WM_GETOBJECT, 0, OBJID_CLIENT);
+        SendMessageW(hwnd, WM_GETOBJECT, 0, OBJID_CLIENT);
+    }
+    assert_eq!(found(), 1);
+    set_window_event_handler(core::ptr::null_mut(), None);
+    close(window);
+    RUNNING.store(false, Ordering::Relaxed);
+    drop(session);
+}
+
+#[test]
 fn windows_blur_when_deactivated_not_when_their_controls_take_the_focus() {
     use crate::app_host::{SendMessageW, set_window_event_handler};
     let _lock = lock_host_tests();
