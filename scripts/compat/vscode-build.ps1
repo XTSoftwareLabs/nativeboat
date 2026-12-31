@@ -48,7 +48,19 @@ if ($process.WaitForExit($Minutes * 60 * 1000)) {
     $state = 'partial'
 }
 Get-Content "$Log.err", "$Log.out" | Set-Content $Log
-Remove-Item "$Log.err", "$Log.out"
+# A process the build started can outlive taskkill (a tool's detached
+# helper, as esbuild's service is) and hold the logs open a while; they
+# are only copies, so one still open after a minute is left behind.
+foreach ($file in "$Log.err", "$Log.out") {
+    foreach ($attempt in 1..30) {
+        try {
+            Remove-Item $file -ErrorAction Stop
+            break
+        } catch {
+            if ($attempt -eq 30) { Write-Warning "$file stays open: $_" } else { Start-Sleep -Seconds 2 }
+        }
+    }
+}
 if ($state -eq 'built') {
     # VS Code's own builds leave its test extensions out; they are not
     # compiled here either (vscode.json), so they would only fail to load.
