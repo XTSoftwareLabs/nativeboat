@@ -1795,7 +1795,13 @@ pub fn image(
         (None, Some(h)) => (h * width / height, h),
         (None, None) => (width, height),
     };
+    // The root's own opacity groups the whole image, as an element's
+    // opacity groups what it draws; nothing else draws the root.
+    let opacity = styles.get(svg).map_or(1.0, |style| style.opacity);
     let mut items = Vec::new();
+    if opacity < 1.0 {
+        items.push(DisplayItem::PushOpacity(opacity));
+    }
     paint(
         &dom,
         &styles,
@@ -1804,6 +1810,9 @@ pub fn image(
         &mut items,
         measurer,
     );
+    if opacity < 1.0 {
+        items.push(DisplayItem::PopOpacity);
+    }
     Some((size, items))
 }
 
