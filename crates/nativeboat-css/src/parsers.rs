@@ -996,6 +996,56 @@ pub fn background_position(
     position(layers.first()?, context)
 }
 
+/// `background-position-x`: the first layer's position across, as a
+/// length or percentage, `left`, `center` or `right`, or an offset from
+/// either edge.
+pub fn background_position_x(
+    values: &[ComponentValue],
+    context: &Context,
+) -> Option<LengthPercentage> {
+    position_along(values, context, ("left", "right"))
+}
+
+/// `background-position-y`: the first layer's position down, as
+/// `background-position-x` is across, with `top` and `bottom`.
+pub fn background_position_y(
+    values: &[ComponentValue],
+    context: &Context,
+) -> Option<LengthPercentage> {
+    position_along(values, context, ("top", "bottom"))
+}
+
+/// The first layer's position along one axis, whose edges are `near` and
+/// `far`.
+fn position_along(
+    values: &[ComponentValue],
+    context: &Context,
+    (near, far): (&str, &str),
+) -> Option<LengthPercentage> {
+    let layers = split_commas(values);
+    // Halves of the way along: 0 at the near edge, 1 at the center and 2
+    // at the far edge.
+    let edge = |value: &ComponentValue| {
+        let word = value.ident()?.to_ascii_lowercase();
+        [near, "center", far]
+            .into_iter()
+            .position(|name| word == name)
+    };
+    let length = |value: &ComponentValue| length_percentage(value, &context.length);
+    match layers.first()?.as_slice() {
+        [value] => match value.ident() {
+            Some(_) => edge(value).map(|halves| LengthPercentage::Percent(halves as f32 / 2.0)),
+            None => length(value),
+        },
+        [side, offset] => match edge(side)? {
+            0 => length(offset),
+            2 => length(offset).map(from_far_edge),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// `object-position`: one position.
 pub fn object_position(values: &[ComponentValue], context: &Context) -> Option<BackgroundPosition> {
     position(&without_whitespace(values), context)
