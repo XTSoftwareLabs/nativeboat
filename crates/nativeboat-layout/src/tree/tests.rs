@@ -2181,6 +2181,34 @@ fn fixed_boxes_make_nothing_scroll() {
     assert_eq!((result.width, result.height), (1010.0, 510.0));
 }
 
+/// An absolute box of auto width in a fixed box shrinks to fit the fixed
+/// box's width, as VS Code's hover measures its contents: a long line wraps
+/// at that width, not at the box's larger max-width, also in a flex row
+/// whose items shrink to it.
+#[test]
+fn absolute_boxes_in_fixed_boxes_shrink_to_their_width() {
+    let css = "body{margin:0} \
+               #hover{position:fixed;left:50px;top:10px;width:150px;height:100px;max-width:400px} \
+               #contents{position:absolute;box-sizing:border-box;overflow:hidden;max-width:300px} \
+               #scroll{position:relative;overflow:hidden;max-width:300px} \
+               #text{max-width:300px;font-size:10px}";
+    let (dom, result) = lay_out(
+        "<div id=editor style='position:relative'><div id=hover><div id=contents>\
+         <div id=scroll><div id=text>words words words words words words words words words words words words</div></div>\
+         </div></div></div>\
+         <div id=marker-hover style='position:fixed;left:50px;top:150px;width:150px;height:100px'>\
+         <div id=marker-contents style='position:absolute;max-width:300px'>\
+         <div style='display:flex'><div id=marker><span style='white-space:pre-wrap'>words words words words words words words words words words words words</span></div>\
+         <div style='width:20px;flex-shrink:0'></div></div></div></div>",
+        css,
+    );
+    assert_eq!(rect(&dom, &result, "contents").width, 150.0);
+    assert_eq!(rect(&dom, &result, "text").width, 150.0);
+    // VS Code's problem rows: a flex row of pre-wrap text and a button.
+    assert_eq!(rect(&dom, &result, "marker-contents").width, 150.0);
+    assert_eq!(rect(&dom, &result, "marker").width, 130.0);
+}
+
 #[test]
 fn transformed_boxes_contain_absolute_and_fixed_boxes() {
     // VS Code's dialog box, translated by nothing inside a fixed overlay,
