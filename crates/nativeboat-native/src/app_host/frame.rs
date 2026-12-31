@@ -373,8 +373,13 @@ fn shown(window: Hwnd) {
 fn style(options: &WindowOptions<'_>) -> u32 {
     let mut style = if options.frame {
         super::WS_OVERLAPPEDWINDOW
-    } else {
+    } else if transparent(options) {
         WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME | WS_MAXIMIZEBOX
+    } else {
+        // A caption without a system menu, as Electron styles frameless
+        // windows so that they minimize and maximize with the system's
+        // animations; their whole area stays client area.
+        WS_CAPTION | WS_MINIMIZEBOX | WS_THICKFRAME | WS_MAXIMIZEBOX
     };
     if !options.resizable {
         style &= !(WS_THICKFRAME | WS_MAXIMIZEBOX);
@@ -459,7 +464,7 @@ pub(super) fn prepare(options: &WindowOptions<'_>, slot: usize) -> (u32, WinRect
     };
     let scale = dpi_scale(dpi) as f32;
     let device = (ceiled(size.0 as f32, scale), ceiled(size.1 as f32, scale));
-    let size = if options.content_size {
+    let size = if options.content_size && options.frame {
         outer(device, style, false, dpi)
     } else {
         device
@@ -695,7 +700,12 @@ pub fn set_content_size(window: Window, width: f64, height: f64) {
     };
     let scale = dpi_scale(dpi);
     let content = (round(width * scale), round(height * scale));
-    place(window, None, Some(outer(content, style, menu, dpi)));
+    let size = if has_frame(window) {
+        outer(content, style, menu, dpi)
+    } else {
+        content
+    };
+    place(window, None, Some(size));
 }
 
 /// Centers a window on the work area of its display, as Electron does: at
