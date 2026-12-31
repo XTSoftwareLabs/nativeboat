@@ -66,14 +66,17 @@ fn inline_styles_keep_colors_as_chromium_does() {
     style.set("font-family", r##""a\"#fff", 'b'"##, false);
     style.set("--brand", "#fff", false);
     style.set("outline-color", "var(--brand, #fff)", false);
-    style.set("-webkit-app-region", "#zz rgb(x) rgb(1, 2 url", false);
     assert_eq!(
         style.css_text(),
         "background-color: rgb(25, 26, 27); color: rgba(0, 0, 0, 0); \
          border: 1px solid rgb(255, 0, 0); \
          background-image: linear-gradient(rgb(255, 255, 255), rgba(1, 2, 3, 0.5)), url(#a); \
-         font-family: \"a\\\"#fff\", 'b'; --brand: #fff; outline-color: var(--brand, #fff); \
-         -webkit-app-region: #zz rgb(x) rgb(1, 2 url;"
+         font-family: \"a\\\"#fff\", 'b'; --brand: #fff; outline-color: var(--brand, #fff);"
+    );
+    // Text that only looks like a color keeps its form.
+    assert_eq!(
+        legacy_colors("x", "#zz rgb(x) rgb(1, 2 url"),
+        "#zz rgb(x) rgb(1, 2 url"
     );
 }
 
