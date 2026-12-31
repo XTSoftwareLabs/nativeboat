@@ -49,6 +49,34 @@ fn namespaces() {
     assert_eq!(Namespace::from_uri(""), Namespace::Html);
 }
 
+/// Specified legacy colors read back as Chromium gives them, `rgb()` or
+/// `rgba()`, wherever they are in a value; other text keeps its form.
+#[test]
+fn inline_styles_keep_colors_as_chromium_does() {
+    let mut style = InlineStyle::parse("background-color: #191a1b; color: red");
+    assert_eq!(style.get("background-color"), "rgb(25, 26, 27)");
+    assert_eq!(style.get("color"), "red");
+    style.set("color", "#0000", false);
+    style.set("border", "1px solid hsl(0, 100%, 50%)", false);
+    style.set(
+        "background-image",
+        "linear-gradient(#fff, rgba(1,2,3,.5)), url(#a)",
+        false,
+    );
+    style.set("font-family", r##""a\"#fff", 'b'"##, false);
+    style.set("--brand", "#fff", false);
+    style.set("outline-color", "var(--brand, #fff)", false);
+    style.set("-webkit-app-region", "#zz rgb(x) rgb(1, 2 url", false);
+    assert_eq!(
+        style.css_text(),
+        "background-color: rgb(25, 26, 27); color: rgba(0, 0, 0, 0); \
+         border: 1px solid rgb(255, 0, 0); \
+         background-image: linear-gradient(rgb(255, 255, 255), rgba(1, 2, 3, 0.5)), url(#a); \
+         font-family: \"a\\\"#fff\", 'b'; --brand: #fff; outline-color: var(--brand, #fff); \
+         -webkit-app-region: #zz rgb(x) rgb(1, 2 url;"
+    );
+}
+
 #[test]
 fn inline_styles() {
     let mut style = InlineStyle::parse("color: red; margin: 1px 2px !important; --Brand: Blue");
@@ -69,7 +97,9 @@ fn inline_styles() {
     style.set("MARGIN-TOP", "5px", false);
     style.set("margin", "3px", false);
     assert_eq!(style.get("margin-top"), "3px");
-    assert_eq!(style.item(2), Some("margin"));
+    // Setting a declaration keeps its place.
+    assert_eq!(style.item(1), Some("margin"));
+    assert_eq!(style.item(2), Some("--Brand"));
     style.set("color", "", false);
     assert_eq!(style.get("color"), "");
     assert_eq!(style.remove("margin"), "3px");

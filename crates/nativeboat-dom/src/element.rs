@@ -3,6 +3,7 @@
 use crate::prelude::*;
 
 use crate::{Dom, DomError, NodeId, NodeKind};
+use nativeboat_css::color::{SpecifiedColor, SystemColors, hex_color, parse_color};
 use nativeboat_css::shorthand::{expand, longhands_of};
 use nativeboat_css::values::parse_component_values;
 use nativeboat_css::{Declaration, parse_declaration_list};
@@ -212,12 +213,21 @@ impl InlineStyle {
         if !nativeboat_css::cascade::accepts_declaration(&name, value) {
             return;
         }
-        self.remove(&name);
+        let value = legacy_colors(&name, value);
         if let Some(longhands) = longhands_of(&name) {
             self.declarations
                 .retain(|(existing, _, _)| !longhands.iter().any(|id| id.name() == existing));
         }
-        self.declarations.push((name, value.to_owned(), important));
+        // A declaration already there keeps its place, as CSSOM's
+        // setProperty keeps it.
+        match self
+            .declarations
+            .iter_mut()
+            .find(|(existing, _, _)| *existing == name)
+        {
+            Some(declaration) => *declaration = (name, value, important),
+            None => self.declarations.push((name, value, important)),
+        }
     }
 
     /// `removeProperty`; returns the old value.
@@ -257,6 +267,102 @@ impl InlineStyle {
             })
             .collect()
     }
+}
+
+/// A specified value with its legacy colors (hex colors and the `rgb()`,
+/// `rgba()`, `hsl()`, `hsla()` and `hwb()` functions) as Chromium keeps
+/// them, `rgb()` or `rgba()`: VS Code reads `style.backgroundColor` back
+/// for the window controls. Keywords, strings and URLs keep their text, as
+/// do custom properties and values with substitutions, which Chromium
+/// keeps as they were written.
+fn legacy_colors(name: &str, value: &str) -> String {
+    if name.starts_with("--") || !value.contains(['#', '(']) {
+        return value.to_owned();
+    }
+    let lower = value.to_ascii_lowercase();
+    if ["var(", "env(", "attr("]
+        .iter()
+        .any(|function| lower.contains(function))
+    {
+        return value.to_owned();
+    }
+    let bytes = value.as_bytes();
+    // Bytes past ASCII belong to names, so runs end on character bounds.
+    let name_byte =
+        |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | 0x80..);
+    // Where the parenthesis that closes one at `open` is.
+    let closing = |open: usize| {
+        let mut depth = 0usize;
+        (bytes.get(open) == Some(&b'(')).then_some(())?;
+        (open..bytes.len()).find(|&at| {
+            match bytes[at] {
+                b'(' => depth += 1,
+                b')' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        })
+    };
+    let color = |text: &str| {
+        let values = parse_component_values(text);
+        match values
+            .first()
+            .and_then(|function| parse_color(function, &SystemColors::default()))
+        {
+            Some(SpecifiedColor::Color(color)) => Some(color.to_css()),
+            _ => None,
+        }
+    };
+    let mut out = String::with_capacity(value.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let end = match byte {
+            b'"' | b'\'' => {
+                let mut end = index + 1;
+                while end < bytes.len() && bytes[end] != byte {
+                    end += if bytes[end] == b'\\' { 2 } else { 1 };
+                }
+                (end + 1).min(bytes.len())
+            }
+            b'#' => {
+                let end = index
+                    + 1
+                    + bytes[index + 1..]
+                        .iter()
+                        .take_while(|b| name_byte(b))
+                        .count();
+                if let Some(hex) = hex_color(&value[index + 1..end]) {
+                    out.push_str(&hex.to_css());
+                    index = end;
+                    continue;
+                }
+                end
+            }
+            _ if name_byte(&byte) => {
+                let end = index + bytes[index..].iter().take_while(|b| name_byte(b)).count();
+                let function = &lower[index..end];
+                match closing(end) {
+                    Some(close) if function == "url" => close + 1,
+                    Some(close) if matches!(function, "rgb" | "rgba" | "hsl" | "hsla" | "hwb") => {
+                        match color(&value[index..=close]) {
+                            Some(text) => {
+                                out.push_str(&text);
+                                index = close + 1;
+                                continue;
+                            }
+                            None => end,
+                        }
+                    }
+                    _ => end,
+                }
+            }
+            _ => index + 1,
+        };
+        out.push_str(&value[index..end]);
+        index = end;
+    }
+    out
 }
 
 fn render(values: &[nativeboat_css::values::ComponentValue]) -> String {
