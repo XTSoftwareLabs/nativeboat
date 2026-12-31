@@ -240,6 +240,10 @@ fn frameless_windows_are_all_client_area_with_their_own_borders_and_drag_regions
     .unwrap();
     let hwnd = window.0 as Hwnd;
     assert!(!has_frame(window));
+    // A caption without a system menu, as Electron's frameless windows have.
+    // SAFETY: GetWindowLongPtrW accepts any HWND.
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+    assert_eq!(style & (WS_CAPTION | WS_SYSMENU | WS_POPUP), WS_CAPTION);
     let (x, y, width, height) = window_bounds(window).unwrap();
     assert_eq!(content_bounds(window), Some((x, y, width, height)));
     assert!(near(width, 400) && near(height, 300));
