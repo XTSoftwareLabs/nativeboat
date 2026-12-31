@@ -216,6 +216,11 @@ pub struct ControlState {
     /// hide it.
     #[serde(default)]
     pub hides_scrollbar: bool,
+    /// Whether a text area shows its scrollbar while its text fits, as
+    /// `overflow-y: scroll` does; `auto` shows it only while the text
+    /// overflows.
+    #[serde(default)]
+    pub scrollbar_always: bool,
 }
 
 /// A native control placed on a surface.
