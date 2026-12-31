@@ -13,6 +13,7 @@
 # pixels) and `shot:NAME` (saves shot-NAME.png);
 # `shotall:NAME` saves every visible window of the process (shot-NAME-N.png).
 # `size:WIDTH,HEIGHT` resizes the main window to that client size.
+# `style` prints the main window's style and extended style.
 # `eval:NAME=EXPRESSION` evaluates script in the page through the DevTools
 # protocol of an application started with --remote-debugging-port (CDP_PORT,
 # 9333 by default), such as Electron, and saves the value in eval-NAME.txt;
@@ -74,6 +75,7 @@ public static class Snapshot {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] public static extern int GetWindowLongW(IntPtr h, int index);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int width, int height, uint flags);
     // Resizes the window so that its client area is width x height.
     public static void Size(IntPtr window, int width, int height) {
@@ -423,6 +425,7 @@ foreach ($step in $Steps | Where-Object { $_ }) {
             $x1, $y1, $x2, $y2 = $value -split ','
             [Snapshot]::Drag($handle, [int]$x1, [int]$y1, [int]$x2, [int]$y2)
         }
+        'style' { 'style: 0x{0:X8} ex 0x{1:X8}' -f [Snapshot]::GetWindowLongW($handle, -16), [Snapshot]::GetWindowLongW($handle, -20) }
         'size' { $w, $h = $value -split ','; [Snapshot]::Size($handle, [int]$w, [int]$h) }
         'shot' { "shot $($value.Trim()): $(Save-Window $handle (Join-Path $OutputDirectory "shot-$($value.Trim()).png"))" }
         'dump' {
