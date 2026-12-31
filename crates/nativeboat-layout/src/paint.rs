@@ -3828,7 +3828,8 @@ pub fn scene_over(
 
 /// Builds the native UI of one element painted on its own over nothing, as
 /// Chromium paints the image a drag of it shows: a stacking context whose
-/// border box, at the origin, holds what shows, with no selection. Returns
+/// border box, at the window's origin, holds what shows, with no selection.
+/// Its root surface is scrolled to the border box's corner. Returns
 /// the border box in document coordinates with it; `None` for an element
 /// without a box.
 pub fn element_scene(
@@ -3870,11 +3871,15 @@ pub fn element_scene(
     });
     let mut layer = painter.layer(node, frame)?;
     layer.auto = false;
+    // The element paints in document coordinates, which its corner,
+    // scrolled to, puts at the origin.
     let mut root = Surface {
         id: 0,
         rect: area,
-        content_width: rect.width,
-        content_height: rect.height,
+        content_width: rect.x + rect.width,
+        content_height: rect.y + rect.height,
+        scroll_x: rect.x,
+        scroll_y: rect.y,
         ..Surface::default()
     };
     painter.context(layer, &mut root);

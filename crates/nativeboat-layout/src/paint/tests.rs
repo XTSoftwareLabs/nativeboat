@@ -722,13 +722,15 @@ fn elements_paint_on_their_own_at_the_origin_as_drag_images() {
     // Only the element and what it holds paint, over nothing: not the
     // page's canvas nor the boxes before it.
     assert!(scene.transparent_canvas);
+    // Its items stay in document coordinates, scrolled to its corner.
     let root = &scene.tree.root;
     assert_eq!(root.rect, Rect::new(0.0, 0.0, 60.0, 20.0));
+    assert_eq!((root.scroll_x, root.scroll_y), (30.0, 50.0));
     assert_eq!(
         fills(&root.items),
         vec![
-            (Rect::new(0.0, 0.0, 60.0, 20.0), RED),
-            (Rect::new(5.0, 2.0, 10.0, 4.0), GREEN)
+            (Rect::new(30.0, 50.0, 60.0, 20.0), RED),
+            (Rect::new(35.0, 52.0, 10.0, 4.0), GREEN)
         ]
     );
     // An element without a box has no image.
