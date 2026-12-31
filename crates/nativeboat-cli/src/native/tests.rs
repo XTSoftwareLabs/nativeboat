@@ -858,7 +858,9 @@ fn pages_open_windows_and_navigate() {
 /// handler while the page waits and gives a window whose preload (the
 /// handler's) already exposed its API there, whose IPC comes from the new
 /// window's contents, whose document shows what the opener appends, whose
-/// `beforeunload` can keep it open, and which unloads when it closes.
+/// `beforeunload` can keep it open, and which unloads when it closes. Its
+/// contents' `opener` is the opener's main frame, by whose URL VS Code's
+/// main process adopts the window; the app's own windows have none.
 #[test]
 #[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
 fn pages_build_the_blank_windows_they_open() {
@@ -872,6 +874,7 @@ fn pages_build_the_blank_windows_they_open() {
         (
             "main.ts",
             "import { app, BrowserWindow, ipcMain } from 'electron';\n\
+             app.on('web-contents-created', (_event, contents) => console.log('contents', contents.opener === null ? 'none' : contents.opener.url.endsWith('/index.html')));\n\
              const window = new BrowserWindow({ show: false, webPreferences: { preload: './preload.ts' } });\n\
              let created;\n\
              window.webContents.setWindowOpenHandler((details) => {\n\
@@ -934,7 +937,7 @@ fn pages_build_the_blank_windows_they_open() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "asked about:blank popup=yes,width=300,height=200\ncreated true\nregister true\nwill-prevent-unload\nclosed\nnumber panel undefined true 1\n",
+        "contents none\nasked about:blank popup=yes,width=300,height=200\ncontents true\ncreated true\nregister true\nwill-prevent-unload\nclosed\nnumber panel undefined true 1\n",
         "{}",
         String::from_utf8_lossy(&executed.stderr)
     );
