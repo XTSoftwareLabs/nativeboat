@@ -214,6 +214,9 @@ pub struct Realm {
     function_shape: RefCell<Option<crate::object::StartShape>>,
     /// Preload paths attached to native Electron windows created by this realm.
     electron_window_preloads: Vec<(usize, String)>,
+    /// The window whose page opens the window being constructed, whose
+    /// contents' `opener` its main frame becomes.
+    pub(crate) electron_opener: Option<usize>,
     /// Each window's preload, which runs again for each page it loads.
     electron_window_preload_paths: Vec<(usize, String)>,
     /// The windows that have loaded a page.
@@ -1032,6 +1035,7 @@ impl Realm {
             electron_ipc_registry: RefCell::new(None),
             function_shape: RefCell::new(None),
             electron_window_preloads: Vec::new(),
+            electron_opener: None,
             electron_window_preload_paths: Vec::new(),
             electron_loaded_windows: Vec::new(),
             electron_window_loads: Vec::new(),

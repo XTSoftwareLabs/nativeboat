@@ -2016,6 +2016,18 @@ fn install_window_methods(
         Key::name("webContents"),
         Property::data(Value::Object(contents.clone())),
     );
+    // The frame whose page opened the window, before the app learns of the
+    // contents: VS Code's main process adopts auxiliary windows by their
+    // opener's URL. Windows the app makes have none.
+    let opener = match realm
+        .electron_opener
+        .take()
+        .and_then(|opener| realm.electron_web_contents(opener))
+    {
+        Some(opener) => ops::get_named(realm, &Value::Object(opener), "mainFrame")?,
+        None => Value::Null,
+    };
+    contents.define(Key::name("opener"), Property::data(opener));
     realm.register_electron_window(window.raw(), instance.clone(), contents.clone());
     // As Electron's constructor does, the app learns of the new web contents
     // and window.

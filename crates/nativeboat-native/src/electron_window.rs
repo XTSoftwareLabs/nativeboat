@@ -1772,7 +1772,10 @@ fn open_window(realm: &mut Realm, opener: usize, options: Value) -> Completion {
     {
         preferences.define(Key::name("preload"), Property::data(Value::str(&path)));
     }
-    ops::construct(realm, &constructor, &[Value::Object(options)])
+    realm.electron_opener = Some(opener);
+    let created = ops::construct(realm, &constructor, &[Value::Object(options)]);
+    realm.electron_opener = None;
+    created
 }
 
 /// A window's page opens a blank window it builds itself (`window.open`
