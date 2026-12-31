@@ -316,6 +316,32 @@ fn module_with(realm: &Realm, backend: Rc<dyn ClipboardBackend>) -> Object {
             },
         ))),
     );
+    let write_buffer_backend = backend.clone();
+    clipboard.define(
+        Key::name("writeBuffer"),
+        Property::data(Value::Object(realm.function(
+            "writeBuffer",
+            2,
+            false,
+            move |realm, _, args| {
+                let name = format_name(realm, args.first().unwrap_or(&Value::Undefined))?;
+                // Electron takes any `ArrayBufferView`, as Node's
+                // `Buffer::HasInstance` does, and replaces the clipboard's
+                // contents with the one format.
+                let bytes = crate::typed_array_builtin::view_bytes(
+                    args.get(1).unwrap_or(&Value::Undefined),
+                )
+                .ok_or_else(|| realm.throw(ErrorKind::Type, "buffer must be a node Buffer"))?;
+                let format = write_buffer_backend
+                    .register_format(&name)
+                    .map_err(|code| clipboard_error(realm, "writeBuffer", code))?;
+                write_buffer_backend
+                    .replace(format, &bytes)
+                    .map_err(|code| clipboard_error(realm, "writeBuffer", code))?;
+                Ok(Value::Undefined)
+            },
+        ))),
+    );
     let has_backend = backend;
     clipboard.define(
         Key::name("has"),
