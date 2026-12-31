@@ -39,6 +39,10 @@ pub struct Settings {
     /// are compiled ahead of time rather than interpreted (see
     /// [`crate::Project::web_assembly`]).
     pub web_assembly: Option<Vec<String>>,
+    /// The application's icon, an `.ico` file or a PNG image relative to
+    /// the project, for programs whose packaging sets it outside
+    /// electron-builder's `win.icon`, as gulp builds do.
+    pub icon: Option<String>,
     /// The settings the file gives that this NativeBoat does not know.
     pub unknown: Vec<String>,
 }
@@ -119,6 +123,20 @@ impl Settings {
                                 path.display()
                             )
                         })?)
+                }
+                "icon" => {
+                    settings.icon = Some(
+                        value
+                            .as_str()
+                            .filter(|icon| !icon.is_empty())
+                            .ok_or_else(|| {
+                                format!(
+                                    "\"icon\" in the settings file {} must be the path of an icon file",
+                                    path.display()
+                                )
+                            })?
+                            .to_owned(),
+                    )
                 }
                 // Editors use it to find a schema for the file.
                 "$schema" => {}

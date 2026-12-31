@@ -213,6 +213,19 @@ The build then makes `<productName>-node.exe` beside the application's
 executable. Forked modules and plugins run in it, with everything they
 reach; the application's own executable leaves out what only they reach.
 
+## The application icon
+
+The executable and its windows take electron-builder's `win.icon` (or
+`icon`). An application whose packaging sets its icon elsewhere, such as a
+gulp build, names it with `icon`, an `.ico` file or a PNG image of at most
+256x256 pixels:
+
+```json
+{ "icon": "resources/win32/code.ico" }
+```
+
+`"nativeboat": {"icon": ...}` in package.json does the same.
+
 ## WebAssembly
 
 The program runs the WebAssembly modules it loads with an interpreter. A

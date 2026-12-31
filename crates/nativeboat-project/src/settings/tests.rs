@@ -99,6 +99,20 @@ fn settings_files_give_build_steps() {
 }
 
 #[test]
+fn settings_files_name_the_application_icon() {
+    let path = file("icon", "{\"icon\": \"resources/win32/code.ico\"}");
+    assert_eq!(
+        Settings::read(&path).unwrap().icon.as_deref(),
+        Some("resources/win32/code.ico")
+    );
+    let error = Settings::read(&file("bad-icon", "{\"icon\": \"\"}")).unwrap_err();
+    assert!(
+        error.contains("must be the path of an icon file"),
+        "{error}"
+    );
+}
+
+#[test]
 fn settings_files_choose_a_child_executable() {
     let path = file("child", "{\"childExecutable\": true}");
     assert_eq!(Settings::read(&path).unwrap().child_executable, Some(true));
