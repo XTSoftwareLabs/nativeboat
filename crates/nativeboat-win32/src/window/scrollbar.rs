@@ -381,6 +381,7 @@ pub(super) fn items(surface: &SurfaceData, scale: f32, zoom: f32) -> Vec<Display
     match style.platform {
         Some(look) => nativeboat_ir::scrollbar::platform_items(
             look,
+            style.colors,
             &geometry,
             surface.scroll,
             (bars.hover, bars.pressed),

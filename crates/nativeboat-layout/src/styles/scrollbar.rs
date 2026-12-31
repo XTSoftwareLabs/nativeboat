@@ -134,5 +134,9 @@ pub(super) fn compute(
         axes,
         corner,
         platform: None,
+        colors: host
+            .scrollbar_color
+            .0
+            .filter(|_| host.scrollbar_width == ScrollbarWidth::Auto),
     })
 }

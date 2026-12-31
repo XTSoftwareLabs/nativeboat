@@ -49,6 +49,22 @@ fn native_children_restack_in_paint_order_even_with_a_single_control() {
     );
 }
 
+/// Bars that `scrollbar-color` alone styles take the Fluent look, in its
+/// colors, and stay author-styled in the classic one.
+#[test]
+fn scrollbar_colors_keep_fluent_shapes() {
+    use crate::scrollbar::Look;
+    let mut bars = Scrollbars::platform(Look::Classic, [(true, false); 2]);
+    bars.platform = None;
+    assert_eq!(bars.clone().under(Look::Fluent).platform, None);
+    let colors = (Color::WHITE, Color::BLACK);
+    bars.colors = Some(colors);
+    assert_eq!(bars.colors_under(Look::Fluent), Some(colors));
+    assert_eq!(bars.colors_under(Look::Classic), None);
+    assert_eq!(bars.clone().under(Look::Classic).platform, None);
+    assert_eq!(bars.under(Look::Fluent).platform, Some(Look::Fluent));
+}
+
 #[test]
 fn scrollbar_changes_round_trip_default_old_payloads_and_diff_independently() {
     assert!(size_of::<Surface>() < size_of::<Scrollbars>());
@@ -80,6 +96,7 @@ fn scrollbar_changes_round_trip_default_old_payloads_and_diff_independently() {
         }),
         corner: part,
         platform: None,
+        colors: None,
     };
     let old = NativeTree::default();
     let new = NativeTree {

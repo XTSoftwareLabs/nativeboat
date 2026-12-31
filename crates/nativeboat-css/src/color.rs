@@ -42,6 +42,20 @@ impl Color {
         self.a <= 0.0
     }
 
+    /// The relative luminance of the color's channels, as WCAG defines it
+    /// and Chromium's `color_utils::GetRelativeLuminance` computes it.
+    pub fn relative_luminance(&self) -> f32 {
+        let linear = |channel: u8| {
+            let value = f32::from(channel) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                crate::math::pow((value + 0.055) / 1.055, 2.4)
+            }
+        };
+        0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
+    }
+
     /// Serializes the color like `getComputedStyle`.
     pub fn to_css(&self) -> String {
         if self.a >= 1.0 {

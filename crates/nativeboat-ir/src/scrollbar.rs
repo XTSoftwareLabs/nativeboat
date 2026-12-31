@@ -436,10 +436,13 @@ pub fn styled_items(
 }
 
 /// Paints scrollbars that no author CSS styles as the browser draws them
-/// in a look; `pixel` is the size of a device pixel, whose grid Fluent
-/// thumbs and arrows fit (`0` when it is not known: CSS pixels).
+/// in a look, Fluent ones in the thumb and track `colors` of
+/// `scrollbar-color` if it gives them; `pixel` is the size of a device
+/// pixel, whose grid Fluent thumbs and arrows fit (`0` when it is not
+/// known: CSS pixels).
 pub fn platform_items(
     look: Look,
+    colors: Option<(Color, Color)>,
     geometry: &Geometry,
     scroll: (f32, f32),
     (hover, pressed): (Option<Hit>, Option<Hit>),
@@ -448,7 +451,83 @@ pub fn platform_items(
 ) {
     match look {
         Look::Classic => default_items(geometry, scroll, hover, pressed, items),
-        Look::Fluent => fluent_items(geometry, hover, pressed, pixel, items),
+        Look::Fluent => fluent_items(geometry, colors, hover, pressed, pixel, items),
+    }
+}
+
+/// The contrast ratio of two relative luminances (WCAG).
+fn contrast(first: f32, second: f32) -> f32 {
+    let (first, second) = (first + 0.05, second + 0.05);
+    if first > second {
+        first / second
+    } else {
+        second / first
+    }
+}
+
+/// Opaque `fore` blended over opaque `back` by `alpha` of 255, as
+/// Chromium's `color_utils::AlphaBlend`.
+fn blend(fore: Color, back: Color, alpha: u8) -> Color {
+    let weight = f32::from(alpha) / 255.0;
+    let channel = |fore: u8, back: u8| {
+        round(f32::from(fore) * weight + f32::from(back) * (1.0 - weight)) as u8
+    };
+    Color::rgb(
+        channel(fore.r, back.r),
+        channel(fore.g, back.g),
+        channel(fore.b, back.b),
+    )
+}
+
+/// What `color` paints over the opaque `back`.
+fn over(color: Color, back: Color) -> Color {
+    let alpha = round(color.a.clamp(0.0, 1.0) * 255.0) as u8;
+    blend(Color { a: 1.0, ..color }, back, alpha)
+}
+
+/// The color nearest `fore` over the opaque `back` that has at least
+/// `ratio` of contrast with it: `fore` blended toward white or Chromium's
+/// darkest gray, whichever contrasts with `back` more, by the least
+/// amount that does (`color_utils::BlendForMinContrast`).
+fn blend_for_contrast(fore: Color, back: Color, ratio: f32) -> Color {
+    let fore = over(fore, back);
+    let luminance = back.relative_luminance();
+    if contrast(fore.relative_luminance(), luminance) >= ratio {
+        return fore;
+    }
+    // The luminance where white and the darkest gray contrast equally.
+    let target = if luminance < 0.211_692_04 {
+        Color::WHITE
+    } else {
+        Color::rgb(0x20, 0x21, 0x24)
+    };
+    let mut best = target;
+    let (mut low, mut high) = (0u16, 256u16);
+    while low < high {
+        let alpha = (low + high) / 2;
+        let color = blend(target, fore, alpha as u8);
+        if contrast(color.relative_luminance(), luminance) >= ratio {
+            best = color;
+            high = alpha;
+        } else {
+            low = alpha + 1;
+        }
+    }
+    best
+}
+
+/// An author color of a Fluent scrollbar part, which Chromium changes
+/// while the pointer hovers or presses the part so that it stands out from
+/// itself, and then from `back` if it is given
+/// (`GetContrastingColorForScrollbarPart`).
+fn contrasting(color: Color, back: Option<Color>, active: bool) -> Color {
+    if !active || round(color.a.clamp(0.0, 1.0) * 255.0) == 0.0 {
+        return color;
+    }
+    let changed = blend_for_contrast(color, Color { a: 1.0, ..color }, 1.8);
+    match back {
+        Some(back) => blend_for_contrast(changed, Color { a: 1.0, ..back }, 3.0),
+        None => changed,
     }
 }
 
@@ -459,21 +538,32 @@ pub fn platform_items(
 /// the pointer hovers or presses them, and a pressed arrow shrinks; arrows
 /// do not dim where the content cannot scroll further. Their sizes and
 /// places are whole device pixels, as Chromium's are.
+///
+/// With `scrollbar-color`'s thumb and track `colors`, the track and the
+/// buttons are its track color and the thumb and arrows its thumb color,
+/// each changed for contrast while the pointer hovers or presses it.
 fn fluent_items(
     geometry: &Geometry,
+    colors: Option<(Color, Color)>,
     hover: Option<Hit>,
     pressed: Option<Hit>,
     pixel: f32,
     items: &mut Vec<DisplayItem>,
 ) {
     let pixel = if pixel > 0.0 { pixel } else { 1.0 };
-    let track = Color::rgb(0xFC, 0xFC, 0xFC);
-    let shade = |part: Hit| {
-        if state(part, hover, pressed) == 0 {
-            Color::rgb(0x8B, 0x8B, 0x8B)
-        } else {
-            Color::rgb(0x63, 0x63, 0x63)
+    let track = colors.map_or(Color::rgb(0xFC, 0xFC, 0xFC), |(_, track)| track);
+    // A part's background, and the color of its thumb or arrow on it.
+    let background = |part: Hit| match colors {
+        Some((_, track)) => contrasting(track, None, state(part, hover, pressed) != 0),
+        None => track,
+    };
+    let shade = |part: Hit| match colors {
+        Some((thumb, _)) => {
+            let active = state(part, hover, pressed) != 0;
+            contrasting(thumb, Some(background(part)), active)
         }
+        None if state(part, hover, pressed) == 0 => Color::rgb(0x8B, 0x8B, 0x8B),
+        None => Color::rgb(0x63, 0x63, 0x63),
     };
     let fill = |rect: Rect, color: Color, radius: f32, items: &mut Vec<DisplayItem>| {
         items.push(DisplayItem::Fill {
@@ -511,6 +601,9 @@ fn fluent_items(
         for (end, button) in bar.buttons.into_iter().flatten().enumerate() {
             let end = end == 1;
             let part = Hit::Button(axis, end);
+            if background(part) != track {
+                fill(button, background(part), 0.0, items);
+            }
             if let Some(segments) =
                 fluent_arrow(button, axis, end, state(part, hover, pressed) == 2, pixel)
             {
