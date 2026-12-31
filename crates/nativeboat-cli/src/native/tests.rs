@@ -858,9 +858,10 @@ fn pages_open_windows_and_navigate() {
 /// handler while the page waits and gives a window whose preload (the
 /// handler's) already exposed its API there, whose IPC comes from the new
 /// window's contents, whose document shows what the opener appends, whose
-/// `beforeunload` can keep it open, and which unloads when it closes. Its
-/// contents' `opener` is the opener's main frame, by whose URL VS Code's
-/// main process adopts the window; the app's own windows have none.
+/// `beforeunload` can keep it open, whose document's title is its own,
+/// and which unloads when it closes. Its contents' `opener` is the
+/// opener's main frame, by whose URL VS Code's main process adopts the
+/// window; the app's own windows have none.
 #[test]
 #[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
 fn pages_build_the_blank_windows_they_open() {
@@ -881,7 +882,7 @@ fn pages_build_the_blank_windows_they_open() {
                console.log('asked', details.url, details.features);\n\
                return { action: 'allow', overrideBrowserWindowOptions: { show: false, webPreferences: { preload: './aux.ts' } } };\n\
              });\n\
-             window.webContents.on('did-create-window', (win) => { created = win; console.log('created', win instanceof BrowserWindow); win.on('closed', () => console.log('closed')); win.webContents.on('will-prevent-unload', () => console.log('will-prevent-unload')); });\n\
+             window.webContents.on('did-create-window', (win) => { created = win; console.log('created', win instanceof BrowserWindow); win.on('page-title-updated', (_event, title) => console.log('title', title)); win.on('closed', () => console.log('closed')); win.webContents.on('will-prevent-unload', () => console.log('will-prevent-unload')); });\n\
              ipcMain.handle('register', (event) => { console.log('register', BrowserWindow.fromWebContents(event.sender) === created); return event.sender.id; });\n\
              ipcMain.on('done', (_event, ...values) => { console.log(...values); app.quit(); });\n\
              setTimeout(() => { console.log('lost'); app.quit(); }, 5000);\n\
@@ -905,6 +906,7 @@ fn pages_build_the_blank_windows_they_open() {
             "opener.ts",
             "const blank = window.open('about:blank', '_blank', 'popup=yes,width=300,height=200');\n\
              const id = await blank.aux.invoke('register');\n\
+             blank.document.title = 'aux';\n\
              const panel = document.createElement('div');\n\
              panel.textContent = 'panel';\n\
              blank.document.body.append(panel);\n\
@@ -937,7 +939,7 @@ fn pages_build_the_blank_windows_they_open() {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        "contents none\nasked about:blank popup=yes,width=300,height=200\ncontents true\ncreated true\nregister true\nwill-prevent-unload\nclosed\nnumber panel undefined true 1\n",
+        "contents none\nasked about:blank popup=yes,width=300,height=200\ncontents true\ncreated true\nregister true\ntitle aux\nwill-prevent-unload\nclosed\nnumber panel undefined true 1\n",
         "{}",
         String::from_utf8_lossy(&executed.stderr)
     );

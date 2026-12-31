@@ -1843,12 +1843,7 @@ pub(crate) fn blank_window_call(
     document: u32,
     close: bool,
 ) -> Result<(), Thrown> {
-    let Some(window) = realm
-        .blank_windows
-        .iter()
-        .find(|(_, known, shown)| *known == opener && *shown == document)
-        .map(|(window, _, _)| *window)
-    else {
+    let Some(window) = blank_window_of(realm, opener, document) else {
         return Ok(());
     };
     let Some((instance, _)) = realm.electron_window_objects(window) else {
@@ -1861,6 +1856,30 @@ pub(crate) fn blank_window_call(
     )?;
     ops::call(realm, &method, Value::Object(instance), &[])?;
     Ok(())
+}
+
+/// The title of the blank window that shows `document` of the page whose
+/// realm is `opener` changed, as its page's title changes Electron's.
+#[cfg(feature = "dom")]
+pub(crate) fn blank_window_title(
+    realm: &mut Realm,
+    opener: usize,
+    document: u32,
+    title: &crate::JsStr,
+) -> Result<(), Thrown> {
+    blank_window_of(realm, opener, document)
+        .map_or(Ok(()), |window| page_title_updated(realm, window, title))
+}
+
+/// The blank window that shows `document` of the page whose realm is
+/// `opener`.
+#[cfg(feature = "dom")]
+fn blank_window_of(realm: &Realm, opener: usize, document: u32) -> Option<usize> {
+    realm
+        .blank_windows
+        .iter()
+        .find(|(_, known, shown)| *known == opener && *shown == document)
+        .map(|(window, _, _)| *window)
 }
 
 /// A window's page opens a window (`window.open`, a link to another

@@ -897,6 +897,8 @@ class Document extends Node {
     }
     title.textContent = String(value);
     if (this[ID] === 0) host.title(this.title);
+    // A blank window's document titles its own window.
+    else if (blankWindows.has(this[ID]) && typeof host.blankTitle === 'function') host.blankTitle(this[ID], this.title);
   }
 
   get defaultView() {
