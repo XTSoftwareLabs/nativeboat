@@ -305,6 +305,11 @@ fn frameless_windows_are_all_client_area_with_their_own_borders_and_drag_regions
     set_drag_handler(core::ptr::null_mut(), None);
     assert_eq!(hit(middle.0, drag_y), Some(HTCLIENT));
 
+    // F10 and a lone Alt enter no menu loop; Alt+Space keeps the default.
+    assert_eq!(message(hwnd, WM_SYSCOMMAND, SC_KEYMENU, 0), Some(0));
+    assert_eq!(message(hwnd, WM_SYSCOMMAND, SC_KEYMENU, 0x20), None);
+    assert_eq!(message(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0), None);
+
     // The whole window is client area; framed windows keep the default.
     let mut rects = [WinRect::default(), WinRect::default(), WinRect::default()];
     assert_eq!(
@@ -366,6 +371,7 @@ fn frameless_windows_are_all_client_area_with_their_own_borders_and_drag_regions
     let framed_hwnd = framed.0 as Hwnd;
     assert_eq!(message(framed_hwnd, WM_NCHITTEST, 0, 0), None);
     assert_eq!(message(framed_hwnd, WM_NCCALCSIZE, 1, 0), None);
+    assert_eq!(message(framed_hwnd, WM_SYSCOMMAND, SC_KEYMENU, 0), None);
     let mut info = MinMaxInfo::default();
     assert_eq!(
         message(

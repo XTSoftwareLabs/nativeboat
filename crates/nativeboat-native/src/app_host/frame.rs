@@ -90,6 +90,7 @@ const WS_EX_STATICEDGE: u32 = 0x2_0000;
 const WM_SYSCOMMAND: u32 = 0x0112;
 const SC_MAXIMIZE: usize = 0xF030;
 const SC_RESTORE: usize = 0xF120;
+const SC_KEYMENU: usize = 0xF100;
 const SWP_NOSIZE: u32 = 0x1;
 const SWP_NOMOVE: u32 = 0x2;
 const SWP_NOZORDER: u32 = 0x4;
@@ -977,6 +978,10 @@ pub(super) fn message(window: Hwnd, message: u32, wparam: usize, lparam: isize) 
         // The whole window is client area.
         WM_NCCALCSIZE if frameless => Some(0),
         WM_NCHITTEST if frameless => Some(hit_test(window, lparam)),
+        // F10 or a lone Alt enters no menu loop in a window without a menu
+        // bar, as in Chromium, so the keys that follow reach the page.
+        // Alt with a character (Alt+Space) still opens the window menu.
+        WM_SYSCOMMAND if frameless && wparam & 0xFFF0 == SC_KEYMENU && lparam == 0 => Some(0),
         WM_GETMINMAXINFO => {
             // SAFETY: WM_GETMINMAXINFO passes a writable MINMAXINFO.
             let info = unsafe { &mut *(lparam as *mut MinMaxInfo) };
