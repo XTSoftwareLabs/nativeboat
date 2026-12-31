@@ -1574,6 +1574,24 @@ pub unsafe extern "system" fn window_event(
         WindowEvent::ZoomIn | WindowEvent::ZoomOut => return true,
     };
     let (event_object, prevented) = preventable_event(realm);
+    // Electron's windows forward focus changes to the app from listeners
+    // their constructor adds, so the app hears first, with the same event.
+    let forwarded = match event {
+        WindowEvent::Focus => Some("browser-window-focus"),
+        WindowEvent::Blur => Some("browser-window-blur"),
+        _ => None,
+    };
+    if let Some(forwarded) = forwarded
+        && let Some(app) = realm.electron_app.clone()
+    {
+        let arguments = [
+            Value::Object(event_object.clone()),
+            Value::Object(instance.clone()),
+        ];
+        if let Err(thrown) = emit(realm, &app, forwarded, &arguments) {
+            realm.host_errors.push(thrown);
+        }
+    }
     if let Err(thrown) = emit(realm, &instance, name, &[Value::Object(event_object)]) {
         realm.host_errors.push(thrown);
     }
