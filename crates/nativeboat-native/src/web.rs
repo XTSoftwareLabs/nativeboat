@@ -332,6 +332,22 @@ fn host(realm: &Realm) -> Object {
     };
     let close_blank = blank_window("closeBlank", true);
     let focus_blank = blank_window("focusBlank", false);
+    // The document of a blank window the page opened changed its title: the
+    // window learns it in its main realm, after the renderer's current task.
+    let blank_title = realm.function("blankTitle", 2, false, |realm, _, args| {
+        let document = ops::to_number(realm, arg(args, 0))? as u32;
+        let title = ops::to_string(realm, arg(args, 1))?;
+        let main = realm.electron_ipc_main;
+        let opener = realm as *mut Realm as usize;
+        if main != 0 && main != opener {
+            // SAFETY: as for `title`.
+            let main = unsafe { &mut *(main as *mut Realm) };
+            main.enqueue(Box::new(move |main| {
+                crate::electron_window::blank_window_title(main, opener, document, &title)
+            }));
+        }
+        Ok(Value::Undefined)
+    });
     // A context menu no page script cancelled: an Electron window's
     // `webContents` emits `context-menu` with its parameters in its main
     // realm, after the renderer's current task.
@@ -468,6 +484,7 @@ fn host(realm: &Realm) -> Object {
         ("openBlank", open_blank),
         ("closeBlank", close_blank),
         ("focusBlank", focus_blank),
+        ("blankTitle", blank_title),
         ("contextMenu", context_menu),
     ] {
         host.define(Key::name(name), Property::hidden(Value::Object(function)));
