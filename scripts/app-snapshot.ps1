@@ -9,7 +9,8 @@
 # arrows, a letter or digit...), `chord:ctrl+shift+P` (modifiers are set in
 # the application thread's keyboard state while the key is posted),
 # `type:TEXT` (key presses, or characters the layout lacks), `move:X,Y`, `click:X,Y`, `rclick:X,Y`,
-# `dclick:X,Y`, `tclick:X,Y` (a triple click), `drag:X1,Y1,X2,Y2` (client
+# `dclick:X,Y`, `tclick:X,Y` (a triple click; clicks take held modifiers
+# as a third part, `click:X,Y,ctrl+shift`), `drag:X1,Y1,X2,Y2` (client
 # pixels) and `shot:NAME` (saves shot-NAME.png);
 # `shotall:NAME` saves every visible window of the process (shot-NAME-N.png).
 # `size:WIDTH,HEIGHT` resizes the main window to that client size.
@@ -229,7 +230,7 @@ public static class Snapshot {
     // Posts a mouse action at a point of the window's client area to the
     // window or native control there, as the mouse does: `kind` is move,
     // click, rclick or dclick.
-    public static void Mouse(IntPtr window, string kind, int x, int y) {
+    public static void Mouse(IntPtr window, string kind, int x, int y, int[] modifiers) {
         var point = new POINT { X = x, Y = y };
         IntPtr target = Under(window, point);
         Place(window, x, y);
@@ -239,16 +240,37 @@ public static class Snapshot {
         PostMessage(target, 0x0200, IntPtr.Zero, at);
         Drain(target);
         if (kind == "move") return;
+        // Modifiers are held in the application thread's keyboard state and
+        // in the messages' key flags (MK_SHIFT, MK_CONTROL).
+        uint thread = GetWindowThreadProcessId(target, IntPtr.Zero);
+        uint self = GetCurrentThreadId();
+        bool attached = modifiers.Length > 0 && AttachThreadInput(self, thread, true);
+        byte[] saved = new byte[256];
+        if (attached) {
+            Thread.Sleep(150);
+            GetKeyboardState(saved);
+            byte[] keys = (byte[])saved.Clone();
+            foreach (int modifier in modifiers) keys[modifier] = 0x80;
+            if (Array.IndexOf(modifiers, 0x10) >= 0) keys[0xA0] = 0x80;
+            if (Array.IndexOf(modifiers, 0x11) >= 0) keys[0xA2] = 0x80;
+            if (Array.IndexOf(modifiers, 0x12) >= 0) keys[0xA4] = 0x80;
+            SetKeyboardState(keys);
+        }
+        int flags = (Array.IndexOf(modifiers, 0x10) >= 0 ? 4 : 0) | (Array.IndexOf(modifiers, 0x11) >= 0 ? 8 : 0);
         bool right = kind == "rclick";
         uint down = right ? 0x0204u : 0x0201u;
-        IntPtr held = (IntPtr)(right ? 2 : 1);
+        IntPtr held = (IntPtr)((right ? 2 : 1) | flags);
         int presses = kind == "tclick" ? 3 : kind == "dclick" ? 2 : 1;
         for (int press = 0; press < presses; press++) {
             PostMessage(target, press == 1 ? 0x0203u : down, held, at);
             Drain(target);
             Thread.Sleep(40);
-            PostMessage(target, down + 1, IntPtr.Zero, at);
+            PostMessage(target, down + 1, (IntPtr)flags, at);
             Drain(target);
+        }
+        if (attached) {
+            SetKeyboardState(saved);
+            AttachThreadInput(self, thread, false);
         }
     }
 
@@ -414,8 +436,9 @@ foreach ($step in $Steps | Where-Object { $_ }) {
             [Snapshot]::Key($handle, 0x56, @(0x11))
         }
         { $_ -in 'move', 'click', 'rclick', 'dclick', 'tclick' } {
-            $x, $y = $value -split ','
-            [Snapshot]::Mouse($handle, $kind.Trim(), [int]$x, [int]$y)
+            $x, $y, $held = $value -split ','
+            $modifiers = [int[]]@(if ($held) { $held.Trim() -split '\+' | ForEach-Object { Get-VirtualKey $_ } })
+            [Snapshot]::Mouse($handle, $kind.Trim(), [int]$x, [int]$y, $modifiers)
         }
         'wheel' {
             $x, $y, $notches = $value -split ','
