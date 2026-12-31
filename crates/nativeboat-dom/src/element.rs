@@ -92,6 +92,37 @@ fn serialize_shorthand(name: &str, values: Vec<String>) -> String {
     values.join(" ")
 }
 
+/// Shorthands that `cssText` writes for their longhands when all of them
+/// are set alike, as Chromium serializes declarations; a longhand set later
+/// changes such a shorthand in place.
+const FOLDED: [&str; 10] = [
+    "margin",
+    "padding",
+    "inset",
+    "border-width",
+    "border-style",
+    "border-color",
+    "scroll-margin",
+    "scroll-padding",
+    "gap",
+    "overflow",
+];
+
+/// Whether a value substitutes something when it is computed, which keeps
+/// it as written.
+fn substitutes(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    ["var(", "env(", "attr("]
+        .iter()
+        .any(|function| lower.contains(function))
+}
+
+fn css_wide(value: &str) -> bool {
+    ["initial", "inherit", "unset", "revert", "revert-layer"]
+        .iter()
+        .any(|keyword| value.eq_ignore_ascii_case(keyword))
+}
+
 /// The `style` attribute as a declaration list.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct InlineStyle {
@@ -108,19 +139,79 @@ impl InlineStyle {
         style
     }
 
-    /// `cssText`.
+    /// `cssText`: where the first longhand of a shorthand of [`FOLDED`] is,
+    /// the shorthand, when all its longhands have one priority, none
+    /// substitutes and a CSS-wide keyword is all of them or none.
     pub fn css_text(&self) -> String {
-        self.declarations
-            .iter()
-            .map(|(name, value, important)| {
-                if *important {
-                    format!("{name}: {value} !important;")
-                } else {
-                    format!("{name}: {value};")
+        let mut written = vec![false; self.declarations.len()];
+        let mut parts = Vec::new();
+        for (index, (name, value, important)) in self.declarations.iter().enumerate() {
+            if written[index] {
+                continue;
+            }
+            let folded = FOLDED.iter().find_map(|shorthand| {
+                let longhands = longhands_of(shorthand)?;
+                longhands.iter().any(|id| id.name() == name).then_some(())?;
+                let found = longhands
+                    .iter()
+                    .map(|id| {
+                        self.declarations
+                            .iter()
+                            .position(|(other, _, _)| other == id.name())
+                    })
+                    .collect::<Option<Vec<usize>>>()?;
+                let values: Vec<String> = found
+                    .iter()
+                    .map(|&at| self.declarations[at].1.clone())
+                    .collect();
+                let alike = found
+                    .iter()
+                    .all(|&at| self.declarations[at].2 == *important)
+                    && !values.iter().any(|value| substitutes(value))
+                    && (values.iter().all(|value| *value == values[0])
+                        || !values.iter().any(|value| css_wide(value)));
+                alike.then(|| (*shorthand, found, serialize_shorthand(shorthand, values)))
+            });
+            let (name, value) = match folded {
+                Some((shorthand, found, value)) => {
+                    for at in found {
+                        written[at] = true;
+                    }
+                    (shorthand, value)
                 }
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+                None => (name.as_str(), value.clone()),
+            };
+            parts.push(if *important {
+                format!("{name}: {value} !important;")
+            } else {
+                format!("{name}: {value};")
+            });
+        }
+        parts.join(" ")
+    }
+
+    /// Replaces a shorthand of [`FOLDED`], unless it substitutes, by its
+    /// longhands where it is.
+    fn expand_declaration(&mut self, shorthand: &str) {
+        let Some(index) = self
+            .declarations
+            .iter()
+            .position(|(name, _, _)| name == shorthand)
+        else {
+            return;
+        };
+        let (_, value, important) = self.declarations[index].clone();
+        if substitutes(&value) {
+            return;
+        }
+        let Some(expanded) = expand(shorthand, &parse_component_values(&value)) else {
+            return;
+        };
+        let longhands: Vec<(String, String, bool)> = expanded
+            .iter()
+            .map(|(id, values)| (id.name().to_owned(), render(values), important))
+            .collect();
+        self.declarations.splice(index..=index, longhands);
     }
 
     /// `getPropertyValue`; longhands set through a shorthand are expanded.
@@ -185,15 +276,26 @@ impl InlineStyle {
         String::new()
     }
 
-    /// `getPropertyPriority`.
+    /// `getPropertyPriority`; a shorthand's is its longhands' when they
+    /// are all important.
     pub fn priority(&self, name: &str) -> &'static str {
-        match self
-            .declarations
-            .iter()
-            .find(|(candidate, _, _)| candidate == name)
-        {
-            Some((_, _, true)) => "important",
-            _ => "",
+        let important = |name: &str| {
+            self.declarations
+                .iter()
+                .find(|(candidate, _, _)| candidate == name)
+                .map(|(_, _, important)| *important)
+        };
+        let longhands = || {
+            longhands_of(name).is_some_and(|longhands| {
+                longhands
+                    .iter()
+                    .all(|id| important(id.name()) == Some(true))
+            })
+        };
+        if important(name).unwrap_or_else(longhands) {
+            "important"
+        } else {
+            ""
         }
     }
 
@@ -214,6 +316,13 @@ impl InlineStyle {
             return;
         }
         let value = legacy_colors(&name, value);
+        // A longhand changes a shorthand that holds it where it is.
+        if let Some(shorthand) = FOLDED.iter().find(|shorthand| {
+            longhands_of(shorthand)
+                .is_some_and(|longhands| longhands.iter().any(|id| id.name() == name))
+        }) {
+            self.expand_declaration(shorthand);
+        }
         if let Some(longhands) = longhands_of(&name) {
             self.declarations
                 .retain(|(existing, _, _)| !longhands.iter().any(|id| id.name() == existing));
@@ -233,8 +342,11 @@ impl InlineStyle {
     /// `removeProperty`; returns the old value.
     pub fn remove(&mut self, name: &str) -> String {
         let old = self.get(name);
-        self.declarations
-            .retain(|(existing, _, _)| existing != name);
+        // A shorthand takes its longhands with it.
+        let longhands = longhands_of(name).unwrap_or_default();
+        self.declarations.retain(|(existing, _, _)| {
+            existing != name && !longhands.iter().any(|id| id.name() == existing)
+        });
         old
     }
 
@@ -276,16 +388,10 @@ impl InlineStyle {
 /// do custom properties and values with substitutions, which Chromium
 /// keeps as they were written.
 fn legacy_colors(name: &str, value: &str) -> String {
-    if name.starts_with("--") || !value.contains(['#', '(']) {
+    if name.starts_with("--") || !value.contains(['#', '(']) || substitutes(value) {
         return value.to_owned();
     }
     let lower = value.to_ascii_lowercase();
-    if ["var(", "env(", "attr("]
-        .iter()
-        .any(|function| lower.contains(function))
-    {
-        return value.to_owned();
-    }
     let bytes = value.as_bytes();
     // Bytes past ASCII belong to names, so runs end on character bounds.
     let name_byte =

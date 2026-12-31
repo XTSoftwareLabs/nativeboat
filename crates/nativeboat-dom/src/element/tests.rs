@@ -41,6 +41,66 @@ fn attribute_hashes_follow_the_attributes() {
     assert_eq!(dom.kind(c), copy.kind(c));
 }
 
+/// `cssText` writes a shorthand for longhands that are all set with one
+/// priority and no substitutions, where the first of them is, as Chromium
+/// serializes them (VS Code's tab overflow edge sets `top`, `bottom`,
+/// `left` and `right`); a longhand set later changes the shorthand of the
+/// `style` attribute in place.
+#[test]
+fn css_text_writes_shorthands_for_complete_longhands() {
+    let mut style = InlineStyle::default();
+    for (name, value) in [
+        ("top", "-1px"),
+        ("bottom", "0px"),
+        ("left", "0px"),
+        ("right", "0px"),
+        ("margin-top", "1px"),
+        ("margin-right", "1px"),
+        ("margin-bottom", "1px"),
+        ("margin-left", "var(--m)"),
+        ("row-gap", "2px"),
+        ("column-gap", "2px"),
+        ("overflow-x", "inherit"),
+        ("overflow-y", "hidden"),
+        ("border-top-style", "inherit"),
+        ("border-right-style", "inherit"),
+        ("border-bottom-style", "inherit"),
+        ("border-left-style", "inherit"),
+        ("padding-top", "1px"),
+        ("padding-right", "1px"),
+        ("padding-bottom", "1px"),
+    ] {
+        style.set(name, value, false);
+    }
+    style.set("padding-left", "1px", true);
+    assert_eq!(
+        style.css_text(),
+        "inset: -1px 0px 0px; margin-top: 1px; margin-right: 1px; margin-bottom: 1px; \
+         margin-left: var(--m); gap: 2px; overflow-x: inherit; overflow-y: hidden; \
+         border-style: inherit; padding-top: 1px; padding-right: 1px; padding-bottom: 1px; \
+         padding-left: 1px !important;"
+    );
+    assert_eq!(style.priority("padding"), "");
+    for side in ["top", "right", "bottom"] {
+        style.set(&format!("padding-{side}"), "1px", true);
+    }
+    assert_eq!(style.priority("padding"), "important");
+    assert!(style.css_text().ends_with("padding: 1px !important;"));
+    let mut parsed = InlineStyle::parse("inset: -1px 0px 0px; margin: var(--m); gap: 2px");
+    parsed.set("top", "5px", false);
+    parsed.set("margin-top", "1px", false);
+    parsed.set("row-gap", "3px", false);
+    assert_eq!(
+        parsed.css_text(),
+        "inset: 5px 0px 0px; margin: var(--m); gap: 3px 2px; margin-top: 1px;"
+    );
+    assert_eq!(parsed.remove("inset"), "5px 0px 0px");
+    assert_eq!(
+        parsed.css_text(),
+        "margin: var(--m); gap: 3px 2px; margin-top: 1px;"
+    );
+}
+
 #[test]
 fn namespaces() {
     for namespace in [Namespace::Html, Namespace::Svg, Namespace::MathMl] {
