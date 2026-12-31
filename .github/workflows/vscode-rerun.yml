@@ -131,7 +131,12 @@ jobs:
             New-Item -ItemType Directory -Force "$env:ROOT\result" | Out-Null
             $sampler = Start-Job -ArgumentList $env:ROOT, $env:GITHUB_WORKSPACE, ([int]$env:DELAY), ([int]$env:SAMPLE), $env:SAMPLED -ScriptBlock {
               param($root, $repository, $delay, $seconds, $sampled)
-              Start-Sleep $delay
+              # The first WMI query of a runner takes about a minute: make
+              # it now, so the one after the delay lists the processes
+              # running then.
+              $started = Get-Date
+              Get-CimInstance Win32_Process -Filter "ProcessId = $PID" | Out-Null
+              Start-Sleep ([math]::Max(0, $delay - ((Get-Date) - $started).TotalSeconds))
               $processes = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$root\out\*" })
               $main = $processes | Where-Object { $_.CommandLine -like '*--user-data-dir*' } | Select-Object -First 1
               $target = switch ($sampled) {
