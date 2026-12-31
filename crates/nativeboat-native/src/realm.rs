@@ -58,10 +58,12 @@ pub struct Realm {
     /// The built-in `next` of array and then string iterators, which
     /// `for`-`of` steps without result objects.
     pub(crate) iterator_next: Vec<Object>,
-    /// The built-in `String.prototype.charCodeAt`, `Map.prototype.get` and
-    /// `has` and `Set.prototype.has`, which compiled calls answer without a
-    /// call while they are the methods found (see [`crate::ops::builtin_call`]).
+    /// The built-in `String.prototype.charCodeAt` and `codePointAt`,
+    /// `Map.prototype.get` and `has` and `Set.prototype.has`, which compiled
+    /// calls answer without a call while they are the methods found (see
+    /// [`crate::ops::builtin_call`]).
     pub(crate) char_code_at: Option<Object>,
+    pub(crate) code_point_at: Option<Object>,
     pub(crate) map_get: Option<Object>,
     pub(crate) map_has: Option<Object>,
     pub(crate) set_has: Option<Object>,
@@ -968,6 +970,7 @@ impl Realm {
             array_iterator_prototype: Object::new(Some(iterators.clone()), Kind::Ordinary),
             iterator_next: Vec::new(),
             char_code_at: None,
+            code_point_at: None,
             map_get: None,
             map_has: None,
             set_has: None,

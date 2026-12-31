@@ -3327,9 +3327,9 @@ impl Emitter<'_> {
         let invoke = self.fail(&format!(
             "ops::call_site(realm, &__callee, __this, &__arguments, {site})"
         ));
-        // `text.charCodeAt(position)`, as string scanners call it in their
-        // loops, and Map and Set lookups are answered in place while the
-        // method is the built-in one.
+        // `text.charCodeAt(position)` and `codePointAt`, as string scanners
+        // call them in their loops, and Map and Set lookups are answered in
+        // place while the method is the built-in one.
         let builtin = !call.optional
             && call.arguments.len() == 1
             && !matches!(call.arguments[0], Argument::SpreadElement(_))
@@ -3337,7 +3337,10 @@ impl Emitter<'_> {
                 call.callee.get_inner_expression(),
                 Expression::StaticMemberExpression(member)
                     if !member.optional
-                        && matches!(member.property.name.as_str(), "charCodeAt" | "get" | "has")
+                        && matches!(
+                            member.property.name.as_str(),
+                            "charCodeAt" | "codePointAt" | "get" | "has"
+                        )
                         && !matches!(&member.object, Expression::Super(_))
             );
         if builtin {

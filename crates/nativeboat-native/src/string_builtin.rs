@@ -155,9 +155,10 @@ fn code_point_at(realm: &mut Realm, this: Value, args: &[Value]) -> Completion {
     let Some(index) = index else {
         return Ok(Value::Undefined);
     };
-    let units = string.units();
-    let point = unicode::code_points(&units[index..(index + 2).min(units.len())])[0];
-    Ok(Value::Number(f64::from(point)))
+    Ok(Value::Number(f64::from(unicode::code_point_at(
+        string.units(),
+        index,
+    ))))
 }
 
 fn concat(realm: &mut Realm, this: Value, args: &[Value]) -> Completion {
@@ -1010,6 +1011,8 @@ pub(crate) fn install(realm: &mut Realm) {
         // Compiled calls of the original answer without calling it.
         if name == "charCodeAt" {
             realm.char_code_at = Some(function);
+        } else if name == "codePointAt" {
+            realm.code_point_at = Some(function);
         }
     }
     // Annex B: trimLeft and trimRight are the same functions.
