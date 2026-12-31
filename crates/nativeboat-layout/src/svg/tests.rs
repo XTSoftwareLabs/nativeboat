@@ -501,6 +501,26 @@ fn inline_svg_is_laid_out_and_painted() {
     assert_eq!(painted, 1);
 }
 
+/// An SVG file's root opacity, as VS Code's watermark logo has, fades the
+/// whole image as one group.
+#[test]
+fn svg_files_keep_their_root_opacity() {
+    let (_, items) = image(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" opacity="0.3"><rect width="4" height="4"/></svg>"#,
+        None,
+    )
+    .unwrap();
+    assert_eq!(items.first(), Some(&DisplayItem::PushOpacity(0.3)));
+    assert_eq!(items.last(), Some(&DisplayItem::PopOpacity));
+    assert_eq!(paths(&items).len(), 1);
+    let (_, items) = image(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>"#,
+        None,
+    )
+    .unwrap();
+    assert!(!items.contains(&DisplayItem::PopOpacity));
+}
+
 #[test]
 fn svg_files_become_vector_images() {
     let (size, items) = image(
