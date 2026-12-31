@@ -248,6 +248,10 @@ pub fn read_clipboard_contents() -> Option<Vec<(&'static str, String)>> {
     if let Some(bytes) = read_open(html_format()) {
         contents.push(("text/html", decode_html(&bytes)));
     }
+    // An image is a PNG file, one character for each byte.
+    if let Some(png) = image::open_png() {
+        contents.push(("image/png", png.into_iter().map(char::from).collect()));
+    }
     Some(contents)
 }
 

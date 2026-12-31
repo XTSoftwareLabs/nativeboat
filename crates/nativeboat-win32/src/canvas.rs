@@ -819,11 +819,19 @@ pub fn image_draw(source: &str, from: Rect, size: (u32, u32), url: &str) -> Opti
 }
 
 /// Makes an image of the given size from RGBA pixels under `url`.
-pub fn image_from_pixels(
-    url: &str,
-    (width, height): (u32, u32),
-    pixels: &[u8],
-) -> Option<(f32, f32)> {
+pub fn image_from_pixels(url: &str, size: (u32, u32), pixels: &[u8]) -> Option<(f32, f32)> {
+    let canvas = pixel_canvas(size, pixels)?;
+    Some(insert_image(url, canvas.into_image()))
+}
+
+/// Encodes RGBA pixels of the given size as a PNG file, keeping no image.
+pub fn pixels_png(size: (u32, u32), pixels: &[u8]) -> Option<Vec<u8>> {
+    let canvas = pixel_canvas(size, pixels)?;
+    encode(canvas.bitmap as *mut GpImage, false)
+}
+
+/// A bitmap of RGBA pixels; missing pixels are transparent.
+fn pixel_canvas((width, height): (u32, u32), pixels: &[u8]) -> Option<Canvas> {
     let canvas = create(width, height)?;
     let mut data = pixels.to_vec();
     data.resize(width as usize * height as usize * 4, 0);
@@ -835,7 +843,7 @@ pub fn image_from_pixels(
         &mut data,
         true,
     );
-    Some(insert_image(url, canvas.into_image()))
+    Some(canvas)
 }
 
 /// Encodes an image as a PNG or JPEG file.

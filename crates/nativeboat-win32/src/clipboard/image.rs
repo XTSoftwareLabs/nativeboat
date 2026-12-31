@@ -4,7 +4,7 @@
 use super::{Open, read_open, registered_format, text_entries, write};
 #[allow(unused_imports)]
 use crate::prelude::*;
-use crate::{Error, add_image, image_encode, image_from_pixels, image_pixels};
+use crate::{Error, add_image, image_encode, image_from_pixels, image_pixels, pixels_png};
 use core::ptr;
 use windows_sys::Win32::System::Ole::{CF_DIB, CF_DIBV5};
 
@@ -32,6 +32,21 @@ pub fn read_clipboard_image(url: &str) -> Option<(f32, f32)> {
         }
     }
     None
+}
+
+/// The image on the open clipboard as a PNG file, as Chromium pastes it: the
+/// PNG format's own file, or the bitmap encoded.
+pub(super) fn open_png() -> Option<Vec<u8>> {
+    if let Ok(format) = registered_format("PNG")
+        && let Some(data) = read_open(format)
+        && data.starts_with(PNG)
+    {
+        return Some(data);
+    }
+    let (size, pixels) = [CF_DIB, CF_DIBV5]
+        .into_iter()
+        .find_map(|format| decode_dib(&read_open(u32::from(format))?))?;
+    pixels_png(size, &pixels)
 }
 
 /// Replaces the clipboard with an image and optional text/HTML in one write.

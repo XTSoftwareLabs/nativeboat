@@ -881,7 +881,7 @@ pub fn web(api: &str) -> Option<Feature> {
         "clipboard-api" => (
             "Clipboard API",
             Partial,
-            "text and HTML are read and written (readText, writeText, read, write and ClipboardItem); images and other formats are not",
+            "text and HTML are read and written (readText, writeText, read, write and ClipboardItem); read and paste events give the clipboard's image as a PNG file, as Chromium does; images are not written and other formats are neither read nor written",
         ),
         "clipboard-text" => ("Clipboard API text", Supported, ""),
         "web-notifications" => (

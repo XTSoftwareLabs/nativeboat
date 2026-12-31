@@ -151,7 +151,7 @@ implemented natively, so they work without their addon:
 | `fetch` | Partial | local files and HTTP(S); no CORS or caching |
 | `XMLHttpRequest` | Partial | asynchronous requests only |
 | `window.open` | Partial | opens a new native window or the default browser |
-| Clipboard API | Partial | `readText`, `writeText`, `read`, `write` and `ClipboardItem` work as in Chromium for text and HTML; images and other formats are not read or written |
+| Clipboard API | Partial | `readText`, `writeText`, `read`, `write` and `ClipboardItem` work as in Chromium for text and HTML; `read` and paste events give the clipboard's image as a PNG file (`image.png` in `clipboardData.files`), as Chromium does; images are not written and other formats are neither read nor written |
 | Web notifications | Partial | shown as notification area balloons, which Windows shows as banners, with their icons; `show`, `click`, `close` and `error` events fire; actions are not available |
 | `document.execCommand` | Partial | `copy`, `cut`, `paste`, `undo`, `redo`, `selectAll`, `insertText`, `insertParagraph`, `insertLineBreak`, `delete` and `forwardDelete` are supported; other commands are not available |
 | `window.find` | Supported | finds and selects text as Chromium does, scrolling it into view |

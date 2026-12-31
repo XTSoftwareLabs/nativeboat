@@ -1738,6 +1738,37 @@ fn page_clipboard_events_carry_native_html_and_write_formats_together() {
 }
 
 #[test]
+fn pasted_clipboard_images_are_png_files() {
+    use shimforge::{Session, mock};
+    let mut session = Session::new();
+    mock!(
+        session,
+        nativeboat_win32::read_clipboard_contents,
+        fn() -> Option<Vec<(&'static str, String)>>
+    )
+    .expect()
+    .returning(|| {
+        Some(vec![
+            ("text/plain", "caption".into()),
+            ("image/png", "\u{89}PNG\0\u{ff}".into()),
+        ])
+    });
+    let mut fixture = fixture("<div id=e contenteditable></div>", "", &[]);
+    fixture.eval("e.focus();e.addEventListener('paste',event=>{const data=event.clipboardData;const [file]=data.files;globalThis.file=file;globalThis.pasted=[data.types,data.items.length,data.items[1].kind,file.name,file.type];event.preventDefault()})");
+    assert!(fixture.renderer.edit_command("paste"));
+    fixture.eval(
+        "file.arrayBuffer().then((buffer) => { globalThis.bytes = Array.from(new Uint8Array(buffer)); });\
+         navigator.clipboard.read().then(([item]) => { globalThis.item = item.types; return item.getType('image/png'); })\
+           .then((blob) => blob.arrayBuffer()).then((buffer) => { globalThis.read = new Uint8Array(buffer).length; });",
+    );
+    assert_eq!(
+        fixture.eval("JSON.stringify([pasted, bytes, item, read])"),
+        r#"[[["text/plain","Files"],2,"file","image.png","image/png"],[137,80,78,71,0,255],["text/plain","image/png"],6]"#
+    );
+    drop(session);
+}
+
+#[test]
 fn scripted_svg_icons_are_drawn() {
     let mut fixture = fixture(
         "<div id=host style='color: rgb(0, 128, 0)'></div>",
