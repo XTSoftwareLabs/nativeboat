@@ -198,6 +198,9 @@ fn page_loads_and_window_messages_become_events() {
         (&instance, "ready-to-show"),
         (&instance, "closed"),
         (&instance, "focus"),
+        (&instance, "blur"),
+        (&app, "browser-window-focus"),
+        (&app, "browser-window-blur"),
         (&instance, "maximize"),
         (&instance, "unmaximize"),
         (&instance, "minimize"),
@@ -227,6 +230,7 @@ fn page_loads_and_window_messages_become_events() {
     unsafe {
         assert!(!window_event(context, 5, WindowEvent::Close));
         assert!(window_event(context, 5, WindowEvent::Focus));
+        assert!(window_event(context, 5, WindowEvent::Blur));
         for event in [
             WindowEvent::Maximize,
             WindowEvent::Unmaximize,
@@ -246,7 +250,10 @@ fn page_loads_and_window_messages_become_events() {
     assert_eq!(
         entries(&log),
         [
+            "browser-window-focus [object Object]",
             "focus",
+            "browser-window-blur [object Object]",
+            "blur",
             "maximize",
             "unmaximize",
             "minimize",
@@ -276,13 +283,27 @@ fn page_loads_and_window_messages_become_events() {
         &mut realm,
         &other,
         "did-finish-load",
-        Value::Object(throwing),
+        Value::Object(throwing.clone()),
     );
     realm.register_electron_window(6, other.clone(), other);
     // SAFETY: as above.
     unsafe { window_event(context, 6, WindowEvent::Resize) };
     realm.electron_page_loaded(6);
     assert_eq!(realm.host_errors.len(), 2);
+    // So do the app's; without an app, focus changes reach the window only.
+    listen(
+        &mut realm,
+        &app,
+        "browser-window-blur",
+        Value::Object(throwing),
+    );
+    // SAFETY: as above.
+    unsafe { window_event(context, 6, WindowEvent::Blur) };
+    assert_eq!(realm.host_errors.len(), 3);
+    realm.electron_app = None;
+    // SAFETY: as above.
+    unsafe { window_event(context, 6, WindowEvent::Blur) };
+    assert_eq!(realm.host_errors.len(), 3);
 }
 
 #[test]
