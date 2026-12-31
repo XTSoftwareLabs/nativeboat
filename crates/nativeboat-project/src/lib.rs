@@ -908,7 +908,20 @@ fn load_package(
             "the settings file gives \"{key}\", which this NativeBoat does not use"
         ));
     }
-    let metadata = metadata(root, &application_package, &build);
+    let mut metadata = metadata(root, &application_package, &build);
+    // An icon the settings or package.json's "nativeboat" name comes first.
+    if let Some(icon) = settings
+        .icon
+        .clone()
+        .or_else(|| string(&application_package["nativeboat"]["icon"]))
+    {
+        let path = root.join(&icon);
+        if path.is_file() {
+            metadata.icon = Some(path);
+        } else {
+            warnings.push(format!("the icon {icon} is not a file"));
+        }
+    }
     let installer = builder::installer(
         &build,
         &application_package,

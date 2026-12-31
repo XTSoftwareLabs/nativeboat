@@ -62,9 +62,24 @@ fn two_package_layouts_use_production_metadata_and_root_build_configuration() {
         steps: Some(vec!["node fetch.js".to_owned()]),
         child_executable: None,
         web_assembly: None,
+        icon: Some("build/app.ico".to_owned()),
         unknown: vec!["later".to_owned()],
     };
     let project = crate::load_with(fixture.root(), &settings).unwrap();
+    // An icon that is not there is named, and the build has none.
+    assert_eq!(project.metadata.icon, None);
+    assert!(
+        project
+            .warnings
+            .iter()
+            .any(|warning| warning == "the icon build/app.ico is not a file"),
+        "{:?}",
+        project.warnings
+    );
+    std::fs::create_dir_all(fixture.path("build")).unwrap();
+    std::fs::write(fixture.path("build/app.ico"), "ico").unwrap();
+    let project = crate::load_with(fixture.root(), &settings).unwrap();
+    assert_eq!(project.metadata.icon, Some(fixture.path("build/app.ico")));
     // The settings' steps run before those the build finds.
     assert_eq!(
         project.build_steps.first(),
