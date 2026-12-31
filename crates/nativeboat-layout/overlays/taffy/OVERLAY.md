@@ -45,5 +45,15 @@ dependency, with these changes:
   margins and sat 4px low (VS Code's activity bar badges at the top of the
   side bar). Upstream main has the same code.
 
+- `src/compute/flexbox.rs`, `determine_container_main_size`: a single-line
+  row of automatic width sized into a definite space narrower than its
+  flex base sizes takes that space, but no less than its min-content size
+  (now computed by `intrinsic_main_size`, the former min- and max-content
+  branch), as browsers fit a container's automatic width. Upstream took the
+  sum of the base sizes, the max-content size, so an absolutely positioned
+  box holding a row of wrapping text and a button grew to its `max-width`
+  instead of shrinking to its containing block (VS Code's hovers were
+  750px wide in a 458px editor). Upstream main has the same code.
+
 `Cargo.toml` keeps the published features and dependencies and leaves out
 the examples, dev-dependencies and docs.rs metadata.

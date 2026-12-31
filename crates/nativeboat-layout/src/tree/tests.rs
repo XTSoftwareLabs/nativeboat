@@ -2183,7 +2183,8 @@ fn fixed_boxes_make_nothing_scroll() {
 
 /// An absolute box of auto width in a fixed box shrinks to fit the fixed
 /// box's width, as VS Code's hover measures its contents: a long line wraps
-/// at that width, not at the box's larger max-width.
+/// at that width, not at the box's larger max-width, also in a flex row
+/// whose items shrink to it.
 #[test]
 fn absolute_boxes_in_fixed_boxes_shrink_to_their_width() {
     let css = "body{margin:0} \
