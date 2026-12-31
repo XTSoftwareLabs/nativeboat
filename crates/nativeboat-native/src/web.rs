@@ -518,13 +518,16 @@ pub fn register_script_templates(templates: ScriptTemplates) {
 }
 
 /// The substitutions that make `text` of a template's fixed parts, `quasis`.
+/// White space around a script means nothing, so a template's script still
+/// matches with other white space around it, as when a document holds it
+/// on lines of its own.
 fn template_holes<'t>(text: &'t str, quasis: &[&str]) -> Option<Vec<&'t str>> {
     let (first, rest) = quasis.split_first()?;
-    let text = text.strip_prefix(first)?;
     let Some((last, middle)) = rest.split_last() else {
-        return text.is_empty().then(Vec::new);
+        return (text.trim() == first.trim()).then(Vec::new);
     };
-    let mut remaining = text.strip_suffix(last)?;
+    let text = text.trim_start().strip_prefix(first.trim_start())?;
+    let mut remaining = text.trim_end().strip_suffix(last.trim_end())?;
     let mut holes = Vec::new();
     for quasi in middle {
         let at = remaining.find(quasi)?;

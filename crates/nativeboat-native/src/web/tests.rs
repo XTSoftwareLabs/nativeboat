@@ -52,6 +52,30 @@ fn string_value(value: &Value) -> String {
     value.to_rust_lossy()
 }
 
+/// An inserted script's text matches a template with its substitutions
+/// between the fixed parts, whatever white space is around it; other text
+/// does not match.
+#[test]
+fn script_texts_match_templates_with_white_space_around_them() {
+    let quasis = ["(", ")(document, ", ");"];
+    assert_eq!(
+        template_holes("\n\t\t(run)(document, \"id\");\n\t", &quasis),
+        Some(vec!["run", "\"id\""])
+    );
+    assert_eq!(template_holes("(a)(window, b);", &quasis), None);
+    assert_eq!(template_holes("[a)(document, b);", &quasis), None);
+    assert_eq!(template_holes("(a)(document, b)", &quasis), None);
+    assert_eq!(
+        template_holes("\n  console.log(1);\n", &["console.log(1);  "]),
+        Some(vec![])
+    );
+    assert_eq!(
+        template_holes("console.log(2);", &["console.log(1);"]),
+        None
+    );
+    assert_eq!(template_holes("text", &[]), None);
+}
+
 #[test]
 fn editor_mutations_share_the_painted_document_and_queue_observer_records() {
     let mut fixture = Fixture::new("<main id='editor' contenteditable><p>before</p></main>");
