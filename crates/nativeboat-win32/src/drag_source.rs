@@ -8,19 +8,25 @@ use core::ffi::c_void;
 use core::ptr::{null_mut, read, write};
 use core::sync::atomic::{AtomicU32, Ordering};
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL};
+use windows_sys::Win32::Graphics::Gdi::DeleteObject;
+use windows_sys::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, CoCreateInstance, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL,
+};
 use windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW;
-use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows_sys::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows_sys::Win32::System::Ole::{
-    CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DoDragDrop,
+    CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DoDragDrop, ReleaseStgMedium,
 };
 use windows_sys::Win32::System::SystemServices::MK_LBUTTON;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-use windows_sys::Win32::UI::Shell::SHCreateStdEnumFmtEtc;
+use windows_sys::Win32::UI::Shell::{CLSID_DragDropHelper, SHCreateStdEnumFmtEtc, SHDRAGIMAGE};
 use windows_sys::core::{GUID, HRESULT, IID_IUnknown};
 
 const IID_DATA_OBJECT: GUID = GUID::from_u128(0x0000010e_0000_0000_c000_000000000046);
 const IID_DROP_SOURCE: GUID = GUID::from_u128(0x00000121_0000_0000_c000_000000000046);
+const IID_DRAG_SOURCE_HELPER: GUID = GUID::from_u128(0xde5bf786_477a_11d2_839d_00c04fd918d0);
 const DRAGDROP_S_DROP: HRESULT = 0x0004_0100;
 const DRAGDROP_S_CANCEL: HRESULT = 0x0004_0101;
 const DRAGDROP_S_USEDEFAULTCURSORS: HRESULT = 0x0004_0102;
@@ -49,6 +55,19 @@ struct DataObjectVtbl {
     ) -> HRESULT,
     unadvise: unsafe extern "system" fn(*mut c_void, u32) -> HRESULT,
     advisers: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT,
+}
+
+/// `IDragSourceHelper`, the shell's, which shows a drag's image over other
+/// applications' windows. The shell fills the table; only some of its
+/// entries are called.
+#[repr(C)]
+#[allow(dead_code)]
+struct DragSourceHelperVtbl {
+    query: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    from_bitmap: unsafe extern "system" fn(*mut c_void, *const SHDRAGIMAGE, *mut c_void) -> HRESULT,
+    from_window: unsafe extern "system" fn(*mut c_void, HWND, *const POINT, *mut c_void) -> HRESULT,
 }
 
 #[repr(C)]
@@ -230,13 +249,41 @@ unsafe extern "system" fn canonical(
     DATA_S_SAMEFORMATETC
 }
 
+/// Keeps what the shell's drag helper stores in the drag, such as the
+/// image it shows, in global memory, to give back to whoever asks.
 unsafe extern "system" fn set_data(
-    _: *mut c_void,
-    _: *const FORMATETC,
-    _: *const STGMEDIUM,
-    _: i32,
+    this: *mut c_void,
+    format: *const FORMATETC,
+    medium: *const STGMEDIUM,
+    release: i32,
 ) -> HRESULT {
-    E_NOTIMPL
+    if format.is_null() || medium.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: a live data object and the caller's readable format and
+    // medium; the medium is released here only when the caller gives it.
+    unsafe {
+        if (*medium).tymed != TYMED_HGLOBAL as u32 {
+            return DV_E_TYMED;
+        }
+        let handle = (*medium).u.hGlobal;
+        let pointer = GlobalLock(handle);
+        if pointer.is_null() {
+            return E_INVALIDARG;
+        }
+        let bytes = core::slice::from_raw_parts(pointer.cast::<u8>(), GlobalSize(handle)).to_vec();
+        GlobalUnlock(handle);
+        if release != 0 {
+            ReleaseStgMedium(medium.cast_mut());
+        }
+        let kind = (*format).cfFormat;
+        let formats = &mut (*this.cast::<Object<DataObjectVtbl, Formats>>()).contents;
+        match formats.iter_mut().find(|(existing, _)| *existing == kind) {
+            Some(entry) => entry.1 = bytes,
+            None => formats.push((kind, bytes)),
+        }
+    }
+    S_OK
 }
 
 unsafe extern "system" fn enumerate(
@@ -339,6 +386,49 @@ fn formats(items: &[(String, String)]) -> Formats {
     found
 }
 
+/// Gives the shell a drag's image to show by the pointer over other
+/// applications' windows, as Chromium does; the drag goes on without it
+/// when the shell does not take it.
+fn show_outside(data: *mut c_void, picture: &crate::drag_image::Picture) {
+    let Some(bitmap) = picture.translucent_bitmap() else {
+        return;
+    };
+    let image = SHDRAGIMAGE {
+        sizeDragImage: SIZE {
+            cx: picture.size.0,
+            cy: picture.size.1,
+        },
+        ptOffset: POINT {
+            x: picture.hold.0,
+            y: picture.hold.1,
+        },
+        hbmpDragImage: bitmap,
+        // Alpha, not a color key, says what shows.
+        crColorKey: 0xffff_ffff,
+    };
+    let mut helper = null_mut();
+    // SAFETY: the helper, when created, is a live `IDragSourceHelper` whose
+    // reference is released here; it owns the bitmap once it takes it.
+    unsafe {
+        let created = CoCreateInstance(
+            &CLSID_DragDropHelper,
+            null_mut(),
+            CLSCTX_INPROC_SERVER,
+            &IID_DRAG_SOURCE_HELPER,
+            &mut helper,
+        );
+        let taken = created >= 0 && !helper.is_null() && {
+            let vtable = &**helper.cast::<*const DragSourceHelperVtbl>();
+            let result = (vtable.from_bitmap)(helper, &image, data);
+            (vtable.release)(helper);
+            result >= 0
+        };
+        if !taken {
+            DeleteObject(bitmap);
+        }
+    }
+}
+
 /// The OLE effects a drag's `effectAllowed` allows.
 fn allowed_effects(allowed: &str) -> u32 {
     match allowed {
@@ -358,6 +448,8 @@ fn allowed_effects(allowed: &str) -> u32 {
 /// drag's `effectAllowed`. Returns the effect of the drop, as a
 /// `dropEffect`: `none` when nothing took it.
 pub fn drag_out(items: &[(String, String)], allowed: &str) -> &'static str {
+    // The image the drag showed in the window goes with it.
+    let picture = crate::drag_image::take_picture();
     let offered = formats(items);
     let effects = allowed_effects(allowed);
     if offered.is_empty() || effects == 0 {
@@ -377,6 +469,9 @@ pub fn drag_out(items: &[(String, String)], allowed: &str) -> &'static str {
         contents: (),
     }))
     .cast::<c_void>();
+    if let Some(picture) = picture {
+        show_outside(data, &picture);
+    }
     let mut effect = 0;
     // SAFETY: OLE takes its own references to both objects for the drag,
     // which runs its own message loop on this thread; this releases the

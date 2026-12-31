@@ -6,7 +6,7 @@ use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongW, GetWindowRect};
 
 fn image() -> Option<HWND> {
-    SHOWN.with_borrow(|slot| slot.map(|shown| shown.image as HWND))
+    SHOWN.with_borrow(|slot| slot.as_ref().map(|shown| shown.image as HWND))
 }
 
 fn bounds(image: HWND) -> RECT {
@@ -14,6 +14,53 @@ fn bounds(image: HWND) -> RECT {
     // SAFETY: reads the bounds of a live window.
     unsafe { GetWindowRect(image, &mut rect) };
     rect
+}
+
+#[test]
+fn pictures_of_drag_images_go_with_drags_that_leave_the_window() {
+    let window = window();
+    let scale = scale(window);
+    let tree = NativeTree {
+        root: Surface {
+            rect: Rect::new(0.0, 0.0, 20.0, 10.0),
+            items: vec![DisplayItem::Fill {
+                rect: Rect::new(0.0, 0.0, 20.0, 10.0),
+                color: Color::rgb(255, 0, 0),
+                radii: [Corner::SQUARE; 4],
+            }],
+            ..Surface::default()
+        },
+    };
+    assert!(take_picture().is_none());
+    assert!(show_drag_image(
+        window,
+        &tree,
+        (20.0, 10.0),
+        (5.0, 2.0),
+        (50.0, 40.0)
+    ));
+    let shown = image().unwrap();
+    // Taking the picture hides the image.
+    let picture = take_picture().unwrap();
+    // SAFETY: asks whether a window handle is still a window.
+    assert_eq!(unsafe { IsWindow(shown) }, 0);
+    assert!(take_picture().is_none());
+    let size = ((20.0 * scale).ceil() as i32, (10.0 * scale).ceil() as i32);
+    assert_eq!(picture.size, size);
+    assert_eq!(
+        picture.hold,
+        ((5.0 * scale).round() as i32, (2.0 * scale).round() as i32)
+    );
+    assert_eq!(picture.pixels.len(), (size.0 * size.1) as usize);
+    assert_eq!(picture.pixels[0], 0xffff_0000);
+    // Elsewhere it shows as translucent as in the window.
+    let bitmap = picture.translucent_bitmap().unwrap();
+    // SAFETY: the bitmap is the caller's to delete.
+    unsafe { DeleteObject(bitmap) };
+    assert_eq!(faded(0xffff_0000), 0xbfbf_0000);
+    assert_eq!(faded(0x8000_0080), 0x6000_0060);
+    assert_eq!(faded(0), 0);
+    crate::destroy(window);
 }
 
 #[test]

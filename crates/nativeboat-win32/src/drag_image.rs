@@ -13,8 +13,8 @@ use nativeboat_ir::NativeTree;
 use windows_sys::Win32::Foundation::{HWND, POINT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC,
-    SelectObject,
+    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP,
+    ReleaseDC, SelectObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, IsWindow, RegisterClassW, SW_SHOWNOACTIVATE,
@@ -27,13 +27,30 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const OPACITY: u8 = 191;
 
 /// The image showing: its window, as a number, the window it shows over,
-/// and where the pointer holds it, in device pixels from its top-left
-/// corner.
-#[derive(Debug, Clone, Copy)]
+/// and its picture.
+#[derive(Debug, Clone)]
 struct Shown {
     image: usize,
     window: WindowId,
-    hold: (i32, i32),
+    picture: Picture,
+}
+
+/// A drag's image: premultiplied BGRA pixels, row by row, its size and
+/// where the pointer holds it, in device pixels from its top-left corner.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Picture {
+    pub(crate) pixels: Vec<u32>,
+    pub(crate) size: (i32, i32),
+    pub(crate) hold: (i32, i32),
+}
+
+impl Picture {
+    /// The picture as a top-down 32-bit bitmap as translucent as the image
+    /// shows, which the caller deletes; `None` when GDI is out of memory.
+    pub(crate) fn translucent_bitmap(&self) -> Option<HBITMAP> {
+        let faded: Vec<u32> = self.pixels.iter().map(|pixel| faded(*pixel)).collect();
+        bitmap(self.size, &faded)
+    }
 }
 
 local! {
@@ -67,17 +84,24 @@ pub fn show_drag_image(
     if image.is_null() {
         return false;
     }
-    let shown = Shown {
-        image: image as usize,
-        window,
-        hold: (
-            (offset.0 * scale).round() as i32,
-            (offset.1 * scale).round() as i32,
-        ),
-    };
-    SHOWN.with_borrow_mut(|slot| *slot = Some(shown));
-    let corner = corner(owner, at, scale, shown.hold);
+    let hold = (
+        (offset.0 * scale).round() as i32,
+        (offset.1 * scale).round() as i32,
+    );
+    let corner = corner(owner, at, scale, hold);
     picture(image, corner, device, &pixels);
+    let picture = Picture {
+        pixels,
+        size: device,
+        hold,
+    };
+    SHOWN.with_borrow_mut(|slot| {
+        *slot = Some(Shown {
+            image: image as usize,
+            window,
+            picture,
+        });
+    });
     // SAFETY: the image window was just created.
     unsafe { ShowWindow(image, SW_SHOWNOACTIVATE) };
     true
@@ -86,17 +110,20 @@ pub fn show_drag_image(
 /// Moves the image showing to the pointer at `at` in its window's client
 /// area, in CSS pixels.
 pub fn move_drag_image(at: (f32, f32)) {
-    let Some(shown) = SHOWN.with_borrow(|slot| *slot) else {
+    let Some((image, window, hold)) = SHOWN.with_borrow(|slot| {
+        slot.as_ref()
+            .map(|shown| (shown.image, shown.window, shown.picture.hold))
+    }) else {
         return;
     };
-    let Some(owner) = hwnd(shown.window) else {
+    let Some(owner) = hwnd(window) else {
         return;
     };
-    let corner = corner(owner, at, scale(shown.window), shown.hold);
+    let corner = corner(owner, at, scale(window), hold);
     // SAFETY: moving a window that is gone fails harmlessly.
     unsafe {
         SetWindowPos(
-            shown.image as HWND,
+            image as HWND,
             null_mut(),
             corner.x,
             corner.y,
@@ -109,16 +136,22 @@ pub fn move_drag_image(at: (f32, f32)) {
 
 /// Hides the image showing, if one is.
 pub fn hide_drag_image() {
-    if let Some(shown) = SHOWN.with_borrow_mut(Option::take) {
-        let image = shown.image as HWND;
-        // SAFETY: the image's window goes with the window it shows over,
-        // which owns it; only one still there is destroyed.
-        unsafe {
-            if IsWindow(image) != 0 {
-                DestroyWindow(image);
-            }
+    take_picture();
+}
+
+/// Hides the image showing and returns its picture, for a drag that
+/// leaves the window to show it on; `None` when none shows.
+pub(crate) fn take_picture() -> Option<Picture> {
+    let shown = SHOWN.with_borrow_mut(Option::take)?;
+    let image = shown.image as HWND;
+    // SAFETY: the image's window goes with the window it shows over, which
+    // owns it; only one still there is destroyed.
+    unsafe {
+        if IsWindow(image) != 0 {
+            DestroyWindow(image);
         }
     }
+    Some(shown.picture)
 }
 
 /// The screen position of the image's top-left corner with the pointer at
@@ -167,9 +200,17 @@ fn create(owner: HWND) -> HWND {
     }
 }
 
-/// Shows premultiplied BGRA pixels, `size` device pixels, as the picture
-/// of a layered window with its top-left corner at `corner`.
-fn picture(image: HWND, corner: POINT, (width, height): (i32, i32), pixels: &[u32]) {
+/// A premultiplied pixel as translucent as drag images show.
+fn faded(pixel: u32) -> u32 {
+    [0, 8, 16, 24].iter().fold(0, |faded, shift| {
+        let channel = (pixel >> shift) & 0xff;
+        faded | (((channel * u32::from(OPACITY) + 127) / 255) << shift)
+    })
+}
+
+/// A top-down 32-bit bitmap of premultiplied BGRA pixels, `size` device
+/// pixels, which the caller deletes; `None` when GDI is out of memory.
+fn bitmap((width, height): (i32, i32), pixels: &[u32]) -> Option<HBITMAP> {
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -182,15 +223,26 @@ fn picture(image: HWND, corner: POINT, (width, height): (i32, i32), pixels: &[u3
         },
         ..BITMAPINFO::default()
     };
-    // SAFETY: the section holds `width × height` pixels, as `pixels` does;
-    // the GDI objects are released here.
+    let mut bits = null_mut();
+    // SAFETY: the section holds `width × height` pixels, as `pixels` does.
+    unsafe {
+        let bitmap = CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if bitmap.is_null() || bits.is_null() {
+            return None;
+        }
+        core::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u32>(), pixels.len());
+        Some(bitmap)
+    }
+}
+
+/// Shows premultiplied BGRA pixels, `size` device pixels, as the picture
+/// of a layered window with its top-left corner at `corner`.
+fn picture(image: HWND, corner: POINT, (width, height): (i32, i32), pixels: &[u32]) {
+    // SAFETY: the GDI objects are released here.
     unsafe {
         let screen = GetDC(null_mut());
         let context = CreateCompatibleDC(screen);
-        let mut bits = null_mut();
-        let bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        if !bitmap.is_null() && !bits.is_null() {
-            core::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u32>(), pixels.len());
+        if let Some(bitmap) = bitmap((width, height), pixels) {
             let previous = SelectObject(context, bitmap);
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
