@@ -690,6 +690,52 @@ const GREEN: Color = Color::rgb(0, 128, 0);
 const BLUE: Color = Color::rgb(0, 0, 255);
 
 #[test]
+fn elements_paint_on_their_own_at_the_origin_as_drag_images() {
+    let dom = Dom::from_document(&nativeboat_html::parse_document(
+        "<div style='height:50px;background:blue'></div>\
+         <div id=row style='margin-left:30px;width:60px;height:20px;background:red'>\
+           <div style='position:relative;left:5px;top:2px;width:10px;height:4px;background:green'></div></div>\
+         <div id=none style='display:none'></div>",
+    ));
+    let (author, _) = parse_stylesheet("body{margin:0;background:white}");
+    let sheets = [
+        SheetRef {
+            sheet: user_agent_stylesheet(),
+            origin: Origin::UserAgent,
+        },
+        SheetRef {
+            sheet: &author,
+            origin: Origin::Author,
+        },
+    ];
+    let styles = Styles::compute(&dom, &sheets, &StyleEnvironment::default());
+    let options = LayoutOptions {
+        viewport: (400.0, 300.0),
+        measurer: &Mono,
+        image_size: &|_| None,
+        image_failed: &|_| false,
+    };
+    let layout = layout(&dom, &styles, &options);
+    let id = |id: &str| dom.get_element_by_id(Dom::DOCUMENT, id).unwrap();
+    let (rect, scene) = element_scene(&dom, &styles, &layout, id("row")).unwrap();
+    assert_eq!(rect, Rect::new(30.0, 50.0, 60.0, 20.0));
+    // Only the element and what it holds paint, over nothing: not the
+    // page's canvas nor the boxes before it.
+    assert!(scene.transparent_canvas);
+    let root = &scene.tree.root;
+    assert_eq!(root.rect, Rect::new(0.0, 0.0, 60.0, 20.0));
+    assert_eq!(
+        fills(&root.items),
+        vec![
+            (Rect::new(0.0, 0.0, 60.0, 20.0), RED),
+            (Rect::new(5.0, 2.0, 10.0, 4.0), GREEN)
+        ]
+    );
+    // An element without a box has no image.
+    assert!(element_scene(&dom, &styles, &layout, id("none")).is_none());
+}
+
+#[test]
 fn filters_and_backdrop_filters_wrap_the_element() {
     use nativeboat_css::types::Filter;
     let page = render(

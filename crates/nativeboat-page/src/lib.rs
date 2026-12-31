@@ -2930,6 +2930,33 @@ impl Page for DocumentPage {
     fn drag_out(&self, items: &[(String, String)], allowed: &str) -> String {
         String::from(nativeboat_win32::drag_out(items, allowed))
     }
+    fn show_drag_image(&self, node: NodeId, offset: (f32, f32), at: (f32, f32)) -> bool {
+        let (Some(window), Some(document)) = (self.window.get(), self.document.borrow().clone())
+        else {
+            return false;
+        };
+        let Some((_, styles, _, layout)) = self.in_own_document(|| self.laid_out_here()) else {
+            return false;
+        };
+        let dom = document.borrow();
+        nativeboat_layout::element_scene(&dom, &styles, &layout, node).is_some_and(
+            |(rect, scene)| {
+                nativeboat_win32::show_drag_image(
+                    window,
+                    &scene.tree,
+                    (rect.width, rect.height),
+                    offset,
+                    at,
+                )
+            },
+        )
+    }
+    fn move_drag_image(&self, at: (f32, f32)) {
+        nativeboat_win32::move_drag_image(at);
+    }
+    fn hide_drag_image(&self) {
+        nativeboat_win32::hide_drag_image();
+    }
     platform! {
         fn url(&self) -> String;
     }

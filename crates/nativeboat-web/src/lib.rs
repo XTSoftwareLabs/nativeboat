@@ -165,6 +165,17 @@ pub trait Page {
     /// Shows the options of a `<select>` the page draws for the user to
     /// choose one.
     fn open_select(&self, node: NodeId);
+    /// Shows `node` painted on its own by the pointer at `at` in the
+    /// window, in CSS pixels, as the image of a drag within the window: the
+    /// pointer holds it at `offset` from its top-left corner. Returns
+    /// whether it shows.
+    fn show_drag_image(&self, _node: NodeId, _offset: (f32, f32), _at: (f32, f32)) -> bool {
+        false
+    }
+    /// Moves the drag's image to the pointer at `at`.
+    fn move_drag_image(&self, _at: (f32, f32)) {}
+    /// Hides the drag's image.
+    fn hide_drag_image(&self) {}
     /// Runs 2D drawing commands, serialized as JSON, on the bitmap of a
     /// canvas element, which is recreated transparent when its size differs.
     fn canvas_draw(&self, node: NodeId, width: u32, height: u32, commands: &str);

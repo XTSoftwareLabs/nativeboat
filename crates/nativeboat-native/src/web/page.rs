@@ -212,6 +212,17 @@ pub trait Page {
     fn drag_out(&self, _items: &[(String, String)], _allowed: &str) -> String {
         "none".to_owned()
     }
+    /// Shows `node` painted on its own by the pointer at `at` in the
+    /// window, in CSS pixels, as the image of a drag within the window: the
+    /// pointer holds it at `offset` from its top-left corner. Returns
+    /// whether it shows.
+    fn show_drag_image(&self, _node: NodeId, _offset: (f32, f32), _at: (f32, f32)) -> bool {
+        false
+    }
+    /// Moves the drag's image to the pointer at `at`.
+    fn move_drag_image(&self, _at: (f32, f32)) {}
+    /// Hides the drag's image.
+    fn hide_drag_image(&self) {}
 }
 
 /// A page that is not laid out yet: nothing is rendered, the viewport has a
@@ -315,6 +326,14 @@ impl Page for BlankPage {
 
 fn node(realm: &mut Realm, args: &[Value], index: usize) -> Result<NodeId, crate::Thrown> {
     Ok(NodeId(number(realm, args, index)? as u32))
+}
+
+/// The point two arguments from `index` give, x then y.
+fn point(realm: &mut Realm, args: &[Value], index: usize) -> Result<(f32, f32), crate::Thrown> {
+    Ok((
+        number(realm, args, index)? as f32,
+        number(realm, args, index + 1)? as f32,
+    ))
 }
 
 fn rect(realm: &Realm, value: Option<Rect>) -> Value {
@@ -747,6 +766,20 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
         let items = string_pairs(realm, args, 0)?;
         let allowed = text(realm, args, 1)?;
         Ok(string(&page.drag_out(&items, &allowed)))
+    }),
+    ("showDragImage", |page, realm, args| {
+        let node = node(realm, args, 0)?;
+        let offset = point(realm, args, 1)?;
+        let at = point(realm, args, 3)?;
+        Ok(Value::Boolean(page.show_drag_image(node, offset, at)))
+    }),
+    ("moveDragImage", |page, realm, args| {
+        page.move_drag_image(point(realm, args, 0)?);
+        unit()
+    }),
+    ("hideDragImage", |page, _, _| {
+        page.hide_drag_image();
+        unit()
     }),
     ("writeClipboard", |page, realm, args| {
         let data = text(realm, args, 0)?;

@@ -1087,7 +1087,61 @@ struct Painted {
     clip: Option<(Rect, Radii)>,
 }
 
-impl Painter<'_> {
+impl<'a> Painter<'a> {
+    /// A painter of a laid-out document over a white canvas no element
+    /// paints, with its selection and caret.
+    fn new(
+        dom: &'a Dom,
+        styles: &'a Styles,
+        layout: &'a LayoutResult,
+        highlight: Option<&'a Highlight<'a>>,
+    ) -> Self {
+        let mut runs: HashMap<NodeId, Vec<(usize, &TextRun)>> = HashMap::new();
+        let mut pseudo_runs: HashMap<NodeId, Vec<(usize, &TextRun)>> = HashMap::new();
+        for (index, run) in layout.runs.iter().enumerate() {
+            let by_container = if run.pseudo.is_some() {
+                &mut pseudo_runs
+            } else {
+                &mut runs
+            };
+            by_container
+                .entry(run.container)
+                .or_default()
+                .push((index, run));
+        }
+        let mut inline_boxes: HashMap<NodeId, Vec<&InlineBoxRect>> = HashMap::new();
+        for part in &layout.inline_boxes {
+            inline_boxes.entry(part.container).or_default().push(part);
+        }
+        let mut extents: HashMap<NodeId, Vec<&Extent>> = HashMap::new();
+        for extent in &layout.extents {
+            extents.entry(extent.container).or_default().push(extent);
+        }
+        let (bounds, caret) = highlight.map_or_else(Default::default, |highlight| {
+            highlight.place(dom, styles, layout)
+        });
+        let chromium = highlight.map_or(u32::MAX, |highlight| highlight.measurer.chromium());
+        Painter {
+            dom,
+            styles,
+            layout,
+            runs,
+            pseudo_runs,
+            inline_boxes,
+            extents,
+            canvas: None,
+            canvas_color: Color::WHITE,
+            viewport_overflow: None,
+            root_scroll: (0.0, 0.0),
+            highlight,
+            bounds,
+            caret,
+            lcd_backdrop: lcd_backdrop(dom, styles, layout, chromium),
+            chromium,
+            scene: Scene::default(),
+        }
+    }
+
     fn layer(&self, node: NodeId, frame: Frame) -> Option<Layer> {
         let style = self.styles.get(node)?;
         let geometry = self.layout.boxes.get(&node)?;
@@ -3716,50 +3770,11 @@ pub fn scene_over(
         }],
         ..Surface::default()
     };
-    let mut runs: HashMap<NodeId, Vec<(usize, &TextRun)>> = HashMap::new();
-    let mut pseudo_runs: HashMap<NodeId, Vec<(usize, &TextRun)>> = HashMap::new();
-    for (index, run) in layout.runs.iter().enumerate() {
-        let by_container = if run.pseudo.is_some() {
-            &mut pseudo_runs
-        } else {
-            &mut runs
-        };
-        by_container
-            .entry(run.container)
-            .or_default()
-            .push((index, run));
-    }
-    let mut inline_boxes: HashMap<NodeId, Vec<&InlineBoxRect>> = HashMap::new();
-    for part in &layout.inline_boxes {
-        inline_boxes.entry(part.container).or_default().push(part);
-    }
-    let mut extents: HashMap<NodeId, Vec<&Extent>> = HashMap::new();
-    for extent in &layout.extents {
-        extents.entry(extent.container).or_default().push(extent);
-    }
-    let (bounds, caret) = highlight.map_or_else(Default::default, |highlight| {
-        highlight.place(dom, styles, layout)
-    });
-    let chromium = highlight.map_or(u32::MAX, |highlight| highlight.measurer.chromium());
-    let mut painter = Painter {
-        dom,
-        styles,
-        layout,
-        runs,
-        pseudo_runs,
-        inline_boxes,
-        extents,
-        canvas,
-        canvas_color,
-        viewport_overflow,
-        root_scroll: scroll,
-        highlight,
-        bounds,
-        caret,
-        lcd_backdrop: lcd_backdrop(dom, styles, layout, chromium),
-        chromium,
-        scene: Scene::default(),
-    };
+    let mut painter = Painter::new(dom, styles, layout, highlight);
+    painter.canvas = canvas;
+    painter.canvas_color = canvas_color;
+    painter.viewport_overflow = viewport_overflow;
+    painter.root_scroll = scroll;
     let frame = Frame {
         origin: (0.0, 0.0),
         window: (-scroll.0, -scroll.1),
@@ -3809,6 +3824,64 @@ pub fn scene_over(
     painter.scene.tree.root = root;
     painter.scene.transparent_canvas = canvas.is_none();
     painter.scene
+}
+
+/// Builds the native UI of one element painted on its own over nothing, as
+/// Chromium paints the image a drag of it shows: a stacking context whose
+/// border box, at the origin, holds what shows, with no selection. Returns
+/// the border box in document coordinates with it; `None` for an element
+/// without a box.
+pub fn element_scene(
+    dom: &Dom,
+    styles: &Styles,
+    layout: &LayoutResult,
+    node: NodeId,
+) -> Option<(Rect, Scene)> {
+    let mut painter = Painter::new(dom, styles, layout, None);
+    let rect = layout.boxes.get(&node)?.rect;
+    let area = Rect::new(0.0, 0.0, rect.width, rect.height);
+    let frame = Frame {
+        origin: (0.0, 0.0),
+        window: (-rect.x, -rect.y),
+        clip: None,
+        transform: IDENTITY,
+        hit_clip: Some(0),
+        scrollport: rect,
+        opacity: 1.0,
+        fixed: Fixed {
+            mark: 0,
+            clip: None,
+            hit_clip: Some(0),
+            viewport: true,
+        },
+        positioned: (Some(0), None),
+        // Over nothing, text is smoothed in grayscale.
+        grayscale: true,
+        no_lcd: true,
+    };
+    painter.scene.clips.push(Clip {
+        region: Geometry {
+            rect: area,
+            transform: IDENTITY,
+        },
+        parent: None,
+        window: frame.window,
+        path: None,
+    });
+    let mut layer = painter.layer(node, frame)?;
+    layer.auto = false;
+    let mut root = Surface {
+        id: 0,
+        rect: area,
+        content_width: rect.width,
+        content_height: rect.height,
+        ..Surface::default()
+    };
+    painter.context(layer, &mut root);
+    shadows_over_children(&mut root);
+    painter.scene.tree.root = root;
+    painter.scene.transparent_canvas = true;
+    Some((rect, painter.scene))
 }
 
 #[cfg(test)]

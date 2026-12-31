@@ -447,7 +447,13 @@ class DataTransfer {
     }
   }
 
-  setDragImage() {}
+  // The image a drag shows by the pointer, which only a dragstart
+  // listener chooses; the pointer holds it at (x, y).
+  setDragImage(image, x, y) {
+    if (!(image instanceof Element)) throw new TypeError("Failed to execute 'setDragImage' on 'DataTransfer': parameter 1 is not of type 'Element'.");
+    const state = transfers.get(this);
+    if (state.drag && state.mode === 'readwrite') state.dragImage = { image, x: x | 0, y: y | 0 };
+  }
 }
 
 // Each target keeps its listener lists, by event type, so they go when the

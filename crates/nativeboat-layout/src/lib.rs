@@ -32,7 +32,9 @@ pub mod svg;
 pub mod text;
 pub mod tree;
 
-pub use paint::{Caret, Highlight, Scene, Span, TextQuery, scene, scene_over, scene_with};
+pub use paint::{
+    Caret, Highlight, Scene, Span, TextQuery, element_scene, scene, scene_over, scene_with,
+};
 pub use styles::{SelectorState, Styles};
 pub use text::{FontMetrics, TextMeasurer};
 pub use tree::{
