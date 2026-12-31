@@ -8329,9 +8329,9 @@ port1.on('message', (event) => {
   child.kill();
 });
 port1.start();
-child.on('exit', () => {
+child.on('exit', (code) => {
   const finish = () => {
-    out.push(JSON.stringify(printed.trim()));
+    out.push(JSON.stringify(printed.trim()), code);
     console.log(out.join('|'));
     app.quit();
   };
@@ -8381,7 +8381,7 @@ setTimeout(() => {
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(
         String::from_utf8_lossy(&executed.stdout),
-        r#"streams|true|spawn|number|{"args":["--flag"],"list":["1","a","null","undefined"],"cyclic":true,"date":0,"bytes":[3,4],"big":"bigint","env":true,"shared":true,"large":true,"raw":3}|150000|9|{"echo":"ping","size":2}|"child output"
+        r#"streams|true|spawn|number|{"args":["--flag"],"list":["1","a","null","undefined"],"cyclic":true,"date":0,"bytes":[3,4],"big":"bigint","env":true,"shared":true,"large":true,"raw":3}|150000|9|{"echo":"ping","size":2}|"child output"|0
 "#
     );
 }
