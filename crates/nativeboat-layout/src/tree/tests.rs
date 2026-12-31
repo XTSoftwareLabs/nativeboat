@@ -1796,6 +1796,33 @@ fn failed_images_lay_out_as_broken_images() {
     assert_eq!(icon("fine"), None);
 }
 
+/// The auto margins of an absolute box set between both insets share what
+/// its containing block, the flex container's padding box, leaves beside
+/// it, as browsers solve them: VS Code's side bar badges fill their
+/// bordered items with `top: 0; bottom: 0; margin: auto`.
+#[test]
+fn absolute_flex_boxes_share_the_padding_box_between_auto_margins() {
+    let (dom, result) = lay_out(
+        "<div id=item><span id=badge></span></div><div id=row><span id=mid></span></div>",
+        "body { margin: 0 } \
+         #item { display: flex; position: relative; align-items: center; justify-content: center; \
+           box-sizing: border-box; width: 28px; height: 32px; border-top: 4px solid; border-bottom: 4px solid; padding: 0 6px } \
+         #badge { position: absolute; top: 0; bottom: 0; left: 0; margin: auto; width: 100%; height: 100% } \
+         #row { display: flex; position: relative; width: 90px; height: 10px; border: 5px solid } \
+         #mid { position: absolute; left: 10px; right: 10px; top: 0; width: 40px; height: 10px; margin: 0 auto }",
+    );
+    let badge = rect(&dom, &result, "badge");
+    assert_eq!(
+        (badge.x, badge.y, badge.width, badge.height),
+        (0.0, 4.0, 28.0, 24.0),
+        "{badge:?}"
+    );
+    let row = rect(&dom, &result, "row");
+    let mid = rect(&dom, &result, "mid");
+    // 90 less the insets and the box leaves 30, 15 a side.
+    assert_eq!(mid.x - row.x, 5.0 + 10.0 + 15.0, "{mid:?}");
+}
+
 #[test]
 fn absolute_flex_boxes_shrink_to_sized_svg_content() {
     let (dom, result) = lay_out(

@@ -35,5 +35,15 @@ dependency, with these changes:
   `left: -999em` wrapped its text at the container's width (VS Code's
   off-screen alerts), and one at `left: 50%` took the whole width.
 
+- `src/compute/flexbox.rs`, `perform_absolute_layout_on_absolute_children`:
+  the auto margins of an absolutely positioned box with both insets set in
+  an axis share the containing block's size (the padding box) less the
+  insets, the box and its other margins, as CSS2 §10.3.7 and §10.6.4 solve
+  them and the block algorithm here does. Upstream shared the container's
+  border-box size and ignored the insets, so `top: 0; bottom: 0;
+  height: 100%; margin: auto` in a flex item with 4px borders got 4px
+  margins and sat 4px low (VS Code's activity bar badges at the top of the
+  side bar). Upstream main has the same code.
+
 `Cargo.toml` keeps the published features and dependencies and leaves out
 the examples, dev-dependencies and docs.rs metadata.

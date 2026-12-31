@@ -2795,9 +2795,19 @@ fn perform_absolute_layout_on_absolute_children(
 
         let non_auto_margin = margin.map(|m| m.unwrap_or(0.0));
 
+        // Auto margins share what the containing block, the padding box,
+        // leaves beside the box and its insets (CSS2 §10.3.7 / §10.6.4).
         let free_space = Size {
-            width: constants.container_size.width - final_size.width - non_auto_margin.horizontal_axis_sum(),
-            height: constants.container_size.height - final_size.height - non_auto_margin.vertical_axis_sum(),
+            width: inset_relative_size.width
+                - left.unwrap_or(0.0)
+                - right.unwrap_or(0.0)
+                - final_size.width
+                - non_auto_margin.horizontal_axis_sum(),
+            height: inset_relative_size.height
+                - top.unwrap_or(0.0)
+                - bottom.unwrap_or(0.0)
+                - final_size.height
+                - non_auto_margin.vertical_axis_sum(),
         }
         .f32_max(Size::ZERO);
 
