@@ -234,10 +234,26 @@ pub(crate) fn install_window_state_methods(realm: &Realm, instance: &Object, win
             Ok(Value::Boolean([flags.0, flags.1, flags.2, flags.3][index]))
         });
     }
-    define(realm, instance, "setAlwaysOnTop", 1, move |_, _, args| {
-        app_host::set_always_on_top(window, ops::to_boolean(&arg(args, 0)));
-        Ok(Value::Undefined)
-    });
+    define(
+        realm,
+        instance,
+        "setAlwaysOnTop",
+        1,
+        move |realm, _, args| {
+            let was = app_host::window_flags(window).3;
+            app_host::set_always_on_top(window, ops::to_boolean(&arg(args, 0)));
+            // Electron tells of a change of level once the window has it.
+            let now = app_host::window_flags(window).3;
+            match realm.electron_window_objects(window.raw()) {
+                Some((instance, _)) if now != was => {
+                    let arguments = [Value::Object(realm.object()), Value::Boolean(now)];
+                    emit(realm, &instance, "always-on-top-changed", &arguments)
+                        .map(|_| Value::Undefined)
+                }
+                _ => Ok(Value::Undefined),
+            }
+        },
+    );
     define(realm, instance, "setSkipTaskbar", 1, move |_, _, args| {
         app_host::set_skip_taskbar(window, ops::to_boolean(&arg(args, 0)));
         Ok(Value::Undefined)

@@ -850,6 +850,36 @@ fn browser_window_options_shape_the_native_window_in_device_independent_pixels()
     assert!(matches!(visible, Value::Boolean(false)));
     let top = invoke(&mut realm, &window, "isAlwaysOnTop", &[]);
     assert!(matches!(top, Value::Boolean(true)));
+    // Changes of level are told, with the level the window then has.
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let record = told.clone();
+    let emit = realm.function("emit", 1, false, move |realm, _, args| {
+        let name = ops::to_string(realm, &args[0])?.to_rust_lossy();
+        record.borrow_mut().push((name, args.get(2).cloned()));
+        Ok(Value::Boolean(true))
+    });
+    let instance = window.as_object().unwrap();
+    instance.define(Key::name("emit"), Property::data(Value::Object(emit)));
+    for top in [true, false, false, true] {
+        invoke(
+            &mut realm,
+            &window,
+            "setAlwaysOnTop",
+            &[Value::Boolean(top)],
+        );
+    }
+    let told: Vec<_> = told
+        .borrow()
+        .iter()
+        .map(|(name, top)| (name.clone(), matches!(top, Some(Value::Boolean(true)))))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("always-on-top-changed".to_owned(), false),
+            ("always-on-top-changed".to_owned(), true)
+        ]
+    );
     invoke(
         &mut realm,
         &window,
