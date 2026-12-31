@@ -8,9 +8,14 @@
 //! expression, which the page evaluates as it runs the script (the Web API
 //! prelude's `__nbTemplateHole`).
 //!
-//! A substitution that names a function, as in `(${run})(data)`, which
-//! runs a function elsewhere from its source text (VS Code's notebook
-//! webview preloads), compiles as that function's own code.
+//! A substitution that names a function, as in `(${run})(data)` or
+//! `(${run.toString()})(data)`, which runs a function elsewhere from its
+//! source text (VS Code's notebook webview preloads and release notes),
+//! compiles as that function's own code.
+//!
+//! A template whose text is a document, as a webview's HTML is, holds its
+//! inline scripts: each `<script>` element's text is a template of its own,
+//! which the page runs as the document's host inserts the script.
 //!
 //! Templates are found in the sources the renderer graphs compile, and
 //! every renderer graph compiles all of them, as one document may build a
@@ -71,9 +76,13 @@ pub(crate) fn scan(path: &Path, text: &str) {
         .iter()
         .any(|name| text.contains(&format!("createElement({name})")));
     // A source that runs a function elsewhere builds the script from the
-    // function's text.
+    // function's text, and one that writes documents may give them scripts.
     let runs_functions = text.contains("(${");
-    if !SCANNING.with(Cell::get) || !text.contains("${") || !(makes_scripts || runs_functions) {
+    let writes_scripts = text.contains("<script");
+    if !SCANNING.with(Cell::get)
+        || !text.contains("${")
+        || !(makes_scripts || runs_functions || writes_scripts)
+    {
         return;
     }
     let Ok(source_type) = SourceType::from_path(path) else {
@@ -168,9 +177,20 @@ struct Finder<'s> {
 }
 
 impl Finder<'_> {
-    /// The source of the function a substitution names or is.
+    /// The source of the function a substitution names or is, or whose
+    /// `toString()` it calls.
     fn function_source(&self, expression: &Expression) -> Option<String> {
         match expression.without_parentheses() {
+            Expression::CallExpression(call) if call.arguments.is_empty() => {
+                match call.callee.without_parentheses() {
+                    Expression::StaticMemberExpression(member)
+                        if member.property.name == "toString" =>
+                    {
+                        self.function_source(&member.object)
+                    }
+                    _ => None,
+                }
+            }
             Expression::Identifier(name) => self.functions.get(name.name.as_str()).cloned(),
             function @ (Expression::FunctionExpression(_)
             | Expression::ArrowFunctionExpression(_)) => {
@@ -207,17 +227,116 @@ impl<'a> Visit<'a> for Finder<'_> {
                 .collect::<Option<Vec<_>>>()
             && let Some(body) = script_body_running(&quasis, &functions)
         {
-            self.found.push(Template {
-                quasis,
-                body,
-                extension: match self.extension {
-                    Some(extension) if runs => extension,
-                    _ => "mjs",
-                },
-            });
+            self.push(quasis, body, runs);
+        } else if let Some(quasis) = literal
+            .quasis
+            .iter()
+            .map(|quasi| quasi.value.cooked.as_ref().map(|text| text.to_string()))
+            .collect::<Option<Vec<_>>>()
+            && quasis.iter().any(|quasi| quasi.contains("<script"))
+        {
+            for (quasis, holes) in inline_scripts(&quasis) {
+                // Text that looks like a marker names no substitution.
+                let functions: Vec<Option<String>> = holes
+                    .iter()
+                    .map(|hole| functions.get(*hole).cloned().flatten())
+                    .collect();
+                if let Some(body) = script_body_running(&quasis, &functions) {
+                    let runs = functions.iter().any(Option::is_some);
+                    self.push(quasis, body, runs);
+                }
+            }
         }
         walk::walk_template_literal(self, literal);
     }
+}
+
+impl Finder<'_> {
+    /// Records a template, in the source's own TypeScript when it holds the
+    /// source's functions.
+    fn push(&mut self, quasis: Vec<String>, body: String, runs: bool) {
+        self.found.push(Template {
+            quasis,
+            body,
+            extension: match self.extension {
+                Some(extension) if runs => extension,
+                _ => "mjs",
+            },
+        });
+    }
+}
+
+/// The inline scripts of a template whose text is a document: for each
+/// `<script>` element of JavaScript without a `src`, its text's fixed parts
+/// and the indices of the template's substitutions between them.
+fn inline_scripts(quasis: &[String]) -> Vec<(Vec<String>, Vec<usize>)> {
+    let mut joined = String::new();
+    for (index, quasi) in quasis.iter().enumerate() {
+        if index > 0 {
+            joined.push_str(&marker(index - 1));
+        }
+        joined.push_str(quasi);
+    }
+    // ASCII lowercase keeps every offset.
+    let lower = joined.to_ascii_lowercase();
+    let mut scripts = Vec::new();
+    let mut at = 0;
+    while let Some(found) = lower[at..].find("<script") {
+        let tag = at + found;
+        let after = tag + "<script".len();
+        at = after;
+        if !lower[after..].starts_with([' ', '\t', '\n', '\r', '/', '>']) {
+            continue;
+        }
+        let Some(close) = lower[after..].find('>') else {
+            break;
+        };
+        let attributes = &lower[after..after + close];
+        let start = after + close + 1;
+        let Some(length) = lower[start..].find("</script") else {
+            break;
+        };
+        at = start + length;
+        let scripted = attributes
+            .split_once("type=")
+            .is_none_or(|(_, kind)| kind.contains("javascript") || kind.contains("module"));
+        let sourced = attributes
+            .split(|c: char| c.is_ascii_whitespace())
+            .any(|attribute| attribute.starts_with("src="));
+        if scripted && !sourced {
+            scripts.push(split_holes(&joined[start..at]));
+        }
+    }
+    scripts
+}
+
+/// The fixed parts of text with substitution markers, and the markers'
+/// indices.
+fn split_holes(text: &str) -> (Vec<String>, Vec<usize>) {
+    let mut parts = Vec::new();
+    let mut holes = Vec::new();
+    let mut part = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("__nbHole") {
+        let digits = &rest[at + "__nbHole".len()..];
+        let count = digits.bytes().take_while(u8::is_ascii_digit).count();
+        part.push_str(&rest[..at]);
+        match digits[..count].parse() {
+            Ok(index) if digits[count..].starts_with("__") => {
+                parts.push(core::mem::take(&mut part));
+                holes.push(index);
+                rest = &digits[count + 2..];
+            }
+            // Text that only looks like a marker goes on.
+            _ => {
+                part.push_str("__nbHole");
+                rest = digits;
+            }
+        }
+    }
+    part.push_str(rest);
+    parts.push(part);
+    (parts, holes)
 }
 
 /// The script of a template's fixed text, with its substitutions read from
@@ -240,8 +359,11 @@ fn script_body_running(quasis: &[String], functions: &[Option<String>]) -> Optio
         }
         joined.push_str(quasi);
     }
+    // A short template counts when it runs a function: the function's
+    // source is most of its script.
     let fixed: usize = quasis.iter().map(String::len).sum();
-    if fixed < 40 || !joined.contains('(') || !joined.contains([';', '\n']) {
+    let runs = functions.iter().any(Option::is_some);
+    if (fixed < 40 && !runs) || !joined.contains('(') || !joined.contains([';', '\n']) {
         return None;
     }
     let allocator = Allocator::default();
@@ -366,7 +488,12 @@ impl<'a> Visit<'a> for Holes {
 fn module_text(template: &Template) -> String {
     format!(
         "export default function (__nbHoles) {{\n{}\n}}\n",
-        crate::classic_script::globalize(&template.body)
+        crate::classic_script::globalize_as(
+            &template.body,
+            SourceType::cjs()
+                .with_typescript(template.extension != "mjs")
+                .with_jsx(template.extension == "tsx")
+        )
     )
 }
 

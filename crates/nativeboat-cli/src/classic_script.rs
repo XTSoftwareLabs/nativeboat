@@ -273,13 +273,18 @@ pub(crate) fn source(path: &Path) -> Option<String> {
 /// references to them, and its top-level `this`, use `globalThis`. A script
 /// that does not parse is left for the compiler to report.
 pub(crate) fn globalize(source: &str) -> String {
+    globalize_as(source, oxc::span::SourceType::cjs())
+}
+
+/// [`globalize`] for a script of another language, as a script template
+/// that holds a TypeScript source's functions is.
+pub(crate) fn globalize_as(source: &str, source_type: oxc::span::SourceType) -> String {
     use oxc::allocator::Allocator;
     use oxc::parser::Parser;
     use oxc::semantic::SemanticBuilder;
-    use oxc::span::SourceType;
 
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, source, SourceType::cjs()).parse();
+    let parsed = Parser::new(&allocator, source, source_type).parse();
     if parsed.diagnostics.has_errors() {
         return source.to_owned();
     }

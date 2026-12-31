@@ -90,6 +90,53 @@ fn scanned_templates_become_modules() {
     assert_eq!(count(), before + 1);
 }
 
+/// A document's inline scripts are templates of their own, as VS Code's
+/// release notes write them into their webview's HTML: a script element's
+/// text with the substitutions inside it, whether or not the source makes
+/// script elements, and a function substitution may be the function's
+/// `toString()`. Scripts with a source or of another type are not.
+#[test]
+fn inline_scripts_of_documents_are_templates() {
+    let root = Path::new("C:/app");
+    scanning(true);
+    let before = count();
+    scan(
+        Path::new("C:/app/notes.ts"),
+        "function paint(target: Document) {\n  target.title = 'painted';\n}\nexport const page = (nonce: string, on: boolean, extra: string) => `<!DOCTYPE html>\n<html><head><script src=\"${nonce}.js\"></script><script type=\"text/template\">${nonce} (x);</script></head>\n<body><h1>Notes</h1>\n<SCRIPT nonce=\"${nonce}\">\n  const box = document.createElement('input');\n  box.checked = ${on};\n  (${paint.toString()})(document);\n</SCRIPT>\n<script>${extra}</script><scripted></scripted></body></html>`;\nexport const short = (id: string) => `(${paint.toString()})(document, ${id});`;\n",
+    );
+    scanning(false);
+    assert_eq!(count(), before + 2);
+    let texts: Vec<String> = named_scripts(root)
+        .iter()
+        .skip(before)
+        .map(|(_, path)| source(path).unwrap().text)
+        .collect();
+    // Its top level is global, TypeScript and all.
+    assert!(
+        texts[0].contains("globalThis.box.checked = __nbTemplateHole(__nbHoles[0]);"),
+        "{}",
+        texts[0]
+    );
+    assert!(
+        texts[0].contains("((function paint(target: Document) {"),
+        "{}",
+        texts[0]
+    );
+    assert!(texts[1].contains("((function paint("), "{}", texts[1]);
+    // Text that looks like a marker but is none stays text.
+    assert_eq!(
+        split_holes("a __nbHole1__ b __nbHolex c __nbHole2"),
+        (
+            vec!["a ".to_owned(), " b __nbHolex c __nbHole2".to_owned()],
+            vec![1]
+        )
+    );
+    // A document whose script never ends, or whose tag never closes.
+    assert!(inline_scripts(&quasis(&["<script>const a = 1;"])).is_empty());
+    assert!(inline_scripts(&quasis(&["<script"])).is_empty());
+    assert!(inline_scripts(&quasis(&["<script async"])).is_empty());
+}
+
 /// A template that runs a function from its source, as VS Code's notebook
 /// webview preloads: the substitution compiles as the function itself, in
 /// a TypeScript module when the source is TypeScript, and sources that make
