@@ -1299,6 +1299,17 @@ fn built_in_calls_are_answered_in_place() {
     let other = get(&mut realm, &prototype, &Key::name("charAt")).unwrap();
     assert!(builtin_call(&realm, &other, &ab, &[Value::Number(0.0)]).is_none());
     assert!(builtin_call(&realm, &Value::Undefined, &ab, &[Value::Number(0.0)]).is_none());
+    // `codePointAt` answers a pair's code point, and undefined outside.
+    let point_at = get(&mut realm, &prototype, &Key::name("codePointAt")).unwrap();
+    let smile = Value::str("a\u{1F600}");
+    let point = |realm: &Realm, args: &[Value]| builtin_call(realm, &point_at, &smile, args);
+    assert_eq!(number(point(&realm, &[Value::Number(1.0)])), 128_512.0);
+    assert_eq!(number(point(&realm, &[Value::Number(2.9)])), 56_832.0);
+    assert!(matches!(
+        point(&realm, &[Value::Number(3.0)]),
+        Some(Value::Undefined)
+    ));
+    assert!(point(&realm, &[Value::str("1")]).is_none());
     // A Map's get and has and a Set's has look up their own kinds.
     let global = Value::Object(realm.global.clone());
     let make = |realm: &mut Realm, name: &str| {

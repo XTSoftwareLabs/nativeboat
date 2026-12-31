@@ -28,6 +28,21 @@ pub enum Form {
     Nfkd,
 }
 
+/// The code point that starts at `index` of UTF-16 text: a surrogate pair's,
+/// or the unit itself, unpaired surrogates included, as `codePointAt`
+/// answers. `index` is inside the text.
+pub fn code_point_at(units: &[u16], index: usize) -> u32 {
+    let first = units[index];
+    match units.get(index + 1) {
+        Some(&second)
+            if (0xD800..0xDC00).contains(&first) && (0xDC00..0xE000).contains(&second) =>
+        {
+            0x1_0000 + ((u32::from(first) - 0xD800) << 10) + (u32::from(second) - 0xDC00)
+        }
+        _ => u32::from(first),
+    }
+}
+
 /// The code points of UTF-16 text; unpaired surrogates stay code points.
 pub fn code_points(units: &[u16]) -> Vec<u32> {
     char::decode_utf16(units.iter().copied())

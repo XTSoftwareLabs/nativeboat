@@ -1373,8 +1373,9 @@ pub fn call_site(
 }
 
 /// A one-argument call of a built-in method answered without a call, where
-/// the method found is the realm's original: `charCodeAt` on a string with
-/// a Number, and `get` and `has` on a Map and `has` on a Set. `None` leaves
+/// the method found is the realm's original: `charCodeAt` and `codePointAt`
+/// on a string with a Number, and `get` and `has` on a Map and `has` on a
+/// Set. `None` leaves
 /// every other call, and those receivers' errors, to the call.
 pub fn builtin_call(
     realm: &Realm,
@@ -1388,6 +1389,9 @@ pub fn builtin_call(
     let is = |intrinsic: &Option<Object>| intrinsic.as_ref() == Some(function);
     if is(&realm.char_code_at) {
         return char_code_at(this, argument);
+    }
+    if is(&realm.code_point_at) {
+        return code_point_at(this, argument);
     }
     let (set, has) = if is(&realm.map_get) {
         (false, false)
@@ -1404,6 +1408,27 @@ pub fn builtin_call(
 /// `text.charCodeAt(position)` with a Number: the unit at the position, or
 /// NaN outside the string.
 fn char_code_at(this: &Value, position: &Value) -> Option<Value> {
+    let (text, index) = string_index(this, position)?;
+    Some(Value::Number(
+        index.map_or(f64::NAN, |index| f64::from(text.units()[index])),
+    ))
+}
+
+/// `text.codePointAt(position)` with a Number: the code point starting at
+/// the position, or undefined outside the text.
+fn code_point_at(this: &Value, position: &Value) -> Option<Value> {
+    let (text, index) = string_index(this, position)?;
+    Some(index.map_or(Value::Undefined, |index| {
+        Value::Number(f64::from(crate::unicode::code_point_at(
+            text.units(),
+            index,
+        )))
+    }))
+}
+
+/// A string receiver and the unit index a Number position names in it, if
+/// inside; `None` for other receivers and positions, which take the call.
+fn string_index<'a>(this: &'a Value, position: &Value) -> Option<(&'a JsStr, Option<usize>)> {
     let (Value::String(text), Value::Number(position)) = (this, position) else {
         return None;
     };
@@ -1414,11 +1439,7 @@ fn char_code_at(this: &Value, position: &Value) -> Option<Value> {
         crate::float::trunc(*position)
     };
     let inside = position >= 0.0 && position < text.len() as f64;
-    Some(Value::Number(if inside {
-        f64::from(text.units()[position as usize])
-    } else {
-        f64::NAN
-    }))
+    Some((text, inside.then_some(position as usize)))
 }
 
 /// The `new` operator, using the same function as its new target.

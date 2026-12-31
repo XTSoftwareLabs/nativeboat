@@ -57,6 +57,12 @@ fn code_points_keep_lone_surrogates_and_properties_classify_text() {
     let points = code_points(&text);
     assert_eq!(points, [0x1F600, 0xD800, 0x41]);
     assert_eq!(units(&points), text);
+    // A pair's code point, then its trail and an unpaired lead on their own.
+    assert_eq!(
+        [0, 1, 2, 3].map(|index| code_point_at(&text, index)),
+        [0x1F600, 0xDE00, 0xD800, 0x41]
+    );
+    assert_eq!(code_point_at(&[0xD83D], 0), 0xD83D);
     assert!(case_ignorable(0x27));
     assert!(case_ignorable(0x301));
     assert!(!case_ignorable(0x41));

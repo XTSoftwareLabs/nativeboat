@@ -197,6 +197,8 @@ fn built_in_calls_answer_as_the_method_they_find() {
         const out = [text.charCodeAt(1), text.charCodeAt(9), (text).charCodeAt(-0.5), text.charCodeAt('1')];
         out.push(text.charCodeAt(...[0]), text.charCodeAt(0, 1), new String('ab').charCodeAt(1));
         out.push({ charCodeAt: (position) => `own ${position}` }.charCodeAt(3));
+        const smile = 'a\u{1F600}';
+        out.push(smile.codePointAt(1), smile.codePointAt(2), smile.codePointAt(3), smile.codePointAt('0'));
         const original = String.prototype.charCodeAt;
         String.prototype.charCodeAt = function (position) { return `replaced ${this}${position}`; };
         out.push(text.charCodeAt(1));
@@ -213,7 +215,7 @@ fn built_in_calls_answer_as_the_method_they_find() {
     );
     assert_eq!(
         output,
-        "98|NaN|97|98|97|97|98|own 3|replaced ab1|97|one||true|true|false|one|TypeError|own 4|has"
+        "98|NaN|97|98|97|97|98|own 3|128512|56832||97|replaced ab1|97|one||true|true|false|one|TypeError|own 4|has"
     );
 }
 
