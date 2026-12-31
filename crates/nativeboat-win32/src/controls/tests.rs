@@ -2133,6 +2133,59 @@ fn pointers_over_controls_reach_the_page_and_take_its_cursor() {
     destroy(window);
 }
 
+/// A text area shows its scrollbar while its text overflows it, as
+/// Chromium shows an `overflow: auto` one, whether a render or typing
+/// changed the text; `overflow-y: scroll` always shows it.
+#[test]
+fn text_areas_show_scrollbars_while_their_text_overflows() {
+    let window = window();
+    let long = "line\n".repeat(20);
+    let area = |id: u64, text: &str| control(id, ControlKind::TextArea, state(text));
+    let always = ControlState {
+        scrollbar_always: true,
+        ..state("a")
+    };
+    apply(
+        window,
+        &[
+            Change::AddControl {
+                surface: 0,
+                control: area(1, "a"),
+            },
+            Change::AddControl {
+                surface: 0,
+                control: control(2, ControlKind::TextArea, always),
+            },
+        ],
+    );
+    assert_eq!(style(get(window, 1)) & WS_VSCROLL, 0);
+    assert_ne!(style(get(window, 2)) & WS_VSCROLL, 0);
+    apply(
+        window,
+        &[Change::UpdateControl {
+            control: area(1, &long),
+        }],
+    );
+    assert_ne!(style(get(window, 1)) & WS_VSCROLL, 0);
+    apply(
+        window,
+        &[Change::UpdateControl {
+            control: area(1, "a"),
+        }],
+    );
+    let edit = get(window, 1);
+    assert_eq!(style(edit) & WS_VSCROLL, 0);
+    send(edit, EM_SETSEL, usize::MAX, -1);
+    send(
+        edit,
+        EM_REPLACESEL,
+        0,
+        wide(&long.replace('\n', "\r\n")).as_ptr() as isize,
+    );
+    assert_ne!(style(edit) & WS_VSCROLL, 0);
+    destroy(window);
+}
+
 /// A text area whose style hides its scrollbar has none; it shows again
 /// when the style no longer hides it.
 #[test]

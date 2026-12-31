@@ -3384,6 +3384,7 @@ impl Painter<'_> {
                 nativeboat_css::types::Overflow::Hidden | nativeboat_css::types::Overflow::Clip
             ) || crate::tree::scrollbar_thickness(self.styles, node, 1, 0.0, 1.0)
                 == 0.0,
+            scrollbar_always: style.overflow_y == nativeboat_css::types::Overflow::Scroll,
         }
     }
 }

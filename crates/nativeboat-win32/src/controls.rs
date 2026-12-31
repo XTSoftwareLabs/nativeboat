@@ -596,12 +596,9 @@ fn configure(window: WindowId, hwnd: HWND, surface: u64, old: Option<&Control>, 
                     SetWindowLongW(hwnd, GWL_STYLE, aligned as i32);
                     InvalidateRect(hwnd, null(), 1);
                 }
-                // A text area's scrollbar shows or hides as its style says.
-                if control.kind == ControlKind::TextArea
-                    && old.is_some_and(|old| old.state.hides_scrollbar != state.hides_scrollbar)
-                {
-                    ShowScrollBar(hwnd, SB_VERT, i32::from(!state.hides_scrollbar));
-                }
+            }
+            if control.kind == ControlKind::TextArea {
+                fit_scrollbar(hwnd, state);
             }
             send(hwnd, EM_SETREADONLY, usize::from(state.read_only), 0);
             send(
@@ -700,6 +697,41 @@ fn list_selection(hwnd: HWND, multiple: bool) -> Vec<usize> {
     indexes.into_iter().map(|index| index as usize).collect()
 }
 
+/// Shows a text area's scrollbar as its style says: never where it hides
+/// it, always for `overflow-y: scroll`, and otherwise while its lines are
+/// taller than it, as Chromium shows an `overflow: auto` one. A scrollbar
+/// hides only when the lines fit beside it, which they then do without it.
+fn fit_scrollbar(hwnd: HWND, state: &nativeboat_ir::ControlState) {
+    let show = !state.hides_scrollbar && (state.scrollbar_always || overflows(hwnd));
+    // SAFETY: reads the style of the live control.
+    let shown = (unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_VSCROLL) != 0;
+    if show != shown {
+        // SAFETY: the handle belongs to a live control of this thread.
+        unsafe { ShowScrollBar(hwnd, SB_VERT, i32::from(show)) };
+    }
+}
+
+/// Whether a multiline EDIT's lines are taller than its formatting area.
+fn overflows(hwnd: HWND) -> bool {
+    let lines = send(hwnd, EM_GETLINECOUNT, 0, 0) as i32;
+    let mut area = RECT::default();
+    send(hwnd, EM_GETRECT, 0, (&raw mut area) as isize);
+    let font = send(hwnd, WM_GETFONT, 0, 0) as HGDIOBJ;
+    let mut metrics = TEXTMETRICW::default();
+    // SAFETY: the control's DC is released here and its font outlives it.
+    unsafe {
+        let dc = GetDC(hwnd);
+        let saved = SaveDC(dc);
+        if !font.is_null() {
+            SelectObject(dc, font);
+        }
+        GetTextMetricsW(dc, &mut metrics);
+        RestoreDC(dc, saved);
+        ReleaseDC(hwnd, dc);
+    }
+    lines * metrics.tmHeight > area.bottom - area.top
+}
+
 /// Handles a `WM_COMMAND` notification from a control.
 pub(crate) fn command(window: WindowId, wparam: WPARAM, hwnd: HWND) {
     let Some((id, control)) = control_of(window, hwnd) else {
@@ -710,9 +742,14 @@ pub(crate) fn command(window: WindowId, wparam: WPARAM, hwnd: HWND) {
         ControlKind::Button | ControlKind::CheckBox | ControlKind::Radio if code == BN_CLICKED => {
             ControlEvent::Click
         }
-        ControlKind::TextBox | ControlKind::Password | ControlKind::TextArea
-            if code == EN_CHANGE && !UPDATING.get() =>
-        {
+        ControlKind::TextArea if code == EN_CHANGE => {
+            fit_scrollbar(hwnd, &control.state);
+            if UPDATING.get() {
+                return;
+            }
+            ControlEvent::Input(window_text(hwnd).replace("\r\n", "\n"))
+        }
+        ControlKind::TextBox | ControlKind::Password if code == EN_CHANGE && !UPDATING.get() => {
             ControlEvent::Input(window_text(hwnd).replace("\r\n", "\n"))
         }
         ControlKind::ComboBox if code == CBN_SELCHANGE => {
