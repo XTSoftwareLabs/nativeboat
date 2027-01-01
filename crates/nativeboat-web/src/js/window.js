@@ -2975,7 +2975,8 @@ const dragOut = (init) => {
   if (!items.length) return false;
   if (drag.target) dragFire(drag.target, 'dragleave', init);
   drag.target = null;
-  hideDragImage();
+  // The drag's image goes along, over the other applications' windows.
+  drag.image = false;
   const effect = page.dragOut(items, drag.data.effectAllowed);
   drag.data.dropEffect = effect;
   const selection = drag.selection;

@@ -1,6 +1,4 @@
 use super::*;
-use windows_sys::Win32::System::Memory::GlobalSize;
-use windows_sys::Win32::System::Ole::ReleaseStgMedium;
 
 fn object(items: &[(String, String)]) -> *mut c_void {
     Box::into_raw(Box::new(Object {
@@ -62,6 +60,89 @@ fn dragged_text_links_and_html_are_offered_in_global_memory() {
         assert!(!enumerator.is_null());
         assert_eq!(enumerate(data, 2, &mut enumerator), E_NOTIMPL);
         assert_eq!(release::<DataObjectVtbl, Formats>(data), 0);
+    }
+}
+
+/// Global memory holding `bytes`, as a medium.
+fn global(bytes: &[u8]) -> STGMEDIUM {
+    // SAFETY: the new block is filled while locked.
+    unsafe {
+        let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+        let pointer = GlobalLock(handle).cast::<u8>();
+        core::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len());
+        GlobalUnlock(handle);
+        STGMEDIUM {
+            tymed: TYMED_HGLOBAL as u32,
+            u: windows_sys::Win32::System::Com::STGMEDIUM_0 { hGlobal: handle },
+            pUnkForRelease: null_mut(),
+        }
+    }
+}
+
+/// The bytes a data object gives for a format.
+fn got(data: *mut c_void, kind: u16) -> Vec<u8> {
+    let mut medium = STGMEDIUM::default();
+    // SAFETY: the test owns the object and the medium it gets.
+    unsafe {
+        assert_eq!(get_data(data, &format(kind), &mut medium), S_OK);
+        let handle = medium.u.hGlobal;
+        let pointer = GlobalLock(handle).cast::<u8>();
+        let bytes = core::slice::from_raw_parts(pointer, GlobalSize(handle)).to_vec();
+        GlobalUnlock(handle);
+        ReleaseStgMedium(&mut medium);
+        bytes
+    }
+}
+
+#[test]
+fn drags_keep_what_the_shell_stores_in_them_and_give_it_their_image() {
+    crate::init().unwrap();
+    let data = object(&[("text/plain".to_owned(), "hi".to_owned())]);
+    let custom = format(0xc123);
+    // SAFETY: the test owns the object and the media it makes.
+    unsafe {
+        // A medium given to the drag is the drag's to release.
+        assert_eq!(set_data(data, &custom, &global(&[1, 2, 3]), 1), S_OK);
+        assert_eq!(got(data, 0xc123), [1, 2, 3]);
+        // Storing a format again replaces it; a medium the caller keeps
+        // stays the caller's.
+        let mut kept = global(&[4]);
+        assert_eq!(set_data(data, &custom, &kept, 0), S_OK);
+        ReleaseStgMedium(&mut kept);
+        assert_eq!(got(data, 0xc123), [4]);
+        assert_eq!(got(data, CF_UNICODETEXT), utf16("hi"));
+        // Only global memory is kept.
+        let stream = STGMEDIUM {
+            tymed: 4,
+            ..STGMEDIUM::default()
+        };
+        assert_eq!(set_data(data, &custom, &stream, 0), DV_E_TYMED);
+        let gone = STGMEDIUM {
+            tymed: TYMED_HGLOBAL as u32,
+            ..STGMEDIUM::default()
+        };
+        assert_eq!(set_data(data, &custom, &gone, 0), E_INVALIDARG);
+        assert_eq!(set_data(data, core::ptr::null(), &gone, 0), E_POINTER);
+        assert_eq!(set_data(data, &custom, core::ptr::null(), 0), E_POINTER);
+        // The shell gets the image, or the drag goes on without it; an
+        // empty one is not offered.
+        show_outside(
+            data,
+            &crate::drag_image::Picture {
+                pixels: vec![0xffff_0000; 4],
+                size: (2, 2),
+                hold: (1, 1),
+            },
+        );
+        show_outside(
+            data,
+            &crate::drag_image::Picture {
+                pixels: Vec::new(),
+                size: (0, 0),
+                hold: (0, 0),
+            },
+        );
+        release::<DataObjectVtbl, Formats>(data);
     }
 }
 
