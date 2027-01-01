@@ -172,6 +172,12 @@ pub trait Page {
     fn show_drag_image(&self, _node: NodeId, _offset: (f32, f32), _at: (f32, f32)) -> bool {
         false
     }
+    /// Shows the label of a dragged link to `url` whose text is `label` by
+    /// the pointer at `at`, as the image of a drag within the window.
+    /// Returns whether it shows.
+    fn show_link_drag_image(&self, _url: &str, _label: &str, _at: (f32, f32)) -> bool {
+        false
+    }
     /// Moves the drag's image to the pointer at `at`.
     fn move_drag_image(&self, _at: (f32, f32)) {}
     /// Hides the drag's image.

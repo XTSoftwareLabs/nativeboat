@@ -19,6 +19,7 @@ pub mod bidi;
 pub mod convert;
 mod counters;
 pub mod document;
+pub mod drag_label;
 pub mod inline;
 mod line_break;
 mod math;

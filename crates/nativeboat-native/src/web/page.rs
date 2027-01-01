@@ -219,6 +219,12 @@ pub trait Page {
     fn show_drag_image(&self, _node: NodeId, _offset: (f32, f32), _at: (f32, f32)) -> bool {
         false
     }
+    /// Shows the label of a dragged link to `url` whose text is `label` by
+    /// the pointer at `at`, as the image of a drag within the window.
+    /// Returns whether it shows.
+    fn show_link_drag_image(&self, _url: &str, _label: &str, _at: (f32, f32)) -> bool {
+        false
+    }
     /// Moves the drag's image to the pointer at `at`.
     fn move_drag_image(&self, _at: (f32, f32)) {}
     /// Hides the drag's image.
@@ -772,6 +778,12 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
         let offset = point(realm, args, 1)?;
         let at = point(realm, args, 3)?;
         Ok(Value::Boolean(page.show_drag_image(node, offset, at)))
+    }),
+    ("showLinkDragImage", |page, realm, args| {
+        let url = text(realm, args, 0)?;
+        let label = text(realm, args, 1)?;
+        let at = point(realm, args, 2)?;
+        Ok(Value::Boolean(page.show_link_drag_image(&url, &label, at)))
     }),
     ("moveDragImage", |page, realm, args| {
         page.move_drag_image(point(realm, args, 0)?);

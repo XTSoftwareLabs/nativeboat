@@ -526,6 +526,50 @@ fn drags_show_their_image_by_the_pointer_until_they_end() {
     assert_eq!(shown, expected);
 }
 
+/// Dragged links show a label with their text and URL, as Chromium's; a
+/// dragstart listener's image takes its place.
+#[test]
+fn dragged_links_show_their_label_by_the_pointer() {
+    let mut page = fixture(
+        "<a id=link href='https://example.com/docs'> Read <b>docs</b> </a><div id=target>drop</div>",
+    );
+    let link = node(&mut page, "#link");
+    let target = node(&mut page, "#target");
+    page.check(&format!(
+        r#"
+        const link=ids('#link'), target=ids('#target');
+        link.addEventListener('dragstart', (event) => {{
+          if (link.dataset.chosen) event.dataTransfer.setDragImage(target, 1, 2);
+        }});
+        const drag = () => {{
+          web.pointer('down', {link}, {{ button: 0, buttons: 1, clientX: 3, clientY: 4 }});
+          web.pointer('move', {target}, {{ buttons: 1, clientX: 12, clientY: 30 }});
+          web.pointer('up', {target}, {{ button: 0, buttons: 0, clientX: 12, clientY: 30 }});
+        }};
+        drag();
+        link.dataset.chosen = 'yes';
+        drag();
+        "#
+    ));
+    let shown = page
+        .page
+        .calls
+        .borrow()
+        .iter()
+        .filter(|call| call.starts_with("image ") && !call.starts_with("image move"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shown,
+        [
+            "image link https://example.com/docs  Read docs  12 30".to_owned(),
+            "image hide".to_owned(),
+            format!("image {target} 1 2 12 30"),
+            "image hide".to_owned(),
+        ]
+    );
+}
+
 /// During an HTML5 drag the page sees no mouse events, so its hover stays
 /// where the drag started, also after the drop, until the pointer moves.
 #[test]

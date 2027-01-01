@@ -2951,6 +2951,15 @@ impl Page for DocumentPage {
             },
         )
     }
+    fn show_link_drag_image(&self, url: &str, label: &str, at: (f32, f32)) -> bool {
+        let Some(window) = self.window.get() else {
+            return false;
+        };
+        let (tree, size) =
+            nativeboat_layout::drag_label::link_label(url, label, self.measurer.as_ref());
+        // The pointer holds the label in the middle, just below its top.
+        nativeboat_win32::show_drag_image(window, &tree, size, (size.0 / 2.0, 2.0), at)
+    }
     fn move_drag_image(&self, at: (f32, f32)) {
         nativeboat_win32::move_drag_image(at);
     }

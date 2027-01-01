@@ -146,7 +146,7 @@ implemented natively, so they work without their addon:
 | Shadow DOM | Partial | shadow trees render with their own style sheets, `:host`, `:host-context()` and `::slotted()`, and retarget events and focus; documents and shadow roots adopt constructed style sheets (`adoptedStyleSheets`); `::part()`, `slotchange` and manual slot assignment are not available |
 | Custom elements | Partial | autonomous and customized built-in elements upgrade and get their lifecycle callbacks; form-associated elements, `ElementInternals` and `adoptedCallback` are not available |
 | HTML drag and drop | Supported | drags inside the app, to and from other apps, and files dropped from Windows; a local file a page drags out with Chromium's `DownloadURL` drops as a copy of the file |
-| Custom drag images (`setDragImage`) | Partial | drags inside the app show the chosen element, or else the dragged one, by the pointer; drags leaving the app, and dragged text and links, show no image |
+| Custom drag images (`setDragImage`) | Partial | drags inside the app show the chosen element, or else the dragged one, by the pointer, and dragged links a label with their text and URL, as Chromium does; dragged text shows no image, and drags leaving the app are not checked to show theirs |
 | Canvas 2D | Supported | see the limits below |
 | `fetch` | Partial | local files and HTTP(S); no CORS or caching |
 | `XMLHttpRequest` | Partial | asynchronous requests only |

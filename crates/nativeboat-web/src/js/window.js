@@ -2951,10 +2951,14 @@ const fireDrag = (target, type, source, init = {}) => {
 const dragFire = (target, type, init = {}) => fireDrag(target, type, drag.data, init);
 // The image by the pointer while a drag runs in the window: the element a
 // dragstart listener chose, else the dragged element as the pointer took
-// it. Dragged text and links, which Chromium shows as labels, show none.
+// it, or a link's label with its text and URL. Dragged text shows none.
 const showDragImage = (init) => {
   const chosen = transfers.get(drag.data).dragImage;
-  if (!chosen && (drag.selection || drag.source.localName === 'a')) return;
+  if (!chosen && drag.selection) return;
+  if (!chosen && drag.source.localName === 'a') {
+    drag.image = page.showLinkDragImage(drag.source.href, drag.source.textContent, init.clientX, init.clientY);
+    return;
+  }
   const image = chosen ? chosen.image : drag.source;
   const rect = image.getBoundingClientRect();
   const [x, y] = chosen ? [chosen.x, chosen.y] : [dragCandidate.x - rect.left, dragCandidate.y - rect.top];

@@ -236,6 +236,13 @@ impl Page for FakePage {
         true
     }
 
+    fn show_link_drag_image(&self, url: &str, label: &str, at: (f32, f32)) -> bool {
+        self.calls
+            .borrow_mut()
+            .push(format!("image link {url} {label} {} {}", at.0, at.1));
+        true
+    }
+
     fn move_drag_image(&self, at: (f32, f32)) {
         self.calls
             .borrow_mut()
