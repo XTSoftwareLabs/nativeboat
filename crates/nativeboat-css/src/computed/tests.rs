@@ -76,6 +76,8 @@ const SAMPLES: &[(&str, &str)] = &[
     ("background-clip", "content-box"),
     ("background-origin", "border-box"),
     ("background-position", "right 10px bottom"),
+    ("background-position-x", "right 4px"),
+    ("background-position-y", "bottom"),
     ("mask-image", "url(mask.svg)"),
     ("mask-repeat", "no-repeat"),
     ("mask-size", "contain"),

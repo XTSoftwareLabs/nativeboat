@@ -147,6 +147,57 @@ fn drags_keep_what_the_shell_stores_in_them_and_give_it_their_image() {
 }
 
 #[test]
+fn download_urls_of_local_files_drop_the_files_themselves_as_copies() {
+    // VS Code's Explorer drags a file as `type:name:url`, its URL encoding
+    // the drive's colon.
+    let item = |url: &str| {
+        [(
+            "downloadurl".to_owned(),
+            format!("application/octet-stream:a b.ts:{url}"),
+        )]
+    };
+    let offered = formats(&item("file:///c%3A/work/a%20b.ts"));
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].0, CF_HDROP);
+    let bytes = &offered[0].1;
+    assert_eq!(
+        &bytes[..20],
+        &[20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+    );
+    let mut names = utf16("c:\\work\\a b.ts");
+    names.extend([0, 0]);
+    assert_eq!(&bytes[20..], names.as_slice());
+    // Moving is copying: the drop leaves the file where it is.
+    assert_eq!(effects_for(&offered, "copyMove"), DROPEFFECT_COPY);
+    assert_eq!(
+        effects_for(&offered, "all"),
+        DROPEFFECT_COPY | DROPEFFECT_LINK
+    );
+    assert_eq!(effects_for(&offered, "link"), DROPEFFECT_LINK);
+    let text = formats(&[("text/plain".to_owned(), "x".to_owned())]);
+    assert_eq!(effects_for(&text, "move"), DROPEFFECT_MOVE);
+
+    assert_eq!(
+        file_path("FILE://server/share/a.txt").as_deref(),
+        Some("\\\\server\\share\\a.txt")
+    );
+    assert_eq!(file_path("file://localhost/D:/x").as_deref(), Some("D:\\x"));
+    // Downloads from the web, paths without a drive, malformed escapes,
+    // bytes that are not UTF-8 and values without a URL offer nothing.
+    for url in [
+        "https://example.com/a.ts",
+        "file:///home/a.ts",
+        "file:///c:/a%2",
+        "file:///c:/a%zz",
+        "file:///c:/a%ff",
+        "file:",
+    ] {
+        assert!(formats(&item(url)).is_empty(), "{url}");
+    }
+    assert_eq!(downloaded_file("application/octet-stream:a.ts"), None);
+}
+
+#[test]
 fn drags_continue_while_the_button_is_held_and_stop_on_escape() {
     assert_eq!(decide(false, MK_LBUTTON), S_OK);
     assert_eq!(decide(false, 0), DRAGDROP_S_DROP);

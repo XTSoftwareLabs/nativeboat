@@ -15,19 +15,19 @@
 //!   the user removed.
 //! - `isAccessibilitySupportEnabled()` and `accessibilitySupportEnabled`:
 //!   whether a screen reader runs, as Chromium enables its accessibility
-//!   support then, or as the program set it.
+//!   support then, or as the program set it. `accessibility-support-changed`
+//!   tells of the program's choices, and of a running screen reader asking
+//!   for a window while the program knows support to be off.
 //! - `setProxy` and `resolveProxy`, which use the default session's.
 //! - `getFileIcon(path)`: a file's icon is not read; the promise resolves
 //!   with an empty image.
 
-use alloc::rc::Rc;
 use alloc::vec::Vec;
-use core::cell::Cell;
 use core::ffi::c_void;
 
 #[allow(unused_imports)]
 use crate::prelude::*;
-use crate::{Key, Object, Property, Realm, Value, ops};
+use crate::{Key, Object, Property, Realm, Thrown, Value, ops};
 
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
@@ -37,13 +37,54 @@ unsafe extern "system" {
 const SPI_GETSCREENREADER: u32 = 0x0046;
 
 /// Whether a screen reader is running.
-fn screen_reader() -> bool {
+pub(crate) fn screen_reader() -> bool {
     let mut running = 0u32;
     // SAFETY: SPI_GETSCREENREADER writes a BOOL to the given address.
     let ok = unsafe {
         SystemParametersInfoW(SPI_GETSCREENREADER, 0, (&mut running as *mut u32).cast(), 0)
     };
     ok != 0 && running != 0
+}
+
+/// Whether accessibility support is on, which the program then knows.
+fn accessibility(realm: &mut Realm) -> bool {
+    let enabled = realm.electron_accessibility.unwrap_or_else(screen_reader);
+    realm.electron_accessibility_seen = enabled;
+    enabled
+}
+
+/// `setAccessibilitySupportEnabled(enabled)`, which Electron reports to
+/// the app's listeners whether or not it changes anything.
+fn choose(realm: &mut Realm, _: Value, args: &[Value]) -> crate::Completion {
+    let enabled = ops::to_boolean(args.first().unwrap_or(&Value::Undefined));
+    realm.electron_accessibility = Some(enabled);
+    accessibility_changed(realm)?;
+    Ok(Value::Undefined)
+}
+
+/// `accessibility-support-changed` on the app, with an event and whether
+/// support is on now.
+fn accessibility_changed(realm: &mut Realm) -> Result<(), Thrown> {
+    let enabled = accessibility(realm);
+    let Some(app) = realm.electron_app.clone() else {
+        return Ok(());
+    };
+    let event = Value::Object(realm.object());
+    let arguments = [event, Value::Boolean(enabled)];
+    crate::electron_window::emit(realm, &app, "accessibility-support-changed", &arguments).map(drop)
+}
+
+/// A screen reader asked a window for its accessibility object, as when
+/// it starts: Chromium turns its accessibility support on then, unless the
+/// program knows it to be on already.
+pub(crate) fn screen_reader_found(realm: &mut Realm) {
+    if realm.electron_accessibility_seen {
+        return;
+    }
+    realm.electron_accessibility = Some(true);
+    if let Err(thrown) = accessibility_changed(realm) {
+        realm.host_errors.push(thrown);
+    }
 }
 
 fn define(
@@ -182,47 +223,21 @@ pub(crate) fn install(realm: &Realm, app: &Object) {
         Ok(Value::Object(settings))
     });
     // Accessibility support: a screen reader's, or the program's choice.
-    let chosen: Rc<Cell<Option<bool>>> = Rc::default();
-    let enabled = move |chosen: &Cell<Option<bool>>| chosen.get().unwrap_or_else(screen_reader);
-    let read = chosen.clone();
     define(
         realm,
         app,
         "isAccessibilitySupportEnabled",
         0,
-        move |_, _, _| Ok(Value::Boolean(enabled(&read))),
+        |realm, _, _| Ok(Value::Boolean(accessibility(realm))),
     );
-    let write = chosen.clone();
-    define(
-        realm,
-        app,
-        "setAccessibilitySupportEnabled",
-        1,
-        move |_, _, args| {
-            write.set(Some(ops::to_boolean(
-                args.first().unwrap_or(&Value::Undefined),
-            )));
-            Ok(Value::Undefined)
-        },
-    );
-    let read = chosen.clone();
+    define(realm, app, "setAccessibilitySupportEnabled", 1, choose);
     let getter = realm.function(
         "get accessibilitySupportEnabled",
         0,
         false,
-        move |_, _, _| Ok(Value::Boolean(enabled(&read))),
+        |realm, _, _| Ok(Value::Boolean(accessibility(realm))),
     );
-    let setter = realm.function(
-        "set accessibilitySupportEnabled",
-        1,
-        false,
-        move |_, _, args| {
-            chosen.set(Some(ops::to_boolean(
-                args.first().unwrap_or(&Value::Undefined),
-            )));
-            Ok(Value::Undefined)
-        },
-    );
+    let setter = realm.function("set accessibilitySupportEnabled", 1, false, choose);
     ops::define_accessor(
         app,
         Key::name("accessibilitySupportEnabled"),

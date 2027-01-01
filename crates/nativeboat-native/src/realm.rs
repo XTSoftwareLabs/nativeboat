@@ -189,6 +189,12 @@ pub struct Realm {
     pub(crate) electron_renderer_listeners: Option<crate::electron_window::RendererListeners>,
     /// The main realm's `app`, for application events.
     pub(crate) electron_app: Option<Object>,
+    /// Accessibility support as the program set it, or as a screen reader
+    /// asking for a window turned it on; `None` follows whether a screen
+    /// reader runs.
+    pub(crate) electron_accessibility: Option<bool>,
+    /// Whether the program last learned that accessibility support is on.
+    pub(crate) electron_accessibility_seen: bool,
     /// The main realm's default session, which every window's contents
     /// share, as in Electron.
     pub(crate) electron_session: Option<Object>,
@@ -1027,6 +1033,8 @@ impl Realm {
             electron_preloaded: Vec::new(),
             electron_renderer_listeners: None,
             electron_app: None,
+            electron_accessibility: None,
+            electron_accessibility_seen: false,
             electron_session: None,
             electron_exports: None,
             electron_window_arguments: Vec::new(),

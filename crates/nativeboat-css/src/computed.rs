@@ -801,6 +801,8 @@ longhands! {
     BackgroundClip => "background-clip", false, parsers::background_clip, background_clip;
     BackgroundOrigin => "background-origin", false, parsers::background_origin, background_origin;
     BackgroundPosition => "background-position", false, parsers::background_position, background_position;
+    BackgroundPositionX => "background-position-x", false, parsers::background_position_x, background_position.x;
+    BackgroundPositionY => "background-position-y", false, parsers::background_position_y, background_position.y;
     MaskImage => "mask-image", false, parsers::background_image, mask_image;
     MaskRepeat => "mask-repeat", false, parsers::background_repeat, mask_repeat;
     MaskSize => "mask-size", false, parsers::background_size, mask_size;

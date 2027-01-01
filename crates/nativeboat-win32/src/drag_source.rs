@@ -17,7 +17,8 @@ use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows_sys::Win32::System::Ole::{
-    CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DoDragDrop, ReleaseStgMedium,
+    CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DoDragDrop,
+    ReleaseStgMedium,
 };
 use windows_sys::Win32::System::SystemServices::MK_LBUTTON;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
@@ -377,6 +378,12 @@ fn formats(items: &[(String, String)]) -> Formats {
                 (link, utf16(first))
             }
             "text/html" => (html, crate::clipboard::cf_html(value)),
+            // Chromium's `DownloadURL`, `type:name:url`, drops a file; one
+            // of the computer's own is offered as itself.
+            "downloadurl" => match downloaded_file(value) {
+                Some(path) => (CF_HDROP, drop_files(&path)),
+                None => continue,
+            },
             _ => continue,
         };
         if !found.iter().any(|(existing, _)| *existing == format.0) {
@@ -429,6 +436,77 @@ fn show_outside(data: *mut c_void, picture: &crate::drag_image::Picture) {
     }
 }
 
+/// The local path of the file a `DownloadURL`, `type:name:url`, names,
+/// when its URL is a `file:` one.
+fn downloaded_file(value: &str) -> Option<String> {
+    file_path(value.splitn(3, ':').nth(2)?)
+}
+
+/// The Windows path of a `file:` URL: `file:///c:/a%20b` is `c:\a b` and
+/// `file://server/share/a` is `\\server\share\a`.
+fn file_path(url: &str) -> Option<String> {
+    let rest = url
+        .get(..7)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("file://"))
+        .and_then(|_| url.get(7..))?;
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let path = percent_decoded(path)?.replace('/', "\\");
+    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+        return Some(format!("\\\\{host}{path}"));
+    }
+    // `/c:/a` names drive C.
+    let local = path.strip_prefix('\\').unwrap_or(&path);
+    let drive = local.as_bytes();
+    (drive.len() >= 2 && drive[0].is_ascii_alphabetic() && drive[1] == b':')
+        .then(|| local.to_owned())
+}
+
+/// Text with its `%XX` escapes decoded, unless one is malformed or the
+/// bytes are not UTF-8.
+fn percent_decoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = text.get(index + 1..index + 3)?;
+            decoded.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+/// A `DROPFILES` list of one file, as Windows Explorer drops them.
+fn drop_files(path: &str) -> Vec<u8> {
+    // Where the names start, the drop point, whether it is in a frame,
+    // and that the names are UTF-16.
+    let mut bytes: Vec<u8> = [20_u32, 0, 0, 0, 1]
+        .iter()
+        .flat_map(|field| field.to_le_bytes())
+        .collect();
+    bytes.extend(utf16(path));
+    // The list ends with an empty name.
+    bytes.extend([0, 0]);
+    bytes
+}
+
+/// The OLE effects a drag offering `offered` allows, by its
+/// `effectAllowed`. A file offered as itself is copied, not moved: moving
+/// it would take it from where the application keeps it, which a
+/// browser's download never does.
+fn effects_for(offered: &Formats, allowed: &str) -> u32 {
+    let effects = allowed_effects(allowed);
+    if effects & DROPEFFECT_MOVE != 0 && offered.iter().any(|(format, _)| *format == CF_HDROP) {
+        (effects & !DROPEFFECT_MOVE) | DROPEFFECT_COPY
+    } else {
+        effects
+    }
+}
+
 /// The OLE effects a drag's `effectAllowed` allows.
 fn allowed_effects(allowed: &str) -> u32 {
     match allowed {
@@ -443,7 +521,7 @@ fn allowed_effects(allowed: &str) -> u32 {
     }
 }
 
-/// Drags text, links and HTML (`[web type, data]` pairs) out of the window
+/// Drags text, links, HTML and files (`[web type, data]` pairs) out of the window
 /// to other applications until the user drops or cancels; `allowed` is the
 /// drag's `effectAllowed`. Returns the effect of the drop, as a
 /// `dropEffect`: `none` when nothing took it.
@@ -451,7 +529,7 @@ pub fn drag_out(items: &[(String, String)], allowed: &str) -> &'static str {
     // The image the drag showed in the window goes with it.
     let picture = crate::drag_image::take_picture();
     let offered = formats(items);
-    let effects = allowed_effects(allowed);
+    let effects = effects_for(&offered, allowed);
     if offered.is_empty() || effects == 0 {
         return "none";
     }

@@ -28,6 +28,36 @@ fn scrollbar_colors_have_exactly_two_colors_or_auto() {
 }
 
 #[test]
+fn background_positions_along_one_axis_take_edges_lengths_and_offsets() {
+    use LengthPercentage::{Percent, Px};
+    assert_eq!(run(background_position_x, "center"), Some(Percent(0.5)));
+    assert_eq!(run(background_position_x, "LEFT"), Some(Percent(0.0)));
+    assert_eq!(run(background_position_x, "right"), Some(Percent(1.0)));
+    assert_eq!(run(background_position_x, "12px, 3px"), Some(Px(12.0)));
+    assert_eq!(run(background_position_x, "left 4px"), Some(Px(4.0)));
+    assert_eq!(run(background_position_x, "right 25%"), Some(Percent(0.75)));
+    // Offsets from the far edge, and calc(), resolve against the room.
+    let resolved = |value: Option<LengthPercentage>| match value {
+        Some(LengthPercentage::Calc(calc)) => Some(calc.resolve(200.0)),
+        _ => None,
+    };
+    assert_eq!(
+        resolved(run(background_position_x, "right 4px")),
+        Some(196.0)
+    );
+    assert_eq!(run(background_position_y, "bottom"), Some(Percent(1.0)));
+    assert_eq!(run(background_position_y, "top 2px"), Some(Px(2.0)));
+    assert_eq!(
+        resolved(run(background_position_y, "calc(100% - 10px)")),
+        Some(190.0)
+    );
+    for text in ["", "top", "x", "center 2px", "left 1px 2px", "left right"] {
+        assert_eq!(run(background_position_x, text), None, "{text}");
+    }
+    assert_eq!(run(background_position_y, "left"), None);
+}
+
+#[test]
 fn transition_times_and_properties() {
     assert_eq!(
         run(durations, "200ms, 0s, 2S"),

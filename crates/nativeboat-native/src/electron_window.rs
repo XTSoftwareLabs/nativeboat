@@ -1588,6 +1588,10 @@ pub unsafe extern "system" fn window_event(
         WindowEvent::EnterFullScreen => "enter-full-screen",
         WindowEvent::LeaveFullScreen => "leave-full-screen",
         WindowEvent::ZoomIn | WindowEvent::ZoomOut => return true,
+        WindowEvent::ScreenReader => {
+            crate::electron_app::screen_reader_found(realm);
+            return true;
+        }
     };
     let (event_object, prevented) = preventable_event(realm);
     // Electron's windows forward focus changes to the app from listeners
