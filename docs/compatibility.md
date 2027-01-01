@@ -145,7 +145,7 @@ implemented natively, so they work without their addon:
 | WebAssembly | Partial | where `WebSocket` is available; modules run in an interpreter, slower than in Electron; SIMD, threads, exception handling, multiple memories and 64-bit memories are not available |
 | Shadow DOM | Partial | shadow trees render with their own style sheets, `:host`, `:host-context()` and `::slotted()`, and retarget events and focus; documents and shadow roots adopt constructed style sheets (`adoptedStyleSheets`); `::part()`, `slotchange` and manual slot assignment are not available |
 | Custom elements | Partial | autonomous and customized built-in elements upgrade and get their lifecycle callbacks; form-associated elements, `ElementInternals` and `adoptedCallback` are not available |
-| HTML drag and drop | Supported | drags inside the app, to and from other apps, and files dropped from Windows |
+| HTML drag and drop | Supported | drags inside the app, to and from other apps, and files dropped from Windows; a local file a page drags out with Chromium's `DownloadURL` drops as a copy of the file |
 | Custom drag images (`setDragImage`) | Partial | drags inside the app show the chosen element, or else the dragged one, by the pointer; drags leaving the app, and dragged text and links, show no image |
 | Canvas 2D | Supported | see the limits below |
 | `fetch` | Partial | local files and HTTP(S); no CORS or caching |

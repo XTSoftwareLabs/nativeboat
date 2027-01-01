@@ -344,6 +344,9 @@ static IGNORED_SHORTCUTS: [AtomicBool; 32] = [const { AtomicBool::new(false) }; 
 static SIZE_STATES: [AtomicUsize; 32] = [const { AtomicUsize::new(0) }; 32];
 /// Each host window's page zoom factor, as `f32` bits; zero for 1.
 static ZOOMS: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+/// The host windows a running screen reader has asked for their
+/// accessibility object, which Electron's windows check once.
+static SCREEN_READER_CHECKED: [AtomicBool; 32] = [const { AtomicBool::new(false) }; 32];
 static CLASS_NAME: [u16; 15] = [
     b'N' as u16,
     b'a' as u16,
@@ -1011,6 +1014,8 @@ pub enum WindowEvent {
     ZoomIn = 11,
     /// The user turned the wheel with Ctrl to zoom out.
     ZoomOut = 12,
+    /// A running screen reader asked for the window for the first time.
+    ScreenReader = 13,
 }
 
 /// Callback for [`WindowEvent`]s; returns false to refuse a `Close`.
@@ -2157,6 +2162,8 @@ unsafe extern "system" fn window_procedure(
     const WM_SIZE: u32 = 0x0005;
     const WM_SYSCOMMAND: u32 = 0x0112;
     const WM_EXITMENULOOP: u32 = 0x0212;
+    const WM_GETOBJECT: u32 = 0x003d;
+    const OBJID_CLIENT: u32 = 0xffff_fffc;
     const SC_KEYMENU: usize = 0xf100;
     // The Alt key shows a menu bar that hides itself, which hides again
     // once its menu closes.
@@ -2203,6 +2210,17 @@ unsafe extern "system" fn window_procedure(
             size_state_events(window, wparam);
             dispatch_window_event(window, WindowEvent::Resize);
         }
+        // A screen reader asks for the window's accessibility object, which
+        // its own handling still answers.
+        WM_GETOBJECT if lparam as u32 == OBJID_CLIENT => {
+            if let Some(slot) = window_slot(Window(window as usize))
+                && !SCREEN_READER_CHECKED[slot].load(Ordering::Acquire)
+                && crate::electron_app::screen_reader()
+            {
+                SCREEN_READER_CHECKED[slot].store(true, Ordering::Release);
+                dispatch_window_event(window, WindowEvent::ScreenReader);
+            }
+        }
         _ => {}
     }
     if message == WM_DESTROY {
@@ -2228,6 +2246,7 @@ unsafe extern "system" fn window_procedure(
             IGNORED_SHORTCUTS[index].store(false, Ordering::Release);
             SIZE_STATES[index].store(0, Ordering::Release);
             ZOOMS[index].store(0, Ordering::Release);
+            SCREEN_READER_CHECKED[index].store(false, Ordering::Release);
             replace_accelerators(index, core::ptr::null_mut());
             let icon = WINDOW_ICONS[index].swap(0, Ordering::AcqRel);
             if icon != 0 {
