@@ -226,6 +226,29 @@ fn every_element_gets_a_style() {
 }
 
 #[test]
+fn frames_marked_borderless_lose_their_border() {
+    let (dom, styles) = styles_for(
+        "<iframe id=zero frameborder=0></iframe><iframe id=word frameborder=no></iframe>\
+         <iframe id=one frameborder=' 1 '></iframe><iframe id=plain></iframe>\
+         <iframe id=styled frameborder=0 style='border-width: 3px'></iframe><div id=div frameborder=0></div>",
+        "div { border: 2px solid }",
+    );
+    let top = |id: &str| {
+        styles
+            .get(dom.get_element_by_id(Dom::DOCUMENT, id).unwrap())
+            .unwrap()
+            .border_width
+            .top
+            .0
+    };
+    // Chromium keeps a border only for a nonzero integer.
+    assert_eq!((top("zero"), top("word")), (0.0, 0.0));
+    assert_eq!((top("one"), top("plain")), (2.0, 2.0));
+    // Author styles win over the hint, which only frames take.
+    assert_eq!((top("styled"), top("div")), (3.0, 2.0));
+}
+
+#[test]
 fn table_attributes_are_presentational_hints() {
     let (dom, styles) = styles_for(
         "<table id=t cellspacing=' 4px' cellpadding=3 align=center bgcolor=red>\
