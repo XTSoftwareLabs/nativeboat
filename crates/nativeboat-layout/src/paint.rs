@@ -319,10 +319,31 @@ impl Scene {
             canvas: false,
             covers: Vec::new(),
             clip: None,
+            backdrop: None,
         };
         let root = &self.tree.root;
         walk.surface(root, (root.rect.x, root.rect.y), None);
         walk.covers
+    }
+
+    /// The color that shows behind the `<iframe>` element `node` at the
+    /// middle of `area`, in window coordinates: the last opaque fill the
+    /// page paints there before the frame, whatever element paints it.
+    /// VS Code places its webview frames over its editors from an overlay
+    /// elsewhere in the document. `None` when no opaque fill lies there.
+    pub fn frame_backdrop(&self, node: NodeId, area: Rect) -> Option<Color> {
+        let mut walk = CoverWalk {
+            frame: NativeChild::Frame(node.index()),
+            area,
+            found: false,
+            canvas: false,
+            covers: Vec::new(),
+            clip: None,
+            backdrop: None,
+        };
+        let root = &self.tree.root;
+        walk.surface(root, (root.rect.x, root.rect.y), None);
+        walk.backdrop.filter(|_| walk.found)
     }
 
     /// The part of an `<iframe>`'s box, `area` in window coordinates, that
@@ -335,6 +356,7 @@ impl Scene {
             canvas: false,
             covers: Vec::new(),
             clip: None,
+            backdrop: None,
         };
         let root = &self.tree.root;
         walk.surface(root, (root.rect.x, root.rect.y), None);
@@ -359,6 +381,7 @@ impl Scene {
             canvas: true,
             covers: Vec::new(),
             clip: None,
+            backdrop: None,
         };
         let root = &self.tree.root;
         walk.surface(root, (root.rect.x, root.rect.y), None);
@@ -377,6 +400,8 @@ struct CoverWalk {
     covers: Vec<Rect>,
     /// The clip around the frame where the walk found it.
     clip: Option<Option<Rect>>,
+    /// The last opaque fill before the frame over the middle of the area.
+    backdrop: Option<Color>,
 }
 
 /// Rectangles with those on one row that touch or overlap made one, and
@@ -517,6 +542,20 @@ impl CoverWalk {
                 DisplayItem::Shadow { rect, inset, .. } if !inset => Some(*rect),
                 _ => None,
             };
+            if !self.found
+                && opacity >= 1.0
+                && let DisplayItem::Fill { rect, color, .. } = item
+                && color.a >= 1.0
+                && let Some(shown) = clip.and_then(|clip| overlap(clip, mapped(transform, *rect)))
+            {
+                let middle = (
+                    self.area.x + self.area.width / 2.0,
+                    self.area.y + self.area.height / 2.0,
+                );
+                if shown.contains(middle.0, middle.1) {
+                    self.backdrop = Some(*color);
+                }
+            }
             if let Some(rect) = painted.filter(|_| self.found && opacity > 0.0)
                 && let Some(cover) = clip
                     .and_then(|clip| overlap(clip, mapped(transform, rect)))
