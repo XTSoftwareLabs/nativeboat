@@ -435,11 +435,16 @@ fn removing_the_hovered_element_hovers_what_held_it() {
     assert!(dom.hover_detached());
     dom.set_hovered(Some(inner));
     assert!(!dom.hover_detached());
+    // The page's script takes what held the hover once, though the pointer
+    // has moved on since.
+    assert_eq!(dom.take_hover_remaining(), Some(inner));
+    assert_eq!(dom.take_hover_remaining(), None);
     // One removed from a shadow root leaves its host hovered.
     dom.append_child(inner, leaf).unwrap();
     dom.set_hovered(Some(leaf));
     dom.remove(inner);
     assert_eq!(dom.hovered(), Some(host));
+    assert_eq!(dom.take_hover_remaining(), Some(host));
     // One removed from the document itself leaves nothing hovered.
     let html = dom.document_element().unwrap();
     dom.set_hovered(Some(body));
