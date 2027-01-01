@@ -1813,6 +1813,14 @@ pub fn image(
     if opacity < 1.0 {
         items.push(DisplayItem::PopOpacity);
     }
+    // Chromium draws an image's picture on its own, over nothing opaque,
+    // so text in it is smoothed in grayscale, not with ClearType: the text
+    // of the badges in VS Code's markdown preview.
+    for item in &mut items {
+        if let DisplayItem::Text { grayscale, .. } = item {
+            *grayscale = true;
+        }
+    }
     Some((size, items))
 }
 
