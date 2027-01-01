@@ -708,6 +708,9 @@ pub(crate) const DOM: &[(&str, DomOp)] = &[
         dom.borrow_mut().set_hovered(target);
         Ok(JsValue::undefined())
     }),
+    ("takeHoverRemaining", |dom, _, _| {
+        Ok(id(dom.borrow_mut().take_hover_remaining()))
+    }),
     ("freezePointer", |dom, args, context| {
         let point = if args.get_or_undefined(0).is_null_or_undefined() {
             None

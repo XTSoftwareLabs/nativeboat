@@ -664,6 +664,10 @@ pub(super) const OPERATIONS: &[(&str, DomOp)] = &[
         dom.borrow_mut().set_hovered(target);
         unit()
     }),
+    // What held the hover when what was under the pointer was last removed.
+    ("takeHoverRemaining", |dom, _realm, _args| {
+        Ok(id(dom.borrow_mut().take_hover_remaining()))
+    }),
     // Holds the page's pointer at a point while an HTML5 drag runs and
     // after its drop, or with no point lets it follow the mouse again.
     ("freezePointer", |dom, realm, args| {

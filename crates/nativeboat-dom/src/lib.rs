@@ -195,6 +195,9 @@ pub struct Dom {
     /// Whether the hovered element holds the hover only because what was
     /// under the pointer was removed from it.
     pub(crate) hover_detached: bool,
+    /// The element left holding the hover when what was under the pointer
+    /// was last removed, until the page's script takes it.
+    pub(crate) hover_remaining: Option<NodeId>,
     pub(crate) active: Option<NodeId>,
     /// The scrollbar parts under the pointer and pressed, by element and
     /// part, of scroll containers whose scrollbars the page paints.
@@ -284,6 +287,7 @@ impl Dom {
             focused: None,
             hovered: None,
             hover_detached: false,
+            hover_remaining: None,
             active: None,
             scrollbar_parts: (None, None),
             focus_visible: false,
@@ -780,6 +784,7 @@ impl Dom {
                 self.shadow_host(parent)
             };
             self.hover_detached = true;
+            self.hover_remaining = self.hovered;
         }
         if self
             .active
@@ -1047,6 +1052,13 @@ impl Dom {
     /// hovered element.
     pub fn hover_detached(&self) -> bool {
         self.hover_detached
+    }
+
+    /// Takes the element that held the hover when what was under the
+    /// pointer was last removed, if one was since the last take: boundary
+    /// events leave from it rather than from the removed element.
+    pub fn take_hover_remaining(&mut self) -> Option<NodeId> {
+        self.hover_remaining.take()
     }
 
     /// Sets the element under the pointer.
