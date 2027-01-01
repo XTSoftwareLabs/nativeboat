@@ -858,7 +858,7 @@ pub fn web(api: &str) -> Option<Feature> {
         "drag-image" => (
             "Custom drag images",
             Partial,
-            "drags show the platform's image, not the one setDragImage sets",
+            "drags inside the window show it; drags leaving the window show none",
         ),
         "resize-observer" => ("ResizeObserver", Supported, ""),
         "mutation-observer" => ("MutationObserver", Supported, ""),

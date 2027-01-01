@@ -465,6 +465,67 @@ fn incoming_files_are_visible_only_during_the_drop() {
     );
 }
 
+/// A drag shows the dragged element by the pointer where the pointer took
+/// it, or the element a dragstart listener chose at the offset it gave,
+/// follows the pointer with it and hides it at the drop.
+#[test]
+fn drags_show_their_image_by_the_pointer_until_they_end() {
+    let mut page = fixture(
+        "<div id=source draggable=true>doc</div><div id=target>folder</div><div id=label>1 file</div>",
+    );
+    let source = node(&mut page, "#source");
+    let target = node(&mut page, "#target");
+    let label = node(&mut page, "#label");
+    page.check(&format!(
+        r#"
+        const source=ids('#source'), target=ids('#target'), label=ids('#label'), errors=[];
+        source.addEventListener('dragstart', (event) => {{
+          const data = event.dataTransfer;
+          try {{ data.setDragImage(null, 0, 0); }} catch (error) {{ errors.push(error.constructor.name); }}
+          if (source.dataset.chosen === 'label') data.setDragImage(label, -10.7, 5);
+          if (source.dataset.chosen === 'detached') data.setDragImage(document.createElement('div'), 0, 0);
+        }});
+        target.addEventListener('dragover', (event) => event.preventDefault());
+        // Only a dragstart listener chooses the image.
+        target.addEventListener('dragenter', (event) => event.dataTransfer.setDragImage(target, 1, 1));
+        const drag = () => {{
+          web.pointer('down', {source}, {{ button: 0, buttons: 1, clientX: 3, clientY: 4 }});
+          web.pointer('move', {source}, {{ buttons: 1, clientX: 12, clientY: 4 }});
+          web.pointer('move', {target}, {{ buttons: 1, clientX: 12, clientY: 30 }});
+          web.pointer('up', {target}, {{ button: 0, buttons: 0, clientX: 12, clientY: 30 }});
+        }};
+        drag();
+        source.dataset.chosen = 'label';
+        drag();
+        source.dataset.chosen = 'detached';
+        drag();
+        eq(errors, ['TypeError', 'TypeError', 'TypeError'], 'only elements are images');
+        const at = source.getBoundingClientRect();
+        globalThis.held = (3 - at.left) + ' ' + (4 - at.top);
+        "#
+    ));
+    let held = page.eval("held");
+    let shown = page
+        .page
+        .calls
+        .borrow()
+        .iter()
+        .filter(|call| call.starts_with("image "))
+        .cloned()
+        .collect::<Vec<_>>();
+    let follows = [
+        "image move 12 4",
+        "image move 12 30",
+        "image move 12 30",
+        "image hide",
+    ];
+    let mut expected = vec![format!("image {source} {held} 12 4")];
+    expected.extend(follows.map(String::from));
+    expected.push(format!("image {label} -10 5 12 4"));
+    expected.extend(follows.map(String::from));
+    assert_eq!(shown, expected);
+}
+
 /// During an HTML5 drag the page sees no mouse events, so its hover stays
 /// where the drag started, also after the drop, until the pointer moves.
 #[test]

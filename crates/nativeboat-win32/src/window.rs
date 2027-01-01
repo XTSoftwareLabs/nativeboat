@@ -1897,7 +1897,7 @@ fn render_see_through(window: WindowId, dc: HDC, back: &Back, area: RECT) {
 
 /// A premultiplied BGRA pixel from what a page painted over black and over
 /// white.
-fn see_through(over_black: u32, over_white: u32) -> u32 {
+pub(crate) fn see_through(over_black: u32, over_white: u32) -> u32 {
     let channel = |pixel: u32, shift: u32| (pixel >> shift) & 0xff;
     let shown: u32 = [0, 8, 16]
         .iter()

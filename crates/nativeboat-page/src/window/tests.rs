@@ -135,6 +135,28 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn dragged_elements_show_painted_on_their_own_by_the_pointer() {
+    let fixture = Fixture::new();
+    fixture.window.render();
+    let page = fixture.window.page();
+    let editor = page.element_from_point(10.0, 10.0).unwrap();
+    assert!(page.show_drag_image(editor, (2.0, 3.0), (10.0, 10.0)));
+    page.move_drag_image((20.0, 20.0));
+    page.hide_drag_image();
+    // The document itself has no box to paint.
+    assert!(!page.show_drag_image(NodeId(0), (0.0, 0.0), (10.0, 10.0)));
+    // Nor does a page show one before it has a window.
+    let unshown = DocumentPage::new(
+        Rc::new(BlankPage {
+            url: "file:///editor.html".to_string(),
+            viewport: (300.0, 200.0),
+        }),
+        Rc::new(Measurer),
+    );
+    assert!(!unshown.show_drag_image(editor, (0.0, 0.0), (10.0, 10.0)));
+}
+
+#[test]
 fn pointer_input_targets_the_element_under_it_and_clicks_what_was_pressed() {
     let fixture = Fixture::new();
     fixture.window.render();

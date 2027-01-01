@@ -61,6 +61,7 @@ mod clipboard;
 mod controls;
 mod datetime;
 mod dialogs;
+mod drag_image;
 mod drag_source;
 mod drop_target;
 mod dwrite;
@@ -93,6 +94,7 @@ pub use datetime::set_date_locale;
 pub use dialogs::{
     FileDialog, FileFilter, MessageBox, MessageKind, error_box, file_dialog, message_box,
 };
+pub use drag_image::{hide_drag_image, move_drag_image, show_drag_image};
 pub use drag_source::drag_out;
 pub use dwrite::unpack_font;
 pub use event_loop::{

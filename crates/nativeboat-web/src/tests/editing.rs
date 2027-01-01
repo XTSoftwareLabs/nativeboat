@@ -178,7 +178,7 @@ fn data_transfers_hold_data_by_format() {
         r#"
         const data = new DataTransfer();
         eq([data.dropEffect, data.effectAllowed, [...data.files], data.types], ['none', 'none', [], []], 'empty');
-        data.setData('Text', 'a'); data.setData('URL', 'u'); data.setData('text/html', 1); data.setDragImage();
+        data.setData('Text', 'a'); data.setData('URL', 'u'); data.setData('text/html', 1); data.setDragImage(document.body, 0, 0);
         eq(data.types, ['text/plain', 'text/uri-list', 'text/html'], 'types');
         eq([data.getData('text/plain'), data.getData('url'), data.getData('text/html'), data.getData('missing')], ['a', 'u', '1', ''], 'data');
         data.clearData('URL'); eq(data.types.length, 2, 'cleared one'); data.clearData(); eq(data.types, [], 'cleared');

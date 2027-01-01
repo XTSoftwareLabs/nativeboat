@@ -228,6 +228,24 @@ impl Page for FakePage {
         self.calls.borrow_mut().push(format!("select {}", node.0));
     }
 
+    fn show_drag_image(&self, node: NodeId, offset: (f32, f32), at: (f32, f32)) -> bool {
+        self.calls.borrow_mut().push(format!(
+            "image {} {} {} {} {}",
+            node.0, offset.0, offset.1, at.0, at.1
+        ));
+        true
+    }
+
+    fn move_drag_image(&self, at: (f32, f32)) {
+        self.calls
+            .borrow_mut()
+            .push(format!("image move {} {}", at.0, at.1));
+    }
+
+    fn hide_drag_image(&self) {
+        self.calls.borrow_mut().push("image hide".into());
+    }
+
     fn write_clipboard(&self, text: &str) -> bool {
         self.write_clipboard_contents(Some(text), None)
     }

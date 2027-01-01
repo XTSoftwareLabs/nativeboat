@@ -2944,10 +2944,26 @@ const fireDrag = (target, type, source, init = {}) => {
   } finally {
     store.effectAllowed = state.effectAllowed;
     store.dropEffect = state.dropEffect;
+    if (state.dragImage) store.dragImage = state.dragImage;
     state.mode = 'disconnected';
   }
 };
 const dragFire = (target, type, init = {}) => fireDrag(target, type, drag.data, init);
+// The image by the pointer while a drag runs in the window: the element a
+// dragstart listener chose, else the dragged element as the pointer took
+// it. Dragged text and links, which Chromium shows as labels, show none.
+const showDragImage = (init) => {
+  const chosen = transfers.get(drag.data).dragImage;
+  if (!chosen && (drag.selection || drag.source.localName === 'a')) return;
+  const image = chosen ? chosen.image : drag.source;
+  const rect = image.getBoundingClientRect();
+  const [x, y] = chosen ? [chosen.x, chosen.y] : [dragCandidate.x - rect.left, dragCandidate.y - rect.top];
+  drag.image = image.isConnected && page.showDragImage(image[ID], x, y, init.clientX, init.clientY);
+};
+const hideDragImage = () => {
+  if (drag.image) page.hideDragImage();
+  drag.image = false;
+};
 // A drag that leaves the window continues in other applications, which the
 // platform runs until the drop; the drop's effect ends the drag here. Text
 // moved out of editable content leaves it.
@@ -2959,6 +2975,7 @@ const dragOut = (init) => {
   if (!items.length) return false;
   if (drag.target) dragFire(drag.target, 'dragleave', init);
   drag.target = null;
+  hideDragImage();
   const effect = page.dragOut(items, drag.data.effectAllowed);
   drag.data.dropEffect = effect;
   const selection = drag.selection;
@@ -2974,6 +2991,7 @@ const dragOut = (init) => {
   return true;
 };
 const dragMove = (target, init) => {
+  if (drag.image) page.moveDragImage(init.clientX, init.clientY);
   dragFire(drag.source, 'drag', init);
   if (target !== drag.target) {
     const previous = drag.target;
@@ -3007,6 +3025,7 @@ const dropSelection = (selection, data, init) => {
   selectEndpoints([at.startContainer, at.startOffset], selectionBoundary(false));
 };
 const finishDrag = (init, drop) => {
+  hideDragImage();
   if (drop && drag.accepted) {
     const dropped = dragFire(drag.target, 'drop', init).allowed;
     if (drag.data.dropEffect === 'none') drag.data.dropEffect = drag.data.effectAllowed === 'move' ? 'move' : 'copy';
@@ -3280,6 +3299,7 @@ const web = {
             suppressDragClick = true;
             frozenPointer = [init.clientX, init.clientY];
             native.freezePointer(init.clientX, init.clientY);
+            showDragImage(init);
           } else { drag = null; dragCandidate = null; }
         }
         if (drag && outsideWindow(init) && dragOut(event)) return true;

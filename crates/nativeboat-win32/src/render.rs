@@ -27,6 +27,7 @@ mod tree;
 
 pub use tree::paint_tree;
 pub(crate) use tree::surface as paint_surface;
+pub(crate) use tree::tree_pixels;
 
 #[derive(Debug, Clone, Copy)]
 struct Image {

@@ -42,6 +42,35 @@ pub unsafe fn paint_tree(
     unsafe { BitBlt(dc, 0, 0, width, height, layer.dc, 0, 0, SRCCOPY) };
 }
 
+/// Paints `tree` over nothing into premultiplied BGRA pixels, row by row,
+/// `size` device pixels at `scale` device pixels per CSS pixel; `None` for
+/// an empty size or when GDI is out of memory. The tree is painted over
+/// black and over white, as a transparent window's page is.
+pub(crate) fn tree_pixels(tree: &NativeTree, scale: f32, size: (i32, i32)) -> Option<Vec<u32>> {
+    let (width, height) = size;
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let area = RECT {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+    };
+    let black = Layer::new(width, height, 0)?;
+    let white = Layer::new(width, height, 0x00ff_ffff)?;
+    surface(black.dc, &tree.root, scale, (0.0, 0.0), area);
+    surface(white.dc, &tree.root, scale, (0.0, 0.0), area);
+    Some(
+        black
+            .pixels()
+            .iter()
+            .zip(white.pixels())
+            .map(|(black, white)| crate::window::see_through(*black, *white))
+            .collect(),
+    )
+}
+
 /// Paints a surface whose top-left corner is at `origin` in window
 /// coordinates, clipped to `clip` in device pixels, then its children.
 pub(crate) fn surface(dc: HDC, surface: &Surface, scale: f32, origin: (f32, f32), clip: RECT) {

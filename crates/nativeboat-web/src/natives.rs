@@ -86,6 +86,14 @@ fn declarations(values: Vec<(String, String)>, context: &mut Context) -> JsValue
     JsArray::from_iter(pairs, context).into()
 }
 
+/// The point two arguments from `index` give, x then y.
+fn point(args: &[JsValue], index: usize, context: &mut Context) -> JsResult<(f32, f32)> {
+    Ok((
+        number(args, index, context)? as f32,
+        number(args, index + 1, context)? as f32,
+    ))
+}
+
 fn numbers(values: &[f32], context: &mut Context) -> JsValue {
     JsArray::from_iter(
         values.iter().map(|value| JsValue::from(f64::from(*value))),
@@ -1125,6 +1133,20 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
     }),
     ("openSelect", |page, args, context| {
         page.open_select(NodeId(number(args, 0, context)? as u32));
+        unit()
+    }),
+    ("showDragImage", |page, args, context| {
+        let node = NodeId(number(args, 0, context)? as u32);
+        let offset = point(args, 1, context)?;
+        let at = point(args, 3, context)?;
+        Ok(JsValue::from(page.show_drag_image(node, offset, at)))
+    }),
+    ("moveDragImage", |page, args, context| {
+        page.move_drag_image(point(args, 0, context)?);
+        unit()
+    }),
+    ("hideDragImage", |page, _, _| {
+        page.hide_drag_image();
         unit()
     }),
     ("writeClipboard", |page, args, context| {
