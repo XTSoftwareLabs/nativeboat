@@ -201,6 +201,9 @@ pub(super) struct Frame {
     auto_hide_menu: AtomicBool,
     /// Whether the menu bar is hidden.
     menu_hidden: AtomicBool,
+    /// Whether the window was sized by its content, which keeps its size
+    /// as a menu bar comes or goes.
+    content_sized: AtomicBool,
     /// Minimum and maximum outer width and height, as `f32` bits.
     limits: [AtomicU32; 4],
     background: AtomicU32,
@@ -224,6 +227,7 @@ impl Frame {
             frameless: AtomicBool::new(false),
             auto_hide_menu: AtomicBool::new(false),
             menu_hidden: AtomicBool::new(false),
+            content_sized: AtomicBool::new(false),
             limits: [const { AtomicU32::new(0) }; 4],
             background: AtomicU32::new(0x00ff_ffff),
             full_screen: AtomicBool::new(false),
@@ -428,6 +432,9 @@ pub(super) fn prepare(options: &WindowOptions<'_>, slot: usize) -> (u32, WinRect
     frame
         .menu_hidden
         .store(options.auto_hide_menu_bar, Ordering::Release);
+    frame
+        .content_sized
+        .store(options.content_size, Ordering::Release);
     frame.set_limits(options.minimum, options.maximum);
     frame
         .skip_taskbar
@@ -690,6 +697,36 @@ pub fn set_window_bounds(window: Window, x: f64, y: f64, width: f64, height: f64
 
 /// Sizes a window so that its content has the given size.
 pub fn set_content_size(window: Window, width: f64, height: f64) {
+    // SAFETY: GetDpiForWindow accepts stale handles.
+    let scale = dpi_scale(unsafe { GetDpiForWindow(window.0 as Hwnd) });
+    let content = (round(width * scale), round(height * scale));
+    if has_frame(window) {
+        restore_content(window, content);
+    } else {
+        place(window, None, Some(content));
+    }
+}
+
+/// The device size of a window's content, when the window keeps it as its
+/// menu bar comes or goes: as Electron's framed windows sized by their
+/// content do, unless the bar hides itself.
+pub(super) fn content_to_keep(window: Window) -> Option<(i32, i32)> {
+    let hwnd = window.0 as Hwnd;
+    let frame = frame(hwnd)?;
+    if !frame.content_sized.load(Ordering::Acquire)
+        || frame.frameless.load(Ordering::Acquire)
+        || frame.auto_hide_menu.load(Ordering::Acquire)
+    {
+        return None;
+    }
+    let mut rect = WinRect::default();
+    // SAFETY: `rect` is writable; the window is live.
+    unsafe { GetClientRect(hwnd, &mut rect) };
+    Some((rect.right - rect.left, rect.bottom - rect.top))
+}
+
+/// Sizes a framed window so that its content takes a device size.
+pub(super) fn restore_content(window: Window, content: (i32, i32)) {
     let hwnd = window.0 as Hwnd;
     // SAFETY: these queries accept stale handles.
     let (style, menu, dpi) = unsafe {
@@ -699,23 +736,13 @@ pub fn set_content_size(window: Window, width: f64, height: f64) {
             GetDpiForWindow(hwnd),
         )
     };
-    let scale = dpi_scale(dpi);
-    let content = (round(width * scale), round(height * scale));
-    let size = if has_frame(window) {
-        let (width, height) = outer(content, style, false, dpi);
-        (
-            width,
-            height
-                + if menu {
-                    menu_bar_height(hwnd, style, dpi)
-                } else {
-                    0
-                },
-        )
+    let (width, height) = outer(content, style, false, dpi);
+    let bar = if menu {
+        menu_bar_height(hwnd, style, dpi)
     } else {
-        content
+        0
     };
-    place(window, None, Some(size));
+    place(window, None, Some((width, height + bar)));
 }
 
 /// The height a window's menu bar takes, in device pixels: what its frame

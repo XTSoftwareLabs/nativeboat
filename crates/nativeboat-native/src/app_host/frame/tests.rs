@@ -1,7 +1,7 @@
 use super::*;
 use crate::app_host::{
-    CreateWindowExW, EndMenu, Hinstance, KillTimer, NativeMenuItem, SetTimer, WindowEvent, create,
-    destroy_window, lock_host_tests, set_window_menu,
+    CreateWindowExW, EndMenu, Hinstance, KillTimer, NativeMenuItem, SetTimer, WindowEvent,
+    clear_window_menu, create, destroy_window, lock_host_tests, set_window_menu,
 };
 
 fn options(title: &[u16]) -> WindowOptions<'_> {
@@ -94,6 +94,67 @@ fn windows_measure_in_device_independent_pixels() {
     assert!(near(width, 300) && near(height, 200), "{width} {height}");
     assert!(!is_resizable(window));
     close(window);
+}
+
+#[test]
+fn windows_sized_by_their_content_keep_it_as_menu_bars_come_and_go() {
+    let _host_lock = lock_host_tests();
+    let file = NativeMenuItem {
+        id: 3,
+        label: "File".encode_utf16().chain([0]).collect(),
+        separator: false,
+        submenu: false,
+        enabled: true,
+        checked: false,
+        radio: false,
+        accelerator: None,
+        shortcut: None,
+        children: Vec::new(),
+    };
+    let window = create(&WindowOptions {
+        size: (400.0, 300.0),
+        content_size: true,
+        ..options(&[])
+    })
+    .unwrap();
+    let closing = Closing(window);
+    let content = device_client(window);
+    set_window_menu(window, core::slice::from_ref(&file)).unwrap();
+    assert_eq!(device_client(window), content);
+    // A new menu for the bar changes nothing.
+    set_window_menu(window, core::slice::from_ref(&file)).unwrap();
+    assert_eq!(device_client(window), content);
+    clear_window_menu(window).unwrap();
+    assert_eq!(device_client(window), content);
+    drop(closing);
+    // Other windows keep their outer size, and the bar takes from the
+    // content.
+    let window = create(&options(&[])).unwrap();
+    let closing = Closing(window);
+    assert!(content_to_keep(window).is_none());
+    let before = device_client(window);
+    set_window_menu(window, core::slice::from_ref(&file)).unwrap();
+    assert!(device_client(window).1 < before.1);
+    drop(closing);
+    // So do windows whose bar hides until Alt shows it.
+    let window = create(&WindowOptions {
+        content_size: true,
+        auto_hide_menu_bar: true,
+        ..options(&[])
+    })
+    .unwrap();
+    assert!(content_to_keep(window).is_none());
+    close(window);
+    // Frameless windows have no bar, and gone windows no content.
+    let window = create(&WindowOptions {
+        content_size: true,
+        frame: false,
+        ..options(&[])
+    })
+    .unwrap();
+    assert!(content_to_keep(window).is_none());
+    close(window);
+    assert!(content_to_keep(window).is_none());
 }
 
 #[test]
