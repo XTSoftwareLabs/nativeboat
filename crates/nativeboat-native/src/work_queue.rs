@@ -71,6 +71,13 @@ impl Signal {
         self.handle as usize
     }
 
+    /// Wakes the loop that waits for the event.
+    #[cfg(feature = "dom")]
+    pub(crate) fn set(&self) {
+        // SAFETY: self owns the valid event; setting it has no other effect.
+        unsafe { SetEvent(self.handle) };
+    }
+
     pub(crate) fn wait(&self, milliseconds: u32) -> Result<bool, u32> {
         // SAFETY: self owns the valid event for the duration of the wait.
         let status = unsafe { (self.api.wait)(self.handle, milliseconds) };

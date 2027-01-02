@@ -9601,7 +9601,9 @@ fn message_ports_move_from_a_preload_to_its_page() {
 /// third reports the error its script throws to the page, and a fourth the
 /// syntax its script uses that a worker cannot run, quoting the script. A
 /// fifth runs a blob script made from a function's text, as VS Code makes
-/// its performance worker's: the worker runs the compiled function.
+/// its performance worker's: the worker runs the compiled function. A sixth
+/// spins for half a second while the page's interval keeps ticking, as it
+/// runs on a thread of its own, and gets its message's buffer and object.
 #[test]
 #[ignore = "requires NATIVEBOAT_RENDERER_TOOLCHAIN with packaged renderer libraries"]
 fn page_workers_run_compiled_and_blob_scripts() {
@@ -9619,7 +9621,7 @@ const window = new BrowserWindow({ show: false, webPreferences: { preload: './pr
 const lines: string[] = [];
 ipcMain.on('log', (_event, text) => {
   lines.push(text);
-  if (lines.length === 5) { console.log(lines.sort().join('\n')); app.quit(); }
+  if (lines.length === 6) { console.log(lines.sort().join('\n')); app.quit(); }
 });
 window.loadFile('index.html');
 setTimeout(() => { console.log('timeout', lines.join('|')); app.quit(); }, 10000);"#,
@@ -9663,7 +9665,25 @@ const fibSource = (function () {
   self.postMessage({ value: total, scope: self.constructor.name });
 }).toString();
 const fibWorker = new Worker(URL.createObjectURL(new Blob([`(${fibSource})();`], { type: 'application/javascript' })));
-fibWorker.onmessage = (event) => { window.native.log(`function ${event.data.value} ${event.data.scope}`); fibWorker.terminate(); };"#,
+fibWorker.onmessage = (event) => { window.native.log(`function ${event.data.value} ${event.data.scope}`); fibWorker.terminate(); };
+let ticks = 0;
+const ticker = setInterval(() => { ticks += 1; }, 10);
+const spinner = new Worker(new URL('./spin.js', import.meta.url), { type: 'module' });
+spinner.onmessage = (event) => {
+  clearInterval(ticker);
+  window.native.log(`spin ${event.data.spun >= 400} ${ticks >= 10} ${event.data.bytes}`);
+  spinner.terminate();
+};
+spinner.postMessage({ buffer: new Uint8Array([1, 2, 3]).buffer, nested: { list: [4, 5] } });"#,
+        ),
+        (
+            "spin.js",
+            "self.onmessage = (event) => {\n\
+               const started = Date.now();\n\
+               while (Date.now() - started < 500) {}\n\
+               const bytes = [...new Uint8Array(event.data.buffer)].concat(event.data.nested.list).join('');\n\
+               self.postMessage({ spun: Date.now() - started, bytes });\n\
+             };",
         ),
         (
             "echo.js",
@@ -9692,6 +9712,7 @@ fibWorker.onmessage = (event) => { window.native.log(`function ${event.data.valu
         "blob blob ping DedicatedWorkerGlobalScope undefined b\n\
          error Uncaught Error: boom\n\
          function 267 DedicatedWorkerGlobalScope\n\
+         spin true true 12345\n\
          unparsed Uncaught SyntaxError: a worker runs the scripts a program makes while it runs only when they declare, assign, call and import; this one uses 'while' at offset 18: \"globalThis.x = 1; while (true) {}\"\n\
          url undefined pong DedicatedWorkerGlobalScope undefined \n"
     );

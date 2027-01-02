@@ -445,8 +445,12 @@ impl Drop for Realm {
             let id = self.id;
             HOMES.0.borrow_mut().retain(|(known, _)| *known != id);
         }
+        // Only the thread that runs the pages registers service workers: a
+        // worker's realm on a thread of its own has none.
         #[cfg(feature = "dom")]
-        crate::service_worker::forget(self as *const Realm as usize);
+        if crate::gc::on_collecting_thread() {
+            crate::service_worker::forget(self as *const Realm as usize);
+        }
         crate::realm_ports::forget(self);
     }
 }

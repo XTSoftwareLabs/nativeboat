@@ -140,7 +140,7 @@ implemented natively, so they work without their addon:
 | `ResizeObserver`, `MutationObserver`, `IntersectionObserver` | Supported | |
 | `MessageChannel`, `MessagePort` | Supported | ports also move between the main process, preloads, pages and workers |
 | `BroadcastChannel` | Partial | where Node.js is available, within one process |
-| Web Workers | Partial | dedicated workers run on their page's thread, so long work in a worker holds up the page; a worker script the application makes while it runs, such as a blob, runs only when it just declares, assigns, calls and imports; `SharedWorker` is not available |
+| Web Workers | Partial | dedicated workers run on threads of their own, beside their page, except one whose script runs the page's compiled functions by their text, which runs on the page's thread; message ports cannot move to or from a worker on its own thread; a worker script the application makes while it runs, such as a blob, runs only when it just declares, assigns, calls and imports; `SharedWorker` is not available |
 | Web Crypto (`crypto.subtle`) | Partial | SHA digests, HMAC, AES-GCM, AES-CBC and AES-CTR, PBKDF2 and HKDF, with secret keys in raw and JWK formats; RSA, elliptic curves and key wrapping are not available |
 | WebAssembly | Partial | where `WebSocket` is available; modules run in an interpreter, slower than in Electron; SIMD, threads, exception handling, multiple memories and 64-bit memories are not available |
 | Shadow DOM | Partial | shadow trees render with their own style sheets, `:host`, `:host-context()` and `::slotted()`, and retarget events and focus; documents and shadow roots adopt constructed style sheets (`adoptedStyleSheets`); `::part()`, `slotchange` and manual slot assignment are not available |
