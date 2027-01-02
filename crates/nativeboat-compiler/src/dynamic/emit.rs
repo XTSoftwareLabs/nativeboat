@@ -438,6 +438,16 @@ fn frame(scope: ScopeId) -> Frame {
 /// How V8 names a callee in `... is not a function`: identifiers, `this`,
 /// member chains, literal keys and calls as written, else
 /// `(intermediate value)`.
+/// How many times `text` names the Rust variable `name`, as a whole word.
+pub(super) fn mentions(text: &str, name: &str) -> usize {
+    let word = |character: Option<char>| character.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    text.match_indices(name)
+        .filter(|(at, _)| {
+            !word(text[..*at].chars().next_back()) && !word(text[at + name.len()..].chars().next())
+        })
+        .count()
+}
+
 pub(super) fn call_site_text(callee: &Expression<'_>) -> String {
     match callee {
         Expression::Identifier(identifier) => identifier.name.to_string(),
@@ -2181,9 +2191,18 @@ impl Emitter<'_> {
         self.async_body = callable == Callable::AsyncGenerator;
         let previous_strict = self.strict;
         self.strict = strict;
-        let (head, code, result, length) =
+        let (mut head, code, result, length) =
             self.function_body(scope, params, body, &prologue, generator);
         self.strict = previous_strict;
+        // A function that reads no `new.target`, nor has arrows that do,
+        // takes no snapshot of it: a call each time it runs.
+        if !arrow {
+            let target = format!("target{}", scope.index());
+            if mentions(&head, &target) + mentions(&code, &target) + mentions(&result, &target) == 1
+            {
+                head = head.replacen(&format!("let {target} = realm.new_target();\n"), "", 1);
+            }
+        }
         let label = item_label(name);
         // A name of the module's static strings, which the function takes
         // without a copy; the empty name needs none, and coroutines, which

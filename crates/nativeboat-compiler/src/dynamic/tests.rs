@@ -1071,6 +1071,34 @@ fn functions_take_their_names_from_static_strings() {
     assert_eq!(output, "named inferred true");
 }
 
+/// Only functions that read `new.target`, themselves or in their arrows,
+/// take a snapshot of it when called.
+#[test]
+fn functions_snapshot_new_target_only_when_they_read_it() {
+    let module = compile_dynamic(
+        r#"
+        export function plain() { return 1; }
+        "#,
+        Path::new("plain.ts"),
+    )
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let source = module.rust_source();
+    assert!(!source.contains("realm.new_target()"), "{source}");
+    let output = result(
+        r#"
+        function Made() { return new.target === Made; }
+        function Outer() { const inner = () => new.target === Outer; return inner(); }
+        function plain() { return typeof this; }
+        export const result = [new Made() instanceof Made, Made(), new Outer() instanceof Outer, Outer(), plain()].join(" ");
+        "#,
+    );
+    assert_eq!(output, "true false true false undefined");
+    assert_eq!(
+        emit::mentions("target1 target12 xtarget1 target1_", "target1"),
+        1
+    );
+}
+
 #[test]
 fn exports_are_live_bindings() {
     let output = execute(
