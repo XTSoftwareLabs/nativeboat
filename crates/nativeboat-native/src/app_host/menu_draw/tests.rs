@@ -290,6 +290,19 @@ fn drawn_button(data: usize, state: u32) -> (u32, bool) {
     }
 }
 
+/// Closes a window's bar menus and destroys it when a test ends, as it
+/// passes or fails, so that a failed test leaves no hook or window behind.
+struct Closing(super::super::Window);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        if let Some(slot) = super::super::window_slot(self.0) {
+            bar_closed(slot);
+        }
+        let _ = super::super::destroy_window(self.0);
+    }
+}
+
 #[test]
 fn framed_menu_bars_are_drawn_as_electrons() {
     let _host_lock = super::super::lock_host_tests();
@@ -299,6 +312,7 @@ fn framed_menu_bars_are_drawn_as_electrons() {
         ..super::super::WindowOptions::new(&title)
     })
     .unwrap();
+    let _closing = Closing(window);
     let owner = window.raw() as Hwnd;
     let client = || {
         let mut rect = WinRect::default();
@@ -322,22 +336,20 @@ fn framed_menu_bars_are_drawn_as_electrons() {
     let slot = super::super::window_slot(window).unwrap();
     let drawn = bar(slot).unwrap();
     let scale = drawn.scale;
-    // The bar takes Electron's 26 pixels of the window, not Windows' 20.
-    assert_eq!(
-        without - client(),
-        px(scale, BAR_HEIGHT),
-        "{without} {}",
-        client()
-    );
-    // Its buttons are as wide as their labels with their padding.
+    // The bar takes Electron's 26 pixels of the window, not Windows' 20,
+    // and its buttons are as wide as their labels with their padding.
     let mut rect = WinRect::default();
     // SAFETY: the window is live with its menu bar.
     unsafe { GetMenuItemRect(owner, GetMenu(owner), 0, &mut rect) };
     let (width, height) = bar_button(scale, drawn.rows[0].width);
     assert_eq!(
-        (rect.right - rect.left, rect.bottom - rect.top),
-        (width, height),
-        "label {}",
+        (
+            without - client(),
+            rect.right - rect.left,
+            rect.bottom - rect.top
+        ),
+        (px(scale, BAR_HEIGHT), width, height),
+        "scale {scale}, label {}",
         drawn.rows[0].width
     );
     // Windows measures the buttons, and the rows of their menus.

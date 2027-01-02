@@ -23,6 +23,16 @@ fn device_client(window: Window) -> (i32, i32) {
     (rect.right, rect.bottom)
 }
 
+/// Destroys a window when a test ends, as it passes or fails, so that a
+/// failed test leaves no window for later ones' message loops to wait on.
+struct Closing(Window);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        let _ = destroy_window(self.0);
+    }
+}
+
 fn near(actual: i32, expected: i32) -> bool {
     (actual - expected).abs() <= 1
 }
@@ -90,6 +100,7 @@ fn windows_measure_in_device_independent_pixels() {
 fn content_sizes_leave_room_for_the_drawn_menu_bar() {
     let _host_lock = lock_host_tests();
     let window = create(&options(&[])).unwrap();
+    let _closing = Closing(window);
     let hwnd = window.0 as Hwnd;
     let file = NativeMenuItem {
         id: 3,
@@ -120,13 +131,13 @@ fn content_sizes_leave_room_for_the_drawn_menu_bar() {
     };
     let bare = outer((0, 0), style, false, dpi).1;
     let windows = outer((0, 0), style, true, dpi).1 - bare;
-    assert!(menu_bar_height(hwnd, style, dpi) > windows);
+    let drawn = menu_bar_height(hwnd, style, dpi);
+    assert!(drawn > windows, "drawn {drawn}, Windows' {windows}");
     // With no client area, the bar cannot be measured: Windows' height
     // stands in.
     place(window, None, Some((200, 1)));
     assert_eq!(device_client(window).1, 0);
     assert_eq!(menu_bar_height(hwnd, style, dpi), windows);
-    close(window);
 }
 
 #[test]
