@@ -77,8 +77,7 @@ struct Pools {
     end: *mut u8,
 }
 
-/// The pools, behind a lock: a compiled program allocates almost only on its
-/// UI thread, so the lock is almost never contended.
+/// The pools of every thread but the owner of [`OWNED`], behind a lock.
 struct Locked {
     busy: core::sync::atomic::AtomicBool,
     pools: core::cell::UnsafeCell<Pools>,
@@ -113,6 +112,71 @@ impl Locked {
     }
 }
 
+/// The pools of the thread that allocated first, which uses them without
+/// the lock: a compiled program allocates almost only on its UI thread,
+/// whose blocks then cost no atomic instruction. A block of a class can go
+/// back to either pools, whichever thread frees it.
+struct Owned(core::cell::UnsafeCell<Pools>);
+
+// SAFETY: only the owning thread uses these pools.
+unsafe impl Sync for Owned {}
+
+static OWNED: Owned = Owned(core::cell::UnsafeCell::new(Pools {
+    free: [core::ptr::null_mut(); CLASSES.len()],
+    next: core::ptr::null_mut(),
+    end: core::ptr::null_mut(),
+}));
+
+/// The identifier of the thread that owns [`OWNED`], 0 until one does.
+static OWNER: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// This thread's identifier, which no other live thread has.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn thread_id() -> usize {
+    let id: usize;
+    // SAFETY: on 64-bit Windows `gs` holds the thread's environment block,
+    // whose `ClientId.UniqueThread` is 0x48 bytes in.
+    unsafe {
+        core::arch::asm!(
+            "mov {}, gs:[0x48]",
+            out(reg) id,
+            options(nostack, readonly, preserves_flags, pure)
+        );
+    }
+    id
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn thread_id() -> usize {
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+    // SAFETY: GetCurrentThreadId has no preconditions.
+    unsafe { GetCurrentThreadId() as usize }
+}
+
+/// Runs work on this thread's pools: the owner's own, else the shared ones
+/// under their lock.
+fn with_pools<R>(work: impl FnOnce(&mut Pools) -> R) -> R {
+    use core::sync::atomic::Ordering;
+    let id = thread_id();
+    let owner = OWNER.load(Ordering::Relaxed);
+    if owner == id
+        || (owner == 0
+            && OWNER
+                .compare_exchange(0, id, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok())
+    {
+        // SAFETY: only the owning thread gets here, and the work allocates
+        // nothing, so the pools are never used twice at once. Should the
+        // owner end, a thread given its identifier later is alone with them.
+        return work(unsafe { &mut *OWNED.0.get() });
+    }
+    POOLS.with(work)
+}
+
 /// The size class of a layout the classes serve.
 fn class(layout: Layout) -> Option<usize> {
     (layout.align() <= HEAP_ALIGNMENT && layout.size() <= SMALL)
@@ -121,7 +185,10 @@ fn class(layout: Layout) -> Option<usize> {
 
 /// A block of a size class: a freed one, or a new one from the slab.
 fn small_block(class: usize) -> *mut u8 {
-    POOLS.with(|pools| {
+    // Classes come from `class`; clamped, they index with no bounds check,
+    // whose panic executables have no code for.
+    let class = class.min(CLASSES.len() - 1);
+    with_pools(|pools| {
         let free = pools.free[class];
         if !free.is_null() {
             // SAFETY: a free block holds the next free block of its class.
@@ -152,7 +219,9 @@ fn small_block(class: usize) -> *mut u8 {
 /// # Safety
 /// `block` must be a block of `class` that is no longer used.
 unsafe fn free_small(block: *mut u8, class: usize) {
-    POOLS.with(|pools| {
+    // As in `small_block`.
+    let class = class.min(CLASSES.len() - 1);
+    with_pools(|pools| {
         // SAFETY: the block is unused and at least a pointer wide.
         unsafe { (block as *mut *mut u8).write(pools.free[class]) };
         pools.free[class] = block;

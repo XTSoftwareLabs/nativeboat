@@ -125,6 +125,28 @@ fn executables_embed_the_third_party_notices() {
 }
 
 #[test]
+fn blocks_freed_on_other_threads_serve_those_threads() {
+    let layout = Layout::from_size_align(200, 8).unwrap();
+    // The first thread to allocate owns its pools; others share theirs.
+    // SAFETY: the block is used within its layout and released once.
+    let block = unsafe { Heap.alloc(layout) } as usize;
+    assert_ne!(OWNER.load(core::sync::atomic::Ordering::Relaxed), 0);
+    assert_ne!(thread_id(), 0);
+    std::thread::spawn(move || {
+        // SAFETY: as above; the block changes hands, not users.
+        unsafe {
+            (block as *mut u8).write_bytes(3, 200);
+            Heap.dealloc(block as *mut u8, layout);
+            let again = Heap.alloc(layout);
+            again.write_bytes(4, 200);
+            Heap.dealloc(again, layout);
+        }
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
 fn small_blocks_come_from_size_classes_and_are_reused() {
     let layout = |size| Layout::from_size_align(size, 8).unwrap();
     assert_eq!(class(layout(0)), Some(0));
