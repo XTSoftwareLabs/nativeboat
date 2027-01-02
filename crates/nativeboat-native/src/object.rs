@@ -588,6 +588,18 @@ impl Properties {
             }
             return;
         }
+        self.push(key, stored, writable, enumerable, configurable);
+    }
+
+    /// Adds a key the properties lack.
+    fn push(
+        &mut self,
+        key: Key,
+        stored: Stored,
+        writable: bool,
+        enumerable: bool,
+        configurable: bool,
+    ) {
         let entry = ShapeKey {
             fingerprint: key_fingerprint(&key),
             key: Some(key),
@@ -2044,6 +2056,15 @@ impl Object {
                 true
             }
             Some(_) => false,
+            // A new named property of an ordinary object, the common
+            // addition, goes in at once: the lookup found it missing.
+            None if extensible
+                && !key.is_private()
+                && !matches!(kind, Kind::Array(_) | Kind::TypedArray(_)) =>
+            {
+                properties.push(key.clone(), Stored::Data(value), true, true, true);
+                true
+            }
             None if extensible => {
                 drop(guard);
                 self.define(key.clone(), Property::data(value))

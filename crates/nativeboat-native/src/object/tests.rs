@@ -612,6 +612,30 @@ fn constructors_make_their_prototype_when_first_looked_at() {
     }
 }
 
+/// Assignment adds a missing key as `defineProperty` with every attribute
+/// would, after the keys before it, on ordinary objects and arrays alike.
+#[test]
+fn assignment_adds_missing_keys_last_with_every_attribute() {
+    let realm = Realm::new();
+    let object = realm.object();
+    let list = array(vec![Some(Value::Null)]);
+    for target in [&object, &list] {
+        assert!(target.define(Key::name("first"), data(1.0)));
+        assert!(target.write_own(&Key::name("added"), Value::Number(2.0)));
+        let added = target.own_property(&Key::name("added")).unwrap();
+        assert!(added.enumerable && added.configurable);
+        assert!(matches!(
+            added.slot,
+            Slot::Data {
+                value: Value::Number(2.0),
+                writable: true
+            }
+        ));
+        let names = keys(target);
+        assert_eq!(names[names.len() - 2..], ["first", "added"]);
+    }
+}
+
 #[test]
 fn functions_expose_their_code() {
     let function = Object::new(
