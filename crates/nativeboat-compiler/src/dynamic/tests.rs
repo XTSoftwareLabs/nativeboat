@@ -910,6 +910,56 @@ fn temporal_dead_zones_and_constants() {
 }
 
 #[test]
+fn loop_heads_and_patterns_bind_locals_unless_their_dead_zone_shows() {
+    // Loop heads and destructured names no closure captures are Rust locals
+    // (the module's export table is a list of cells of its own).
+    let module = compile_dynamic(
+        r#"
+        const log = [];
+        for (const [key, value] of Object.entries({ a: 1 })) log.push(key, value);
+        for (const key in { c: 1 }) log.push(key);
+        for (let item of [2]) { item *= 10; log.push(item); }
+        const { left, right: [first] } = { left: "l", right: [5] };
+        log.push(left, first);
+        export default log;
+        "#,
+        Path::new("cells.ts"),
+    )
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert!(
+        !module.rust_source().contains("= binding::new("),
+        "{}",
+        module.rust_source()
+    );
+    // They still throw in their dead zones, and closures still capture each
+    // iteration's binding.
+    let output = result(
+        r#"
+        const log = [];
+        const total = { sum: 0 };
+        for (const [key, value] of Object.entries({ a: 1, b: 2 })) { total.sum += value; log.push(key); }
+        log.push(total.sum);
+        for (const key in { c: 1 }) log.push(key);
+        for (let item of [1, 2]) { item *= 10; log.push(item); }
+        const { left, right: [first, second = first] } = { left: "l", right: [5] };
+        log.push(left, first, second);
+        try { for (const early of [early]) log.push(early); } catch (e) { log.push(e.message); }
+        try { const { a = b, b } = {}; log.push(a, b); } catch (e) { log.push(e.message); }
+        try { const [c] = [c]; log.push(c); } catch (e) { log.push(e.message); }
+        const fns = [];
+        for (const captured of [1, 2]) fns.push(() => captured);
+        log.push(fns.map((f) => f()).join("+"));
+        export const result = log.join(" ");
+        "#,
+    );
+    assert_eq!(
+        output,
+        "a b 3 c 10 20 l 5 5 Cannot access 'early' before initialization \
+         Cannot access 'b' before initialization Cannot access 'c' before initialization 1+2"
+    );
+}
+
+#[test]
 fn exports_are_live_bindings() {
     let output = execute(
         r#"
