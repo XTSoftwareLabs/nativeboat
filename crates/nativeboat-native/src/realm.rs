@@ -940,6 +940,7 @@ impl Realm {
                 code: Rc::new(|_, _, _| Ok(Value::Undefined)),
                 constructor: false,
                 realm: 0,
+                pending_prototype: None,
             },
         );
         let array_prototype = Object::new(
@@ -1286,17 +1287,19 @@ impl Realm {
         constructor: bool,
         code: NativeCode,
     ) -> Object {
+        // A constructor's `prototype` is made when first looked at.
         let kind = Kind::Function {
             code,
             constructor,
             realm: self.id,
+            pending_prototype: constructor.then(|| self.object_prototype.clone()),
         };
         let length = Value::Number(f64::from(length));
         let name = Value::str(name);
         // Every function starts with the same two keys: after the first,
         // the others take its shape instead of defining them.
         let shape = self.function_shape.borrow().clone();
-        let function = match shape {
+        match shape {
             Some(shape) => Object::with_shape(
                 Some(self.function_prototype.clone()),
                 kind,
@@ -1304,7 +1307,9 @@ impl Realm {
                 alloc::vec![length, name],
             ),
             None => {
-                let function = Object::new(Some(self.function_prototype.clone()), kind);
+                // Its kind, with a pending `prototype`, comes after the keys
+                // every function starts with.
+                let function = Object::new(Some(self.function_prototype.clone()), Kind::Ordinary);
                 let fixed = |value| Property {
                     slot: Slot::Data {
                         value,
@@ -1316,28 +1321,10 @@ impl Realm {
                 function.define(crate::string::static_key!("length"), fixed(length));
                 function.define(crate::string::static_key!("name"), fixed(name));
                 *self.function_shape.borrow_mut() = function.start_shape();
+                function.data_mut().kind = kind;
                 function
             }
-        };
-        if constructor {
-            let prototype = self.object();
-            prototype.define(
-                crate::string::static_key!("constructor"),
-                Property::hidden(Value::Object(function.clone())),
-            );
-            function.define(
-                crate::string::static_key!("prototype"),
-                Property {
-                    slot: Slot::Data {
-                        value: Value::Object(prototype),
-                        writable: true,
-                    },
-                    enumerable: false,
-                    configurable: false,
-                },
-            );
         }
-        function
     }
 
     /// Creates a native built-in constructor with a fixed prototype property.
