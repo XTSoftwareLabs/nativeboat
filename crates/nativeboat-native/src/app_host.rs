@@ -1390,6 +1390,12 @@ pub fn set_window_menu(window: Window, items: &[NativeMenuItem]) -> Result<(), u
         return Err(error);
     }
     let previous = menu_draw::replace_bar(index, Some(drawn));
+    // A window's first menu bar leaves its content as it was, if it keeps it.
+    let kept = if WINDOW_MENUS[index].load(Ordering::Acquire) == 0 && shows_menu_bar(Window(raw)) {
+        frame::content_to_keep(Window(raw))
+    } else {
+        None
+    };
     // Frameless windows and hidden menu bars keep their menu but show no
     // menu bar.
     // SAFETY: both handles are live; `menu` is a completed menu tree.
@@ -1403,6 +1409,9 @@ pub fn set_window_menu(window: Window, items: &[NativeMenuItem]) -> Result<(), u
     }
     // SAFETY: `window` is a live host HWND with its menu just updated.
     unsafe { DrawMenuBar(window) };
+    if let Some(content) = kept {
+        frame::restore_content(Window(raw), content);
+    }
     let old = WINDOW_MENUS[index].swap(menu as usize, Ordering::AcqRel) as *mut c_void;
     if !old.is_null() {
         // SAFETY: SetMenu detached the old menu from this window.
@@ -1592,6 +1601,11 @@ pub fn clear_window_menu(window: Window) -> Result<(), u32> {
     if unsafe { IsWindow(window) } == 0 {
         return Err(1400);
     }
+    let kept = if WINDOW_MENUS[index].load(Ordering::Acquire) != 0 && shows_menu_bar(Window(raw)) {
+        frame::content_to_keep(Window(raw))
+    } else {
+        None
+    };
     // SAFETY: `window` is live and null removes its current menu.
     if unsafe { SetMenu(window, core::ptr::null_mut()) } == 0 {
         // SAFETY: GetLastError has no preconditions.
@@ -1599,6 +1613,9 @@ pub fn clear_window_menu(window: Window) -> Result<(), u32> {
     }
     // SAFETY: `window` is live after its menu was removed.
     unsafe { DrawMenuBar(window) };
+    if let Some(content) = kept {
+        frame::restore_content(Window(raw), content);
+    }
     let old = WINDOW_MENUS[index].swap(0, Ordering::AcqRel) as *mut c_void;
     if !old.is_null() {
         // SAFETY: SetMenu detached the old menu from this window.
