@@ -1382,11 +1382,14 @@ pub fn set_window_menu(window: Window, items: &[NativeMenuItem]) -> Result<(), u
         // SAFETY: GetLastError has no preconditions.
         return Err(unsafe { GetLastError() });
     }
-    if let Err(error) = append_menu_items(menu, items) {
+    // The window draws its menu bar and menus as Electron draws them.
+    let mut drawn = menu_draw::Popup::for_bar(window, index);
+    if let Err(error) = drawn.append_bar(window, menu, items) {
         // SAFETY: this menu was created above and is not attached to a window.
         unsafe { DestroyMenu(menu) };
         return Err(error);
     }
+    let previous = menu_draw::replace_bar(index, Some(drawn));
     // Frameless windows and hidden menu bars keep their menu but show no
     // menu bar.
     // SAFETY: both handles are live; `menu` is a completed menu tree.
@@ -1395,6 +1398,7 @@ pub fn set_window_menu(window: Window, items: &[NativeMenuItem]) -> Result<(), u
         let error = unsafe { GetLastError() };
         // SAFETY: this menu was created above and SetMenu rejected it.
         unsafe { DestroyMenu(menu) };
+        drop(menu_draw::replace_bar(index, previous));
         return Err(error);
     }
     // SAFETY: `window` is a live host HWND with its menu just updated.
@@ -1404,6 +1408,7 @@ pub fn set_window_menu(window: Window, items: &[NativeMenuItem]) -> Result<(), u
         // SAFETY: SetMenu detached the old menu from this window.
         unsafe { DestroyMenu(old) };
     }
+    drop(previous);
     replace_accelerators(index, accelerator_table(items));
     Ok(())
 }
@@ -1599,6 +1604,7 @@ pub fn clear_window_menu(window: Window) -> Result<(), u32> {
         // SAFETY: SetMenu detached the old menu from this window.
         unsafe { DestroyMenu(old) };
     }
+    drop(menu_draw::replace_bar(index, None));
     replace_accelerators(index, core::ptr::null_mut());
     Ok(())
 }
@@ -2175,6 +2181,19 @@ unsafe extern "system" fn window_procedure(
         set_menu_bar_visibility(Window(window as usize), true);
         ALT_SHOWN_MENU.store(window as usize, Ordering::Release);
     }
+    // The menu bar's menus, not a popup's (whose loop says so), open and
+    // close.
+    const WM_ENTERMENULOOP: u32 = 0x0211;
+    if matches!(message, WM_ENTERMENULOOP | WM_EXITMENULOOP)
+        && wparam == 0
+        && let Some(slot) = window_slot(Window(window as usize))
+    {
+        if message == WM_ENTERMENULOOP {
+            menu_draw::bar_opened(slot);
+        } else {
+            menu_draw::bar_closed(slot);
+        }
+    }
     if message == WM_EXITMENULOOP
         && ALT_SHOWN_MENU
             .compare_exchange(window as usize, 0, Ordering::AcqRel, Ordering::Acquire)
@@ -2260,6 +2279,8 @@ unsafe extern "system" fn window_procedure(
                 // SAFETY: the menu is detached and owned by the native host.
                 unsafe { DestroyMenu(menu) };
             }
+            menu_draw::bar_closed(index);
+            drop(menu_draw::replace_bar(index, None));
         }
         return 0;
     }

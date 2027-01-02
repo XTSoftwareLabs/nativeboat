@@ -87,6 +87,49 @@ fn windows_measure_in_device_independent_pixels() {
 }
 
 #[test]
+fn content_sizes_leave_room_for_the_drawn_menu_bar() {
+    let _host_lock = lock_host_tests();
+    let window = create(&options(&[])).unwrap();
+    let hwnd = window.0 as Hwnd;
+    let file = NativeMenuItem {
+        id: 3,
+        label: "File".encode_utf16().chain([0]).collect(),
+        separator: false,
+        submenu: false,
+        enabled: true,
+        checked: false,
+        radio: false,
+        accelerator: None,
+        shortcut: None,
+        children: Vec::new(),
+    };
+    set_window_menu(window, &[file]).unwrap();
+    set_content_size(window, 420.0, 320.0);
+    let scale = scale(window);
+    let (width, height) = device_client(window);
+    assert!(
+        near(width, (420.0 * scale).round() as i32) && near(height, (320.0 * scale).round() as i32),
+        "{width} {height}"
+    );
+    // SAFETY: the window is live.
+    let (style, dpi) = unsafe {
+        (
+            GetWindowLongPtrW(hwnd, GWL_STYLE) as u32,
+            GetDpiForWindow(hwnd),
+        )
+    };
+    let bare = outer((0, 0), style, false, dpi).1;
+    let windows = outer((0, 0), style, true, dpi).1 - bare;
+    assert!(menu_bar_height(hwnd, style, dpi) > windows);
+    // With no client area, the bar cannot be measured: Windows' height
+    // stands in.
+    place(window, None, Some((200, 1)));
+    assert_eq!(device_client(window).1, 0);
+    assert_eq!(menu_bar_height(hwnd, style, dpi), windows);
+    close(window);
+}
+
+#[test]
 fn windows_take_the_pixels_electron_gives_them_at_fractional_scales() {
     // As measured in Electron 38 at 125%, on a 1920×1030 work area.
     let scale = 1.25;

@@ -3,6 +3,11 @@
 //! labels 20 pixels in, shortcuts and submenu arrows 20 pixels from the
 //! right, check and radio marks in a column of their own, and light blue
 //! separators. Lengths are device-independent pixels of the owner window.
+//!
+//! A framed window's menu bar is drawn as Electron draws its own on
+//! Windows (`menu_bar.cc`, `submenu_button.cc`): white, 26 pixels tall,
+//! with buttons padded 6 pixels on each side of their labels, and its
+//! menus drawn as the popups are.
 
 use super::{GdiObject, Hdc, Hwnd, NativeMenuItem, WinRect};
 use alloc::vec::Vec;
@@ -164,7 +169,7 @@ unsafe extern "system" fn menu_input(code: i32, wparam: usize, lparam: isize) ->
 /// Answers `WM_MENUSELECT`: an arrow key that selected a disabled row moves
 /// on past it, as Chromium's menus pass over disabled items.
 pub(super) fn menu_select(owner: Hwnd, wparam: usize, lparam: isize) {
-    if active().is_none() || lparam == 0 {
+    if (active().is_none() && BAR_OPEN.load(Ordering::Acquire) == 0) || lparam == 0 {
         return;
     }
     let flags = wparam >> 16 & 0xffff;
@@ -329,6 +334,7 @@ const ODT_MENU: u32 = 1;
 const ODS_SELECTED: u32 = 0x0001;
 const ODS_GRAYED: u32 = 0x0002;
 const ODS_DISABLED: u32 = 0x0004;
+const ODS_NOACCEL: u32 = 0x0100;
 const MF_OWNERDRAW: u32 = 0x0100;
 const MIM_STYLE: u32 = 0x0010;
 const MIM_BACKGROUND: u32 = 0x0002;
@@ -354,6 +360,8 @@ const LABEL: u32 = rgb(0x1f, 0x1f, 0x1f);
 const SECONDARY: u32 = rgb(0x47, 0x47, 0x47);
 const DISABLED: u32 = rgb(0x5f, 0x63, 0x68);
 const HOVER: u32 = rgb(0xf2, 0xf2, 0xf2);
+/// A menu bar button whose menu is open: its ink drop, #7e7e7e at 17.5%.
+const OPEN: u32 = rgb(0xe8, 0xe8, 0xe8);
 const SEPARATOR: u32 = rgb(0xd3, 0xe3, 0xfd);
 const RADIO: u32 = rgb(0x0b, 0x57, 0xd0);
 
@@ -372,6 +380,13 @@ const ICON_GAP: f64 = 12.0;
 const SHORTCUT_GAP: f64 = 10.0;
 const ARROW_GAP: f64 = 16.0;
 const MINIMUM_WIDTH: f64 = 122.0;
+/// A menu bar button: 5 pixels above and below a 16-pixel label, 6 to its
+/// sides.
+const BAR_HEIGHT: f64 = 26.0;
+const BAR_PADDING: f64 = 6.0;
+/// Where a bar label's line starts as GDI draws it, so that its letters
+/// begin 8 pixels down, where Chromium draws them.
+const BAR_TEXT_TOP: f64 = 4.0;
 
 /// The widest label and shortcut of a menu and which columns it has, in
 /// device pixels, from which every row takes the menu's width.
@@ -411,6 +426,12 @@ impl Columns {
         width += shortcuts.max(arrows);
         width.max(px(scale, MINIMUM_WIDTH))
     }
+}
+
+/// The size of a menu bar button with a label of a width, in device
+/// pixels.
+pub(super) fn bar_button(scale: f64, label: i32) -> (i32, i32) {
+    (label + 2 * px(scale, BAR_PADDING), px(scale, BAR_HEIGHT))
 }
 
 /// The height of a row: separators are thinner, and the first and last rows
@@ -482,6 +503,10 @@ pub(super) fn rows_for_key(labels: &[(&[u16], bool)], key: u16) -> Vec<usize> {
 struct Row {
     label: Vec<u16>,
     shortcut: Vec<u16>,
+    /// The label's width in device pixels.
+    width: i32,
+    /// Whether the row is a button of a menu bar.
+    bar: bool,
     separator: bool,
     submenu: bool,
     enabled: bool,
@@ -501,6 +526,9 @@ struct Menu {
 
 /// The popup being tracked: fonts, scale and the rows its menus draw.
 pub(super) struct Popup {
+    /// The number before its rows' numbers: a menu bar's carries its
+    /// window's slot, so that its rows are told from an open popup's.
+    base: usize,
     scale: f64,
     /// The width Windows adds to drawn rows for a check mark.
     check: i32,
@@ -559,6 +587,7 @@ impl Popup {
         // SAFETY: CreateSolidBrush has no pointer preconditions.
         let background = unsafe { super::CreateSolidBrush(BACKGROUND) };
         Self {
+            base: 0,
             scale,
             check,
             font,
@@ -576,6 +605,33 @@ impl Popup {
         menu: *mut c_void,
         items: &[NativeMenuItem],
     ) -> Result<(), u32> {
+        self.append_rows(owner, menu, items, false)
+    }
+
+    /// Prepares drawing for the menu bar of a window in a host slot.
+    pub(super) fn for_bar(owner: Hwnd, slot: usize) -> Self {
+        let mut popup = Self::new(owner);
+        popup.base = (slot + 1) << BAR_SHIFT;
+        popup
+    }
+
+    /// Appends a menu bar's buttons, and the rows of their menus, to a bar.
+    pub(super) fn append_bar(
+        &mut self,
+        owner: Hwnd,
+        menu: *mut c_void,
+        items: &[NativeMenuItem],
+    ) -> Result<(), u32> {
+        self.append_rows(owner, menu, items, true)
+    }
+
+    fn append_rows(
+        &mut self,
+        owner: Hwnd,
+        menu: *mut c_void,
+        items: &[NativeMenuItem],
+        bar: bool,
+    ) -> Result<(), u32> {
         let index = self.menus.len();
         self.menus.push(Menu {
             handle: menu,
@@ -592,8 +648,13 @@ impl Popup {
                 .take_while(|unit| *unit != 0)
                 .collect();
             let shortcut = item.shortcut.clone().unwrap_or_default();
+            let width = if item.separator {
+                0
+            } else {
+                self.text_width(owner, &label)
+            };
             if !item.separator {
-                columns.label = columns.label.max(self.text_width(owner, &label));
+                columns.label = columns.label.max(width);
                 if !item.submenu {
                     columns.shortcut = columns.shortcut.max(self.text_width(owner, &shortcut));
                 }
@@ -604,6 +665,8 @@ impl Popup {
             self.rows.push(Row {
                 label,
                 shortcut,
+                width,
+                bar,
                 separator: item.separator,
                 submenu: item.submenu,
                 enabled: item.enabled,
@@ -613,7 +676,7 @@ impl Popup {
                 last: position + 1 == count,
                 menu: index,
             });
-            let data = self.rows.len();
+            let data = self.base + self.rows.len();
             self.menus[index].rows.push(data);
             let mut flags = MF_OWNERDRAW | if item.enabled { 0 } else { super::MF_GRAYED };
             let handle = if item.submenu {
@@ -709,7 +772,7 @@ impl Popup {
     }
 
     fn row(&self, data: usize) -> Option<&Row> {
-        self.rows.get(data.checked_sub(1)?)
+        self.rows.get(data.checked_sub(self.base + 1)?)
     }
 }
 
@@ -746,19 +809,113 @@ fn active() -> Option<&'static Popup> {
     (popup != 0).then(|| unsafe { &*(popup as *const Popup) })
 }
 
-/// Answers `WM_MEASUREITEM` for the active popup's rows.
+/// The bits of a row's number below a menu bar's slot.
+const BAR_SHIFT: u32 = 24;
+
+/// Each host window's drawn menu bar, by slot.
+static BARS: [AtomicUsize; 32] = [const { AtomicUsize::new(0) }; 32];
+
+/// The slot, counted from 1, of the window whose menu bar's menus are open.
+static BAR_OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Gives a host slot the drawing of its window's menu bar, or none, and
+/// returns the one it had, to drop once its menu is destroyed.
+pub(super) fn replace_bar(slot: usize, bar: Option<Popup>) -> Option<Popup> {
+    let cell = BARS.get(slot)?;
+    let raw = bar.map_or(0, |bar| {
+        alloc::boxed::Box::into_raw(alloc::boxed::Box::new(bar)) as usize
+    });
+    let old = cell.swap(raw, Ordering::AcqRel);
+    // SAFETY: each pointer in the table came from `Box::into_raw` and is
+    // taken out of it once.
+    (old != 0).then(|| *unsafe { alloc::boxed::Box::from_raw(old as *mut Popup) })
+}
+
+fn bar(slot: usize) -> Option<&'static Popup> {
+    let raw = BARS.get(slot)?.load(Ordering::Acquire);
+    // SAFETY: a bar stays in the table until replaced, on this thread,
+    // never while Windows draws it.
+    (raw != 0).then(|| unsafe { &*(raw as *const Popup) })
+}
+
+/// The popup or menu bar a row's number belongs to.
+fn owner_of(data: usize) -> Option<&'static Popup> {
+    match data >> BAR_SHIFT {
+        0 => active(),
+        slot => bar(slot - 1),
+    }
+}
+
+/// The popup or menu bar showing a menu.
+fn showing(menu: isize) -> Option<(&'static Popup, &'static Menu)> {
+    active()
+        .into_iter()
+        .chain((0..BARS.len()).filter_map(bar))
+        .find_map(|popup| {
+            let found = popup
+                .menus
+                .iter()
+                .find(|shown| shown.handle as isize == menu)?;
+            Some((popup, found))
+        })
+}
+
+/// Notes that a window's menu bar opened its menus: they pass over
+/// disabled rows and are framed as Chromium's.
+pub(super) fn bar_opened(slot: usize) {
+    if bar(slot).is_none() || BAR_OPEN.swap(slot + 1, Ordering::AcqRel) != 0 {
+        return;
+    }
+    ARROW.store(0, Ordering::Relaxed);
+    PASSED.store(0, Ordering::Relaxed);
+    // SAFETY: hooks only this thread's menu loop, until the bar closes.
+    let hook = unsafe {
+        SetWindowsHookExW(
+            WH_MSGFILTER,
+            menu_input,
+            core::ptr::null_mut(),
+            GetCurrentThreadId(),
+        )
+    };
+    HOOK.store(hook as usize, Ordering::Relaxed);
+    super::menu_frame::begin();
+}
+
+/// Notes that a window's menu bar closed its menus.
+pub(super) fn bar_closed(slot: usize) {
+    if BAR_OPEN
+        .compare_exchange(slot + 1, 0, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let hook = HOOK.swap(0, Ordering::Relaxed);
+    if hook != 0 {
+        // SAFETY: the hook was installed when the bar opened.
+        unsafe { UnhookWindowsHookEx(hook as isize) };
+    }
+    super::menu_frame::end();
+}
+
+/// Answers `WM_MEASUREITEM` for the rows of the active popup and menu bars.
 pub(super) fn measure(lparam: isize) -> bool {
     // SAFETY: WM_MEASUREITEM passes a MEASUREITEMSTRUCT.
     let item = unsafe { &mut *(lparam as *mut MeasureItem) };
-    let Some(popup) = active() else {
-        return false;
-    };
     if item.kind != ODT_MENU {
         return false;
     }
+    let Some(popup) = owner_of(item.data) else {
+        return false;
+    };
     let Some(row) = popup.row(item.data) else {
         return false;
     };
+    if row.bar {
+        let (width, height) = bar_button(popup.scale, row.width);
+        item.width = width as u32;
+        item.height = height as u32;
+        return true;
+    }
     let columns = popup.menus[row.menu].columns;
     // Windows widens drawn rows by a check mark's width, less a pixel.
     item.width = (columns.width(popup.scale) - (popup.check - 1)).max(0) as u32;
@@ -766,16 +923,16 @@ pub(super) fn measure(lparam: isize) -> bool {
     true
 }
 
-/// Answers `WM_DRAWITEM` for the active popup's rows.
+/// Answers `WM_DRAWITEM` for the rows of the active popup and menu bars.
 pub(super) fn draw(lparam: isize) -> bool {
     // SAFETY: WM_DRAWITEM passes a DRAWITEMSTRUCT.
     let item = unsafe { &*(lparam as *const DrawItem) };
-    let Some(popup) = active() else {
-        return false;
-    };
     if item.kind != ODT_MENU {
         return false;
     }
+    let Some(popup) = owner_of(item.data) else {
+        return false;
+    };
     let Some(row) = popup.row(item.data) else {
         return false;
     };
@@ -797,6 +954,44 @@ pub(super) fn draw(lparam: isize) -> bool {
             super::DeleteObject(brush);
         }
     };
+    if row.bar {
+        let enabled = row.enabled && item.state & (ODS_GRAYED | ODS_DISABLED) == 0;
+        let open = enabled && item.state & ODS_SELECTED != 0;
+        fill(
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            if open { OPEN } else { BACKGROUND },
+        );
+        let mut area = WinRect {
+            left: rect.left + px(scale, BAR_PADDING),
+            top: rect.top + px(scale, BAR_TEXT_TOP),
+            right: rect.right,
+            bottom: rect.bottom,
+        };
+        // Access keys are underlined only while the keyboard uses the bar.
+        let prefix = if item.state & ODS_NOACCEL != 0 {
+            DT_HIDEPREFIX
+        } else {
+            0
+        };
+        // SAFETY: the font is live and the label is a valid UTF-16 slice.
+        unsafe {
+            let previous = super::SelectObject(dc, popup.font);
+            super::SetTextColor(dc, if enabled { LABEL } else { DISABLED });
+            super::SetBkMode(dc, TRANSPARENT);
+            DrawTextW(
+                dc,
+                row.label.as_ptr(),
+                row.label.len() as i32,
+                &mut area,
+                prefix | DT_SINGLELINE | DT_NOCLIP,
+            );
+            super::SelectObject(dc, previous);
+        }
+        return true;
+    }
     fill(rect.left, rect.top, rect.right, rect.bottom, BACKGROUND);
     let top = rect.top + if row.first { px(scale, END_PADDING) } else { 0 };
     let bottom = rect.bottom - if row.last { px(scale, END_PADDING) } else { 0 };
@@ -896,14 +1091,10 @@ pub(super) fn draw(lparam: isize) -> bool {
     true
 }
 
-/// Answers `WM_MENUCHAR` for the active popup: a typed character runs the
-/// only row it picks, or selects the first of several.
+/// Answers `WM_MENUCHAR` for the active popup or a menu bar: a typed
+/// character runs the only row it picks, or selects the first of several.
 pub(super) fn menu_char(wparam: usize, lparam: isize) -> Option<isize> {
-    let popup = active()?;
-    let menu = popup
-        .menus
-        .iter()
-        .find(|menu| menu.handle as isize == lparam)?;
+    let (popup, menu) = showing(lparam)?;
     let rows: Vec<&Row> = menu
         .rows
         .iter()

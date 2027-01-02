@@ -702,11 +702,40 @@ pub fn set_content_size(window: Window, width: f64, height: f64) {
     let scale = dpi_scale(dpi);
     let content = (round(width * scale), round(height * scale));
     let size = if has_frame(window) {
-        outer(content, style, menu, dpi)
+        let (width, height) = outer(content, style, false, dpi);
+        (
+            width,
+            height
+                + if menu {
+                    menu_bar_height(hwnd, style, dpi)
+                } else {
+                    0
+                },
+        )
     } else {
         content
     };
     place(window, None, Some(size));
+}
+
+/// The height a window's menu bar takes, in device pixels: what its frame
+/// takes beyond a frame without one, as the bar is drawn as tall as
+/// Electron's, not as Windows' own.
+fn menu_bar_height(hwnd: Hwnd, style: u32, dpi: u32) -> i32 {
+    let bare = outer((0, 0), style, false, dpi).1;
+    let (mut window, mut client) = (WinRect::default(), WinRect::default());
+    // SAFETY: both rectangles are writable; stale handles leave them empty.
+    unsafe {
+        GetWindowRect(hwnd, &mut window);
+        GetClientRect(hwnd, &mut client);
+    }
+    if client.bottom > client.top {
+        (window.bottom - window.top) - (client.bottom - client.top) - bare
+    } else {
+        // A window with no client area, as when minimized, has no bar to
+        // measure: Windows' own height stands in.
+        outer((0, 0), style, true, dpi).1 - bare
+    }
 }
 
 /// Centers a window on the work area of its display, as Electron does: at
