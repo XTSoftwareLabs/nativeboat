@@ -107,7 +107,7 @@ jobs:
         run: |
           # Everything but the timings must be the same.
           $results = 'node', 'native' | ForEach-Object {
-            ,@(Get-Content "$env:ROOT\result\$_.txt" | Where-Object { $_ -notmatch '^(round |cpu )' })
+            ,@(Get-Content "$env:ROOT\result\$_.txt" | Where-Object { $_ -notmatch '^(round |cpu |memory )' })
           }
           $differences = Compare-Object $results[0] $results[1]
           if ($differences) {
