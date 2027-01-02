@@ -870,6 +870,28 @@ fn slots_grow_to_the_keys_objects_made_alike_had() {
     drop((first, second, further, again, map, own));
 }
 
+/// Kinds of objects that share their first keys make room for those until
+/// they part ways, not for the keys of whichever kind was made last.
+#[test]
+fn slots_grow_to_where_kinds_part_ways() {
+    let made = |names: &[&str]| {
+        let object = Object::new(None, Kind::Ordinary);
+        for name in names {
+            object.define(Key::name(name), data(1.0));
+        }
+        object
+    };
+    let room = |object: &Object| object.data().properties.slots.capacity();
+    let base = ["pos", "end", "kind", "id", "flags", "parent"];
+    let long = [&base[..], &["a", "b", "c", "d", "e", "f", "g", "h"]].concat();
+    let short = [&base[..], &["x"]].concat();
+    let kept = (made(&long), made(&short), made(&long));
+    // The last made went the long way, yet a short one grows to its own.
+    let another = made(&short);
+    assert_eq!(room(&another), block_room::<Stored>(short.len()));
+    drop((kept, another));
+}
+
 /// Objects made alike with more properties than shapes share at first
 /// come to share one: each of the first goes a key further along the
 /// shared path before keeping a shape of its own. Objects used as maps,
