@@ -661,6 +661,14 @@ fn find_through(start: &Object, key: &Key) -> Found {
     Found::Missing
 }
 
+/// A call's argument at `index`, `undefined` past the last: what a
+/// parameter compiled code never assigns refers to.
+#[inline]
+pub fn argument(args: &[Value], index: usize) -> &Value {
+    const UNDEFINED: &Value = &Value::Undefined;
+    args.get(index).unwrap_or(UNDEFINED)
+}
+
 /// `base[name]` for a name compiled into the program that is not an array
 /// index, whose key needs neither allocating nor interning, at one place in
 /// the program, which remembers where it last found the property in

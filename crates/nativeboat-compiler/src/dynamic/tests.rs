@@ -1099,6 +1099,46 @@ fn functions_snapshot_new_target_only_when_they_read_it() {
     );
 }
 
+/// Parameters nothing assigns refer to their arguments; those assigned,
+/// redeclared, defaulted or bound by coroutines still hold their own copy.
+#[test]
+fn parameters_nothing_assigns_refer_to_their_arguments() {
+    let module = compile_dynamic(
+        r#"
+        export function read(a, b) { return a + b; }
+        "#,
+        Path::new("read.ts"),
+    )
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let source = module.rust_source();
+    assert!(
+        source.contains(": &Value = ops::argument(args, 0)"),
+        "{source}"
+    );
+    assert!(!source.contains("args.get(0).cloned()"), "{source}");
+    let output = result(
+        r#"
+        function sum(a, b) { return a + b + (typeof b); }
+        function assigned(a) { a = a * 2; return a; }
+        function redeclared(a) { var a = 3; return a; }
+        function defaulted(a = 5) { return a; }
+        function inner(a) { return () => a + 1; }
+        function* counted(a) { yield a; yield a + 1; }
+        async function later(a) { await null; return a; }
+        function compare(a, b) { const c = 2; return a === c && b < c && !a !== true; }
+        function missing(a, b) { return b === undefined; }
+        function member(a) { return a.length + a[0]; }
+        function loose(a) { return arguments.length + a; }
+        export const result = [
+            sum(1, 2), assigned(4), redeclared(1), defaulted(), inner(6)(),
+            [...counted(7)].join("+"), compare(2, 1), missing(1), member("xy"), loose(3),
+        ].join(" ");
+        later(9).then((value) => { globalThis.settled = value; });
+        "#,
+    );
+    assert_eq!(output, "3number 8 3 5 7 7+8 true true 2x 4");
+}
+
 #[test]
 fn exports_are_live_bindings() {
     let output = execute(
