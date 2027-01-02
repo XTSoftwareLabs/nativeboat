@@ -153,6 +153,12 @@ unsafe impl Sync for Outbox {}
 // SAFETY: as above.
 unsafe impl Send for Outbox {}
 
+impl core::fmt::Debug for Outbox {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_struct("Outbox").finish_non_exhaustive()
+    }
+}
+
 #[cfg_attr(not(feature = "dom"), allow(dead_code))]
 impl Outbox {
     pub(crate) fn new(signal: Arc<crate::work_queue::Signal>) -> Arc<Outbox> {
