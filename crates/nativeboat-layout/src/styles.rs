@@ -49,7 +49,7 @@ const PRESENTATION_ATTRIBUTES: &[&str] = &[
 /// The declarations an element's attributes imply, below author styles:
 /// an SVG element's presentation attributes, the `width` and `height` of
 /// an outer `<svg>` and of HTML elements that map them to their size, and
-/// the presentational attributes of tables.
+/// the presentational attributes of tables and frames.
 fn presentation_hints(dom: &Dom, node: NodeId) -> Vec<Declaration> {
     let svg = dom.namespace(node) == Some(Namespace::Svg);
     let name = dom.local_name(node).unwrap_or("");
@@ -67,6 +67,7 @@ fn presentation_hints(dom: &Dom, node: NodeId) -> Vec<Declaration> {
         table_hints(dom, node, name)
             .iter()
             .chain(&direction_hint(dom, node, name))
+            .chain(&frame_border_hint(dom, node, name))
             .flat_map(|hint| parse_declaration_list(hint))
             .filter(|declaration| !declaration.important)
             .collect()
@@ -99,6 +100,23 @@ fn presentation_hints(dom: &Dom, node: NodeId) -> Vec<Declaration> {
         }
     }
     hints
+}
+
+/// The border an `<iframe>`'s `frameborder` attribute takes away, as in
+/// Chromium: a value that is not a nonzero integer leaves the frame no
+/// border. VS Code's webviews nest their page in a frame so marked.
+fn frame_border_hint(dom: &Dom, node: NodeId, name: &str) -> Option<String> {
+    if name != "iframe" {
+        return None;
+    }
+    let value = dom
+        .get_attribute(node, "frameborder")?
+        .trim_matches(|c: char| c.is_ascii_whitespace());
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let nonzero = !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && digits.bytes().any(|byte| byte != b'0');
+    (!nonzero).then(|| "border-width: 0px".to_owned())
 }
 
 /// The direction HTML's `dir` attribute gives an element, which also
