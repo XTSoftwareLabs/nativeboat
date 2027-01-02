@@ -410,8 +410,9 @@ fn web_apis() {
         "custom-elements",
         "shadow-dom",
         "indexeddb",
+        "media-devices",
     ];
-    let unsupported = ["webgl", "web-audio", "media-devices"];
+    let unsupported = ["webgl", "web-audio"];
     for api in supported {
         assert_eq!(support(web(api)), Supported, "{api}");
     }
