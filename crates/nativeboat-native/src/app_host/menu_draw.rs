@@ -879,7 +879,7 @@ pub(super) fn replace_bar(slot: usize, bar: Option<Popup>) -> Option<Popup> {
     (old != 0).then(|| *unsafe { alloc::boxed::Box::from_raw(old as *mut Popup) })
 }
 
-fn bar(slot: usize) -> Option<&'static Popup> {
+pub(super) fn bar(slot: usize) -> Option<&'static Popup> {
     let raw = BARS.get(slot)?.load(Ordering::Acquire);
     // SAFETY: a bar stays in the table until replaced, on this thread,
     // never while Windows draws it.
