@@ -993,6 +993,61 @@ fn closures_take_the_values_of_parameters_no_code_assigns() {
 }
 
 #[test]
+fn case_names_only_their_case_reads_stay_rust_locals() {
+    let module = compile_dynamic(
+        r#"
+        function kind(v) {
+            switch (v) {
+                case 1: const one = "one"; return one;
+                case 2: { const two = "two"; return two; }
+                default: const other = String(v); return other;
+            }
+        }
+        export default kind;
+        "#,
+        Path::new("cases.ts"),
+    )
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert!(
+        !module.rust_source().contains("= binding::new("),
+        "{}",
+        module.rust_source()
+    );
+    // Names another case or a case's test reads keep their dead zones.
+    let output = result(
+        r#"
+        const log = [];
+        function cross(v) {
+            switch (v) {
+                case 0: let a = "a";
+                case 1: try { return a; } catch (e) { return e.message; }
+            }
+        }
+        function tested(v) {
+            switch (v) {
+                case b: return "matched";
+                case 9: const b = 3;
+            }
+        }
+        function local(v) {
+            switch (v) {
+                case 1: const x = v * 2; return x;
+                default: return "none";
+            }
+        }
+        log.push(cross(0), cross(1));
+        try { tested(1); } catch (e) { log.push(e.message); }
+        log.push(local(1), local(2));
+        export const result = log.join(" ");
+        "#,
+    );
+    assert_eq!(
+        output,
+        "a Cannot access 'a' before initialization Cannot access 'b' before initialization 2 none"
+    );
+}
+
+#[test]
 fn exports_are_live_bindings() {
     let output = execute(
         r#"
