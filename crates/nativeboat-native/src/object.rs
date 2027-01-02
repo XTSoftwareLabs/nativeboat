@@ -241,6 +241,9 @@ struct Shared {
     /// as the root shape alone leads to a shape for each first key objects
     /// used as maps have: a sorted list moved half its entries for each.
     transitions: RefCell<alloc::collections::BTreeMap<(u64, u32), Weak<Shape>>>,
+    /// The shape last followed from this one, tried before the tree:
+    /// objects made alike add the same keys, so most shapes lead on to one.
+    last: RefCell<Weak<Shape>>,
     /// How many transitions were left when dead ones were last dropped.
     pruned: core::cell::Cell<usize>,
     /// How many transitions were made, which orders the next.
@@ -310,6 +313,7 @@ impl Shape {
             index: None,
             shared: shared.then(|| Shared {
                 transitions: RefCell::new(alloc::collections::BTreeMap::new()),
+                last: RefCell::new(Weak::new()),
                 pruned: core::cell::Cell::new(0),
                 made: core::cell::Cell::new(0),
                 parent: None,
@@ -413,15 +417,31 @@ impl Shape {
             .shared
             .as_ref()
             .expect("only shared shapes are followed");
+        if let Some(next) = shared.last.borrow().upgrade()
+            && next.ends_with(&entry)
+        {
+            return next;
+        }
+        let next = self.follow_tree(shared, entry);
+        *shared.last.borrow_mut() = Rc::downgrade(&next);
+        next
+    }
+
+    /// Whether a shape's last key is `entry`.
+    fn ends_with(&self, entry: &ShapeKey) -> bool {
+        self.keys.last().is_some_and(|last| {
+            last.fingerprint == entry.fingerprint
+                && last.key == entry.key
+                && last.enumerable == entry.enumerable
+                && last.configurable == entry.configurable
+                && last.writable == entry.writable
+        })
+    }
+
+    /// The shared shape that follows this one with `entry` last, from the
+    /// transitions or new.
+    fn follow_tree(self: &Rc<Shape>, shared: &Shared, entry: ShapeKey) -> Rc<Shape> {
         let fingerprint = entry.fingerprint;
-        let same = |next: &Shape| {
-            next.keys.last().is_some_and(|last| {
-                last.key == entry.key
-                    && last.enumerable == entry.enumerable
-                    && last.configurable == entry.configurable
-                    && last.writable == entry.writable
-            })
-        };
         let mut transitions = shared.transitions.borrow_mut();
         // A dead transition with the same fingerprint is reused: objects
         // made and dropped one at a time, as JSON.stringify's holders are,
@@ -429,7 +449,7 @@ impl Shape {
         let mut dead = None;
         for (order, next) in transitions.range((fingerprint, 0)..=(fingerprint, u32::MAX)) {
             match next.upgrade() {
-                Some(next) if same(&next) => return next,
+                Some(next) if next.ends_with(&entry) => return next,
                 Some(_) => {}
                 None => dead = dead.or(Some(order.1)),
             }
@@ -437,6 +457,7 @@ impl Shape {
         let mut next = Shape {
             shared: Some(Shared {
                 transitions: RefCell::new(alloc::collections::BTreeMap::new()),
+                last: RefCell::new(Weak::new()),
                 pruned: core::cell::Cell::new(0),
                 made: core::cell::Cell::new(0),
                 parent: Some(self.clone()),
