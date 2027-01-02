@@ -993,6 +993,73 @@ fn closures_take_the_values_of_parameters_no_code_assigns() {
 }
 
 #[test]
+fn closures_made_after_a_constant_take_its_value() {
+    let module = compile_dynamic(
+        r#"
+        function total(items) {
+            const rate = items.length;
+            let label = "n";
+            for (const item of items) items.forEach(() => item + rate + label);
+            return () => rate;
+        }
+        export default total;
+        "#,
+        Path::new("constants.ts"),
+    )
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert!(
+        !module.rust_source().contains("= binding::new("),
+        "{}",
+        module.rust_source()
+    );
+    // Closures that may run first, names assigned later, and `for` heads
+    // keep cells, and their dead zones.
+    let output = result(
+        r#"
+        const log = [];
+        function early() {
+            const read = () => value;
+            try { read(); } catch (e) { log.push(e.message); }
+            const value = 1;
+            return read();
+        }
+        function hoisted() {
+            try { inner(); } catch (e) { log.push(e.message); }
+            const kept = 2;
+            function inner() { return kept; }
+            return inner();
+        }
+        function iterable() {
+            try { for (const item of [() => item]) log.push(item()); } catch (e) { log.push(e.message); }
+        }
+        function assigned() {
+            let count = 0;
+            const bump = () => ++count;
+            bump(); bump();
+            return count;
+        }
+        function counted() {
+            const fns = [];
+            for (let i = 0; i < 2; i++) fns.push(() => i);
+            for (const x of ["a", "b"]) fns.push(() => x);
+            const tail = "t";
+            fns.push(() => tail);
+            { const inner = "i"; fns.push(() => inner); }
+            return fns.map((f) => f()).join("");
+        }
+        log.push(early(), hoisted(), assigned(), counted());
+        iterable();
+        export const result = log.join(" ");
+        "#,
+    );
+    assert_eq!(
+        output,
+        "Cannot access 'value' before initialization Cannot access 'kept' before initialization \
+         1 2 2 01abti Cannot access 'item' before initialization"
+    );
+}
+
+#[test]
 fn exports_are_live_bindings() {
     let output = execute(
         r#"

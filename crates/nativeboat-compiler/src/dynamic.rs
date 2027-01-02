@@ -14,6 +14,7 @@ use crate::Diagnostic;
 use oxc::ast::ast::*;
 use oxc::ast_visit::{Visit, walk};
 use oxc::semantic::{ScopeFlags, ScopeId, Scoping, SymbolId};
+use oxc::span::GetSpan;
 use oxc::syntax::operator::BinaryOperator;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -335,9 +336,10 @@ pub(crate) struct Analysis {
     /// For each function scope, the captured bindings declared outside it
     /// that it or its nested functions use. Its closure clones these cells.
     pub free: HashMap<ScopeId, BTreeSet<SymbolId>>,
-    /// Captured parameters that no code assigns, in parameter lists without
-    /// defaults or patterns: bound before their function makes any
-    /// closure, so closures take their values rather than cells.
+    /// Captured bindings that no code assigns and that are bound before any
+    /// closure capturing them is made, so closures take their values rather
+    /// than cells: parameters in lists without defaults or patterns, and
+    /// `let` and `const` names every capturing closure is made after.
     pub by_value: HashSet<SymbolId>,
     /// For each function scope, the non-arrow functions whose `this` (and
     /// with it `super` and `new.target`) it reaches through arrow functions.
@@ -375,6 +377,18 @@ struct Collector<'s> {
     /// Bindings given cells for their temporal dead zones or evaluation
     /// order rather than for closures.
     forced: HashSet<SymbolId>,
+    /// `let` and `const` names by the source position after which they are
+    /// bound: their declarator's end, or a loop head's iterable's.
+    bound_after: HashMap<SymbolId, u32>,
+    /// `let` and `const` names of `for` statement heads, whose iterations
+    /// copy them in cells.
+    loop_heads: HashSet<SymbolId>,
+    /// Where each function's closure is made, by its scope: where it is
+    /// written, or for a function declaration where its block starts.
+    made_at: HashMap<ScopeId, u32>,
+    /// The starts of the blocks function declarations are made at the start
+    /// of, innermost last.
+    blocks: Vec<u32>,
     /// Calls of a binding: what each argument is, when a function or a
     /// binding.
     calls: Vec<(SymbolId, Vec<Option<Passed>>)>,
@@ -400,23 +414,55 @@ impl Analysis {
             function_bindings: HashMap::new(),
             parameters: HashMap::new(),
             forced: HashSet::new(),
+            bound_after: HashMap::new(),
+            loop_heads: HashSet::new(),
+            made_at: HashMap::new(),
+            blocks: vec![program.span.start],
             calls: Vec::new(),
         };
         collector.visit_program(program);
         collector.passed_texts();
         let mut analysis = collector.analysis;
-        analysis.by_value = collector
+        let mut capturers: HashMap<SymbolId, Vec<ScopeId>> = HashMap::new();
+        for (scope, symbols) in &analysis.free {
+            for symbol in symbols {
+                capturers.entry(*symbol).or_default().push(*scope);
+            }
+        }
+        let unassigned = |symbol: &SymbolId| {
+            analysis.captured.contains(symbol)
+                && !collector.forced.contains(symbol)
+                && scoping
+                    .get_resolved_references(*symbol)
+                    .all(|reference| !reference.is_write())
+        };
+        // A `let` or `const` name every capturing closure is made after is
+        // bound by then: no closure sees its temporal dead zone.
+        let made_after = |symbol: &SymbolId, bound: u32| {
+            !collector.loop_heads.contains(symbol)
+                && capturers.get(symbol).is_some_and(|scopes| {
+                    scopes.iter().all(|scope| {
+                        collector
+                            .made_at
+                            .get(scope)
+                            .is_some_and(|made| *made >= bound)
+                    })
+                })
+        };
+        let by_value: HashSet<SymbolId> = collector
             .parameters
             .keys()
             .copied()
-            .filter(|symbol| {
-                analysis.captured.contains(symbol)
-                    && !collector.forced.contains(symbol)
-                    && scoping
-                        .get_resolved_references(*symbol)
-                        .all(|reference| !reference.is_write())
-            })
+            .filter(|symbol| unassigned(symbol))
+            .chain(
+                collector
+                    .bound_after
+                    .iter()
+                    .filter(|(symbol, bound)| unassigned(symbol) && made_after(symbol, **bound))
+                    .map(|(symbol, _)| *symbol),
+            )
             .collect();
+        analysis.by_value = by_value;
         analysis.stringified.extend(
             collector
                 .stringified_bindings
@@ -633,7 +679,46 @@ impl<'a> Visit<'a> for Collector<'_> {
 
     fn visit_switch_statement(&mut self, statement: &SwitchStatement<'a>) {
         self.lexical_cells(statement.scope_id());
+        self.blocks.push(statement.span.start);
         walk::walk_switch_statement(self, statement);
+        self.blocks.pop();
+    }
+
+    fn visit_block_statement(&mut self, block: &BlockStatement<'a>) {
+        self.blocks.push(block.span.start);
+        walk::walk_block_statement(self, block);
+        self.blocks.pop();
+    }
+
+    fn visit_function_body(&mut self, body: &FunctionBody<'a>) {
+        self.blocks.push(body.span.start);
+        walk::walk_function_body(self, body);
+        self.blocks.pop();
+    }
+
+    fn visit_for_statement(&mut self, statement: &ForStatement<'a>) {
+        if let Some(ForStatementInit::VariableDeclaration(declaration)) = &statement.init {
+            for declarator in &declaration.declarations {
+                self.loop_heads.extend(
+                    declarator
+                        .id
+                        .get_binding_identifiers()
+                        .iter()
+                        .map(|binding| binding.symbol_id()),
+                );
+            }
+        }
+        walk::walk_for_statement(self, statement);
+    }
+
+    fn visit_for_in_statement(&mut self, statement: &ForInStatement<'a>) {
+        self.bound_after_head(&statement.left, statement.right.span().end);
+        walk::walk_for_in_statement(self, statement);
+    }
+
+    fn visit_for_of_statement(&mut self, statement: &ForOfStatement<'a>) {
+        self.bound_after_head(&statement.left, statement.right.span().end);
+        walk::walk_for_of_statement(self, statement);
     }
 
     fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
@@ -658,6 +743,13 @@ impl<'a> Visit<'a> for Collector<'_> {
                 .insert(function.scope_id(), id.symbol_id());
         }
         self.note_parameters(function.span.start, &function.params);
+        // Declarations are made as their block starts.
+        let made = if function.r#type == FunctionType::FunctionDeclaration {
+            *self.blocks.last().expect("the program is a block")
+        } else {
+            function.span.start
+        };
+        self.made_at.insert(function.scope_id(), made);
         self.enter(function.scope_id(), false);
         walk::walk_function(self, function, flags);
         self.functions.pop();
@@ -665,6 +757,7 @@ impl<'a> Visit<'a> for Collector<'_> {
 
     fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
         self.note_parameters(arrow.span.start, &arrow.params);
+        self.made_at.insert(arrow.scope_id(), arrow.span.start);
         self.enter(arrow.scope_id(), true);
         walk::walk_arrow_function_expression(self, arrow);
         self.functions.pop();
@@ -696,6 +789,24 @@ impl<'a> Visit<'a> for Collector<'_> {
                     .insert(*owner);
             }
         }
+    }
+
+    fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
+        if matches!(
+            declaration.kind,
+            VariableDeclarationKind::Let | VariableDeclarationKind::Const
+        ) {
+            for declarator in &declaration.declarations {
+                if let BindingPattern::BindingIdentifier(id) = &declarator.id {
+                    // A loop head's name is bound after its iterable, noted
+                    // before.
+                    self.bound_after
+                        .entry(id.symbol_id())
+                        .or_insert(declarator.span.end);
+                }
+            }
+        }
+        walk::walk_variable_declaration(self, declaration);
     }
 
     fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
@@ -811,6 +922,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_class(&mut self, class: &Class<'a>) {
+        // Field initializers run as functions made with their class.
+        self.made_at.insert(class.scope_id(), class.span.start);
         self.classes.push(class.scope_id());
         walk::walk_class(self, class);
         self.classes.pop();
@@ -829,9 +942,12 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_static_block(&mut self, block: &StaticBlock<'a>) {
+        self.made_at.insert(block.scope_id(), block.span.start);
+        self.blocks.push(block.span.start);
         self.enter(block.scope_id(), false);
         walk::walk_static_block(self, block);
         self.functions.pop();
+        self.blocks.pop();
     }
 }
 
@@ -865,6 +981,21 @@ fn reads_own_names(scoping: &Scoping, pattern: &BindingPattern<'_>) -> bool {
 }
 
 impl Collector<'_> {
+    /// Notes when a `for`-`in` or `for`-`of` head's `let` or `const` name is
+    /// bound: after its iterable, which closures in it would see it before.
+    fn bound_after_head(&mut self, left: &ForStatementLeft<'_>, end: u32) {
+        if let ForStatementLeft::VariableDeclaration(declaration) = left
+            && matches!(
+                declaration.kind,
+                VariableDeclarationKind::Let | VariableDeclarationKind::Const
+            )
+            && let Some(declarator) = declaration.declarations.first()
+            && let BindingPattern::BindingIdentifier(id) = &declarator.id
+        {
+            self.bound_after.insert(id.symbol_id(), end);
+        }
+    }
+
     /// Gives every name a pattern binds a cell.
     fn capture_names(&mut self, pattern: &BindingPattern<'_>) {
         let names: Vec<SymbolId> = pattern
