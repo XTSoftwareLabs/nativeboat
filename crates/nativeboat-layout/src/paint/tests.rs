@@ -4232,6 +4232,35 @@ fn frame_covers_are_what_paints_after_the_frame_over_it() {
     assert_eq!(covers, [Rect::new(30.0, 20.0, 30.0, 20.0)]);
 }
 
+/// What shows behind a frame is what paints under it, though its element
+/// lies elsewhere in the document, as VS Code's webview overlays do over
+/// its editors; a translucent fill or one beside it does not count.
+#[test]
+fn frame_backdrops_are_what_paints_under_the_frame() {
+    let page = render(
+        "<div id=editor></div><div id=beside></div><div id=haze></div><div id=overlay><iframe id=frame></iframe></div>",
+        "body{margin:0;background:rgb(25,26,27)} #editor{position:absolute;left:0;top:0;width:200px;height:100px;background:rgb(18,19,20)} #beside{position:absolute;left:150px;top:0;width:50px;height:100px;background:red} #haze{position:absolute;inset:0;background:rgba(255,0,0,0.5)} #overlay{position:fixed;left:0;top:0} iframe{display:block;width:100px;height:100px;border:0}",
+    );
+    let frame = page.id("frame");
+    assert_eq!(
+        page.scene
+            .frame_backdrop(frame, Rect::new(0.0, 0.0, 100.0, 100.0)),
+        Some(Color::rgb(18, 19, 20))
+    );
+    // Past the editor the page's own background shows.
+    assert_eq!(
+        page.scene
+            .frame_backdrop(frame, Rect::new(300.0, 0.0, 100.0, 100.0)),
+        Some(Color::rgb(25, 26, 27))
+    );
+    // A frame the page does not paint has none.
+    assert_eq!(
+        page.scene
+            .frame_backdrop(page.id("editor"), Rect::new(0.0, 0.0, 100.0, 100.0)),
+        None
+    );
+}
+
 /// A document without a background paints only its boxes, which alone a
 /// frame shows; the boxes on one row that touch are one; one with a
 /// background paints all of it.

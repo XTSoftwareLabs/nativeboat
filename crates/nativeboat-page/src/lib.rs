@@ -930,10 +930,19 @@ impl DocumentPage {
         }
     }
 
-    /// What shows behind the `<iframe>` element `node`: the background of
-    /// the element or of the nearest ancestor that paints one, else what
-    /// this page paints over.
+    /// What shows behind the `<iframe>` element `node`: the opaque fill the
+    /// page paints under the middle of its box, else the background of the
+    /// element or of the nearest ancestor that paints one, else what this
+    /// page paints over.
     pub fn frame_backdrop(&self, node: NodeId) -> nativeboat_css::Color {
+        if let Some((x, y, width, height)) = self.frame_rect(node)
+            && let Some(rendered) = self.rendered()
+            && let Some(color) = rendered
+                .scene
+                .frame_backdrop(node, nativeboat_ir::Rect::new(x, y, width, height))
+        {
+            return color;
+        }
         let base = self.base.get().unwrap_or(nativeboat_css::Color::WHITE);
         let (Some((_, styles)), Some(document)) =
             (self.presented(), self.document.borrow().clone())
