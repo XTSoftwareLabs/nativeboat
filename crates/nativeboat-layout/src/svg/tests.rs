@@ -571,6 +571,14 @@ fn text_lengths_fit_and_anchor_text() {
     let (_, items) = image(badge, None).unwrap();
     assert_eq!(texts(&items)[0].1.x, 50.0);
     assert!(items.contains(&DisplayItem::PushTransform([0.1, 0.0, 0.0, 0.1, 0.0, 0.0])));
+    // Text in an image is smoothed in grayscale, as Chromium draws it.
+    assert!(items.iter().all(|item| !matches!(
+        item,
+        DisplayItem::Text {
+            grayscale: false,
+            ..
+        }
+    )));
 }
 
 /// The gradients a shape's fill names: their areas, rounded angles and
