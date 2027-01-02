@@ -8,6 +8,8 @@
 
 use crate::prelude::*;
 
+use alloc::boxed::Box;
+
 use crate::{ArrayData, ErrorKind, Key, Kind, Object, Realm, Thrown, Value, ops};
 
 pub(crate) fn install(realm: &mut Realm) {
