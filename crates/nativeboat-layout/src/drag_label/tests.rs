@@ -49,11 +49,7 @@ fn links_show_their_text_over_their_url_on_a_gray_rounded_box() {
             // The URL's baseline sits 2 above its descent from the bottom.
             (Rect::new(4.0, 13.0, 100.0, 10.0), url.to_owned(), 400),
             // The text's is 11 below the top border.
-            (
-                Rect::new(4.0, 4.75, 22.0, 11.0),
-                "Docs".to_owned(),
-                700
-            ),
+            (Rect::new(4.0, 4.75, 22.0, 11.0), "Docs".to_owned(), 700),
         ]
     );
 
