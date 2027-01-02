@@ -100,6 +100,13 @@ function run() {
     const usage = process.cpuUsage();
     console.log(`cpu user ${(usage.user / 1000).toFixed(0)} ms, system ${(usage.system / 1000).toFixed(0)} ms`);
   }
+  // The peak resident set (maxRSS is in kilobytes) and what stays resident
+  // at the end.
+  if (typeof process.resourceUsage === 'function' && typeof process.memoryUsage === 'function') {
+    const peak = process.resourceUsage().maxRSS / 1024;
+    const now = process.memoryUsage().rss / 1024 / 1024;
+    console.log(`memory peak ${peak.toFixed(0)} MB, at the end ${now.toFixed(0)} MB`);
+  }
 }
 
 let electron = null;
