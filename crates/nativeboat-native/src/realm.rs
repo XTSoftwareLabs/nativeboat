@@ -448,7 +448,7 @@ impl Drop for Realm {
         // Only the thread that runs the pages registers service workers: a
         // worker's realm on a thread of its own has none.
         #[cfg(feature = "dom")]
-        if crate::gc::on_collecting_thread() {
+        if crate::gc::on_main_thread() {
             crate::service_worker::forget(self as *const Realm as usize);
         }
         crate::realm_ports::forget(self);
