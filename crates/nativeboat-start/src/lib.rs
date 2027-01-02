@@ -39,6 +39,8 @@ unsafe extern "system" {
     ) -> i32;
     #[cfg(not(any(test, feature = "std-host")))]
     fn ExitProcess(code: u32) -> !;
+    #[cfg(not(any(test, feature = "std-host")))]
+    fn GetEnvironmentVariableW(name: *const u16, value: *mut u16, size: u32) -> u32;
 }
 
 const HEAP_ZERO_MEMORY: u32 = 0x8;
@@ -70,11 +72,27 @@ const CLASS_OF_UNITS: [u8; SMALL / 16 + 1] = {
 /// Size classes are carved from slabs of this size.
 const SLAB: usize = 64 * 1024;
 
-/// Free blocks of each size class and the rest of the current slab.
+/// Free blocks of each size class and the rest of the current slab, with
+/// how many blocks of each class and how many slabs were ever carved, which
+/// only the slow paths count.
 struct Pools {
     free: [*mut u8; CLASSES.len()],
     next: *mut u8,
     end: *mut u8,
+    carved: [usize; CLASSES.len()],
+    slabs: usize,
+}
+
+impl Pools {
+    const fn new() -> Pools {
+        Pools {
+            free: [core::ptr::null_mut(); CLASSES.len()],
+            next: core::ptr::null_mut(),
+            end: core::ptr::null_mut(),
+            carved: [0; CLASSES.len()],
+            slabs: 0,
+        }
+    }
 }
 
 /// The pools of every thread but the owner of [`OWNED`], behind a lock.
@@ -88,11 +106,7 @@ unsafe impl Sync for Locked {}
 
 static POOLS: Locked = Locked {
     busy: core::sync::atomic::AtomicBool::new(false),
-    pools: core::cell::UnsafeCell::new(Pools {
-        free: [core::ptr::null_mut(); CLASSES.len()],
-        next: core::ptr::null_mut(),
-        end: core::ptr::null_mut(),
-    }),
+    pools: core::cell::UnsafeCell::new(Pools::new()),
 };
 
 impl Locked {
@@ -121,11 +135,7 @@ struct Owned(core::cell::UnsafeCell<Pools>);
 // SAFETY: only the owning thread uses these pools.
 unsafe impl Sync for Owned {}
 
-static OWNED: Owned = Owned(core::cell::UnsafeCell::new(Pools {
-    free: [core::ptr::null_mut(); CLASSES.len()],
-    next: core::ptr::null_mut(),
-    end: core::ptr::null_mut(),
-}));
+static OWNED: Owned = Owned(core::cell::UnsafeCell::new(Pools::new()));
 
 /// The identifier of the thread that owns [`OWNED`], 0 until one does.
 static OWNER: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
@@ -206,7 +216,9 @@ fn small_block(class: usize) -> *mut u8 {
             pools.next = slab;
             // SAFETY: the slab is `SLAB` bytes long.
             pools.end = unsafe { slab.add(SLAB) };
+            pools.slabs += 1;
         }
+        pools.carved[class] += 1;
         let block = pools.next;
         // SAFETY: the slab has room for the block.
         pools.next = unsafe { block.add(size) };
@@ -226,6 +238,107 @@ unsafe fn free_small(block: *mut u8, class: usize) {
         unsafe { (block as *mut *mut u8).write(pools.free[class]) };
         pools.free[class] = block;
     });
+}
+
+/// The bytes of blocks larger than the size classes now allocated, and the
+/// most there ever were.
+static LARGE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static LARGE_PEAK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// How many large blocks are allocated by the power of two their size is
+/// at least: 1 KB to 2 KB first, 512 MB and more last.
+static LARGE_BLOCKS: [core::sync::atomic::AtomicUsize; LARGE_BUCKETS] =
+    [const { core::sync::atomic::AtomicUsize::new(0) }; LARGE_BUCKETS];
+const LARGE_BUCKETS: usize = 20;
+
+/// The bucket of [`LARGE_BLOCKS`] a block of `size` bytes counts in.
+fn large_bucket(size: usize) -> usize {
+    let power = (usize::BITS - 1).saturating_sub(size.max(1).leading_zeros()) as usize;
+    power.saturating_sub(10).min(LARGE_BUCKETS - 1)
+}
+
+/// Counts a large block of `size` bytes allocated, or, with `freed`, freed;
+/// only blocks the process heap issued are counted.
+fn large(size: usize, freed: bool) {
+    use core::sync::atomic::Ordering;
+    let bucket = &LARGE_BLOCKS[large_bucket(size)];
+    if freed {
+        LARGE.fetch_sub(size, Ordering::Relaxed);
+        bucket.fetch_sub(1, Ordering::Relaxed);
+    } else {
+        let now = LARGE.fetch_add(size, Ordering::Relaxed) + size;
+        LARGE_PEAK.fetch_max(now, Ordering::Relaxed);
+        bucket.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Writes what the allocator holds: for each size class the blocks ever
+/// carved, those now free and so those in use, the slabs they came from,
+/// and the bytes of larger blocks, now and at most. The pools of the thread
+/// that allocated first are counted only when it writes the report.
+pub fn heap_report(out: &mut impl core::fmt::Write) -> core::fmt::Result {
+    use core::sync::atomic::Ordering;
+    let mut carved = [0usize; CLASSES.len()];
+    let mut free = [0usize; CLASSES.len()];
+    let mut slabs = 0;
+    let mut tally = |pools: &Pools| {
+        slabs += pools.slabs;
+        for (class, &head) in pools.free.iter().enumerate() {
+            carved[class] += pools.carved[class];
+            let mut block = head;
+            while !block.is_null() {
+                free[class] += 1;
+                // SAFETY: a free block holds the next free block of its class.
+                block = unsafe { (block as *mut *mut u8).read() };
+            }
+        }
+    };
+    let owned = OWNER.load(Ordering::Relaxed) == thread_id();
+    if owned {
+        // SAFETY: this thread owns the pools and allocates nothing while
+        // counting them.
+        tally(unsafe { &*OWNED.0.get() });
+    }
+    POOLS.with(|pools| tally(pools));
+    // Whole kilobytes: formatting floating-point numbers would add its code
+    // to every executable.
+    let kilobytes = |bytes: usize| bytes / 1024;
+    writeln!(
+        out,
+        "nativeboat: heap: {} slabs ({} KB){}; large blocks {} KB, at most {} KB",
+        slabs,
+        kilobytes(slabs * SLAB),
+        if owned {
+            ""
+        } else {
+            ", without the first thread's pools"
+        },
+        kilobytes(LARGE.load(Ordering::Relaxed)),
+        kilobytes(LARGE_PEAK.load(Ordering::Relaxed)),
+    )?;
+    for (bucket, count) in LARGE_BLOCKS.iter().enumerate() {
+        let count = count.load(Ordering::Relaxed);
+        if count != 0 {
+            writeln!(
+                out,
+                "nativeboat: heap: large blocks from {} KB: {count}",
+                1usize << bucket
+            )?;
+        }
+    }
+    for ((&size, &carved), &free) in CLASSES.iter().zip(&carved).zip(&free) {
+        if carved == 0 {
+            continue;
+        }
+        let used = carved.saturating_sub(free);
+        writeln!(
+            out,
+            "nativeboat: heap: {size:>4} B: {carved} carved ({} KB), {free} free, {used} in use ({} KB)",
+            kilobytes(carved * size),
+            kilobytes(used * size),
+        )?;
+    }
+    Ok(())
 }
 
 /// The global allocator. Small blocks come from size classes carved from
@@ -260,14 +373,19 @@ impl Heap {
 unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if let Some(class) = class(layout) {
-            small_block(class)
-        } else if layout.align() <= HEAP_ALIGNMENT {
+            return small_block(class);
+        }
+        let block = if layout.align() <= HEAP_ALIGNMENT {
             // SAFETY: as above.
             unsafe { HeapAlloc(GetProcessHeap(), 0, layout.size()) }
         } else {
             // SAFETY: as above.
             unsafe { self.aligned(layout, 0) }
+        };
+        if !block.is_null() {
+            large(layout.size(), false);
         }
+        block
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
@@ -277,14 +395,19 @@ unsafe impl GlobalAlloc for Heap {
                 // SAFETY: the block holds at least `layout.size()` bytes.
                 unsafe { memset(block, 0, layout.size()) };
             }
-            block
-        } else if layout.align() <= HEAP_ALIGNMENT {
+            return block;
+        }
+        let block = if layout.align() <= HEAP_ALIGNMENT {
             // SAFETY: as above.
             unsafe { HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, layout.size()) }
         } else {
             // SAFETY: as above.
             unsafe { self.aligned(layout, HEAP_ZERO_MEMORY) }
+        };
+        if !block.is_null() {
+            large(layout.size(), false);
         }
+        block
     }
 
     unsafe fn dealloc(&self, memory: *mut u8, layout: Layout) {
@@ -293,6 +416,7 @@ unsafe impl GlobalAlloc for Heap {
             unsafe { free_small(memory, class) };
             return;
         }
+        large(layout.size(), true);
         let block = if layout.align() <= HEAP_ALIGNMENT {
             memory
         } else {
@@ -313,7 +437,12 @@ unsafe impl GlobalAlloc for Heap {
         }
         if old.is_none() && new.is_none() && layout.align() <= HEAP_ALIGNMENT {
             // SAFETY: `memory` was issued by the process heap.
-            return unsafe { HeapReAlloc(GetProcessHeap(), 0, memory, size) };
+            let moved = unsafe { HeapReAlloc(GetProcessHeap(), 0, memory, size) };
+            if !moved.is_null() {
+                large(layout.size(), true);
+                large(size, false);
+            }
+            return moved;
         }
         // SAFETY: as above.
         let fresh = unsafe { self.alloc(grown) };
@@ -393,12 +522,31 @@ unsafe extern "Rust" {
     fn nativeboat_main() -> i32;
 }
 
+/// The variable that asks for [`heap_report`] when the application ends, as
+/// a terminated wide string.
+#[cfg(not(any(test, feature = "std-host")))]
+const TRACE_HEAP: [u16; 22] = {
+    let text = b"NATIVEBOAT_TRACE_HEAP\0";
+    let mut name = [0; 22];
+    let mut index = 0;
+    while index < text.len() {
+        name[index] = text[index] as u16;
+        index += 1;
+    }
+    name
+};
+
 /// The executable's entry point (`/ENTRY:nativeboat_start`).
 #[cfg(not(any(test, feature = "std-host")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nativeboat_start() -> ! {
     // SAFETY: every executable nativeboat builds defines `nativeboat_main`.
     let code = unsafe { nativeboat_main() };
+    // SAFETY: the name is a terminated wide string; a null buffer of no
+    // size only asks whether the variable is set.
+    if unsafe { GetEnvironmentVariableW(TRACE_HEAP.as_ptr(), core::ptr::null_mut(), 0) } != 0 {
+        let _ = heap_report(&mut Writer::stderr());
+    }
     // SAFETY: ExitProcess has no preconditions.
     unsafe { ExitProcess(code as u32) }
 }
