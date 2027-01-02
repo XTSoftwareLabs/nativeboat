@@ -201,3 +201,45 @@ fn small_blocks_come_from_size_classes_and_are_reused() {
         thread.join().unwrap();
     }
 }
+
+#[test]
+fn the_heap_report_counts_blocks_of_each_class_and_large_blocks() {
+    let heap = Heap;
+    let layout = |size| Layout::from_size_align(size, 8).unwrap();
+    // SAFETY: each block is released once with its layout.
+    let report = unsafe {
+        let small = heap.alloc(layout(900));
+        let big = heap.alloc(layout(300_000));
+        let grown = heap.realloc(big, layout(300_000), 600_000);
+        let mut report = String::new();
+        heap_report(&mut report).unwrap();
+        heap.dealloc(grown, layout(600_000));
+        heap.dealloc(small, layout(900));
+        report
+    };
+    assert!(report.starts_with("nativeboat: heap: "), "{report}");
+    // The 900-byte block is one of the 1024-byte class in use.
+    let line = report
+        .lines()
+        .find(|line| line.contains("1024 B:"))
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(line.contains("carved") && line.contains("in use"), "{line}");
+    // The grown block counts once, at its new size.
+    assert!(LARGE_PEAK.load(core::sync::atomic::Ordering::Relaxed) >= 600_000);
+    assert!(report.contains("large blocks from 512 KB: "), "{report}");
+    assert_eq!(large_bucket(1025), 0);
+    assert_eq!(large_bucket(2048), 1);
+    assert_eq!(large_bucket(600_000), 9);
+    assert_eq!(large_bucket(usize::MAX), LARGE_BUCKETS - 1);
+    let mut failing = Failing;
+    assert!(heap_report(&mut failing).is_err());
+}
+
+/// A writer that fails, as a closed standard error does.
+struct Failing;
+
+impl core::fmt::Write for Failing {
+    fn write_str(&mut self, _: &str) -> core::fmt::Result {
+        Err(core::fmt::Error)
+    }
+}
