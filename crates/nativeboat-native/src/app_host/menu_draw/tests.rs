@@ -242,6 +242,205 @@ fn item(label: &str, id: u16) -> NativeMenuItem {
     }
 }
 
+#[link(name = "gdi32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn GetPixel(dc: Hdc, x: i32, y: i32) -> u32;
+    fn SelectClipRgn(dc: Hdc, region: *mut c_void) -> i32;
+}
+
+/// Draws a bar or popup row in a state onto a bitmap; returns the color at the
+/// button's corner and whether a label was drawn over it.
+fn drawn_button(data: usize, state: u32) -> (u32, bool) {
+    let (width, height) = (80, 26);
+    // SAFETY: a test-only memory DC and bitmap, freed below.
+    unsafe {
+        let screen = super::super::GetDC(core::ptr::null_mut());
+        let dc = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let previous = super::super::SelectObject(dc, bitmap);
+        let item = DrawItem {
+            kind: ODT_MENU,
+            control: 0,
+            item: 0,
+            action: 0,
+            state,
+            window: core::ptr::null_mut(),
+            dc,
+            rect: WinRect {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            },
+            data,
+        };
+        assert!(draw(&raw const item as isize));
+        // A popup's row keeps Windows from drawing over it by clipping it
+        // out; its pixels are read without the clip.
+        SelectClipRgn(dc, core::ptr::null_mut());
+        let corner = GetPixel(dc, 1, 1);
+        let inked = (0..width).any(|x| (0..height).any(|y| GetPixel(dc, x, y) != corner));
+        super::super::SelectObject(dc, previous);
+        super::super::DeleteObject(bitmap);
+        DeleteDC(dc);
+        super::super::ReleaseDC(core::ptr::null_mut(), screen);
+        (corner, inked)
+    }
+}
+
+/// Closes a window's bar menus and destroys it when a test ends, as it
+/// passes or fails, so that a failed test leaves no hook or window behind.
+struct Closing(super::super::Window);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        if let Some(slot) = super::super::window_slot(self.0) {
+            bar_closed(slot);
+        }
+        let _ = super::super::destroy_window(self.0);
+    }
+}
+
+#[test]
+fn framed_menu_bars_are_drawn_as_electrons() {
+    let _host_lock = super::super::lock_host_tests();
+    let title = units("menu bar");
+    let window = super::super::create(&super::super::WindowOptions {
+        show: false,
+        ..super::super::WindowOptions::new(&title)
+    })
+    .unwrap();
+    let _closing = Closing(window);
+    let owner = window.raw() as Hwnd;
+    let client = || {
+        let mut rect = WinRect::default();
+        // SAFETY: the window is live and the rectangle writable.
+        unsafe { super::super::GetClientRect(owner, &mut rect) };
+        rect.bottom - rect.top
+    };
+    let without = client();
+    let items = vec![
+        NativeMenuItem {
+            submenu: true,
+            children: vec![item("&Open", 2)],
+            ..item("&File", 0)
+        },
+        NativeMenuItem {
+            enabled: false,
+            ..item("Help", 3)
+        },
+        NativeMenuItem {
+            separator: true,
+            ..item("", 0)
+        },
+        NativeMenuItem {
+            submenu: true,
+            children: vec![item("", 6)],
+            ..item("Edit", 0)
+        },
+    ];
+    super::super::set_window_menu(window, &items).unwrap();
+    let slot = super::super::window_slot(window).unwrap();
+    let drawn = bar(slot).unwrap();
+    let scale = drawn.scale;
+    // The bar takes Electron's 26 pixels of the window, not Windows' 20:
+    // rows below Windows' bar make up the difference. Its buttons are as
+    // wide as their labels with their padding.
+    let mut rect = WinRect::default();
+    // SAFETY: the window is live with its menu bar.
+    unsafe { GetMenuItemRect(owner, GetMenu(owner), 0, &mut rect) };
+    let (width, height) = bar_button(scale, drawn.rows[0].width);
+    let strip = super::super::frame::bar_strip(owner);
+    assert_eq!(
+        (without - client(), rect.right - rect.left),
+        (px(scale, BAR_HEIGHT), width),
+        "scale {scale}, label {}, strip {strip}, button height {}",
+        drawn.rows[0].width,
+        rect.bottom - rect.top
+    );
+    assert!(strip > 0);
+    let area = strip_area(owner).unwrap();
+    assert!(area.bottom - area.top >= strip);
+    let mut outer = WinRect::default();
+    // SAFETY: the window is live.
+    unsafe { super::super::GetWindowRect(owner, &mut outer) };
+    assert_eq!(outer.top + area.top, rect.bottom);
+    // No bar menu is open to move down.
+    assert_eq!(drop_offset(rect.bottom), 0);
+    // Windows measures the buttons, and the rows of their menus.
+    let base = (slot + 1) << BAR_SHIFT;
+    let mut measured = MeasureItem {
+        kind: ODT_MENU,
+        control: 0,
+        item: 0,
+        width: 0,
+        height: 0,
+        data: base + 1,
+    };
+    assert!(measure(&raw mut measured as isize));
+    assert_eq!(
+        (measured.width as i32, measured.height as i32),
+        (width - drawn.bar_extra, height)
+    );
+    assert!(drawn.bar_extra > 0);
+    measured.data = base + 2;
+    assert!(measure(&raw mut measured as isize));
+    assert_eq!(measured.height as i32, row_height(scale, false, true, true));
+    measured.data = base + 9;
+    assert!(!measure(&raw mut measured as isize));
+    // No window has the slot a number names.
+    measured.data = 40 << BAR_SHIFT | 1;
+    assert!(!measure(&raw mut measured as isize));
+    // A button is white, or gray with its menu open, under its label.
+    assert_eq!(drawn_button(base + 1, ODS_NOACCEL), (BACKGROUND, true));
+    assert_eq!(drawn_button(base + 1, ODS_SELECTED), (OPEN, true));
+    // The open button's gray reaches down the rows below the bar.
+    assert_eq!(drawn.open.get(), Some((0, 80)));
+    paint_strip(owner);
+    fill_strip(owner, Some((area.right, area.right + 4)), OPEN);
+    assert_eq!(drawn_button(base + 1, ODS_NOACCEL), (BACKGROUND, true));
+    assert_eq!(drawn.open.get(), None);
+    paint_strip(owner);
+    assert_eq!(drawn_button(base + 3, ODS_SELECTED), (BACKGROUND, true));
+    // A separator's button, and a row, with no label show no text.
+    assert_eq!(drawn_button(base + 4, 0), (BACKGROUND, false));
+    assert_eq!(drawn_button(base + 6, 0), (BACKGROUND, false));
+    // Typing a letter in the bar picks the button with that access key.
+    // SAFETY: the window is live with its menu bar.
+    let menu = unsafe { GetMenu(owner) } as isize;
+    assert_eq!(menu_char(usize::from(b'f'), menu), Some(MNC_EXECUTE << 16));
+    assert_eq!(menu_char(usize::from(b'f'), 1), None);
+    // The bar's menus pass over disabled rows while they are open.
+    // SAFETY: the window is live; these are the messages of its menu loop.
+    unsafe {
+        super::super::window_procedure(owner, 0x0211, 0, 0);
+        assert_eq!(BAR_OPEN.load(Ordering::Acquire), slot + 1);
+        assert_ne!(HOOK.load(Ordering::Relaxed), 0);
+        // Its menus open below the drawn bar, and their submenus where
+        // Windows puts them.
+        assert_eq!(drop_offset(rect.bottom), area.bottom - area.top);
+        assert_eq!(drop_offset(rect.bottom + 40), 0);
+        super::super::window_procedure(owner, 0x0211, 0, 0);
+        menu_select(owner, (super::super::MF_GRAYED as usize) << 16, menu);
+        // A popup's loop leaves the bar's as it is.
+        super::super::window_procedure(owner, 0x0212, 1, 0);
+        assert_eq!(BAR_OPEN.load(Ordering::Acquire), slot + 1);
+        super::super::window_procedure(owner, 0x0212, 0, 0);
+    }
+    assert_eq!(BAR_OPEN.load(Ordering::Acquire), 0);
+    assert_eq!(HOOK.load(Ordering::Relaxed), 0);
+    bar_closed(slot);
+    assert!(replace_bar(BARS.len(), None).is_none());
+    super::super::clear_window_menu(window).unwrap();
+    assert!(bar(slot).is_none());
+    // A window without a drawn bar opens no bar menus.
+    bar_opened(slot);
+    assert_eq!(BAR_OPEN.load(Ordering::Acquire), 0);
+    super::super::set_window_menu(window, &items).unwrap();
+    super::super::destroy_window(window).unwrap();
+    assert!(bar(slot).is_none());
+}
+
 #[test]
 #[ignore = "shows a popup menu briefly; NATIVEBOAT_MENU_SHOT=prefix saves its pixels"]
 fn drawn_popup_menu_shot() {
