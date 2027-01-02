@@ -47,6 +47,10 @@ impl ScrollAlign {
 /// width, height and RGBA pixels of its first frame.
 pub type LoadedMedia = (f64, Option<(u32, u32, Vec<u8>)>);
 
+/// A screen the page may capture: its source id (`screen:0:0`), name and
+/// size in pixels.
+pub type CaptureSource = (String, String, u32, u32);
+
 /// What the web APIs need from the renderer and the platform.
 pub trait Page {
     /// The page URL.
@@ -123,6 +127,26 @@ pub trait Page {
     /// The media at a URL as a media element loads it; `None` when it
     /// cannot be read.
     fn load_media(&self, _url: &str) -> Option<LoadedMedia> {
+        None
+    }
+    /// The screen `getDisplayMedia` captures, as the application's
+    /// display-media request handler picks it: `None` without a handler,
+    /// `Some(None)` when it picks none.
+    fn display_media(&self) -> Option<Option<CaptureSource>> {
+        None
+    }
+    /// Whether the page can record a captured screen.
+    fn can_record(&self) -> bool {
+        false
+    }
+    /// Starts recording a capture source as H.264 in MP4 at a bit rate;
+    /// the recording's handle.
+    fn start_recording(&self, _source: &str, _bits_per_second: f64) -> Option<u32> {
+        None
+    }
+    /// Ends a recording: the bytes of its MP4 file, or `None` when it could
+    /// not be encoded.
+    fn stop_recording(&self, _handle: u32) -> Option<Vec<u8>> {
         None
     }
     /// Takes a video's first frame as the image the page shows under `key`.

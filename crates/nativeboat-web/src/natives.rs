@@ -1049,6 +1049,50 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
         let pixels = JsUint8Array::from_object(pixels)?.to_vec(context)?;
         Ok(JsValue::from(page.add_frame(&key, width, height, &pixels)))
     }),
+    // It captures and records screens as the page asks, calling back at
+    // once: with `[id, name, width, height]`, `null` when the handler
+    // picks no screen, or nothing without a handler.
+    ("displayMedia", |page, args, context| {
+        let value = match page.display_media() {
+            None => JsValue::undefined(),
+            Some(None) => JsValue::null(),
+            Some(Some((id, name, width, height))) => JsArray::from_iter(
+                [
+                    JsValue::from(JsString::from(id.as_str())),
+                    JsValue::from(JsString::from(name.as_str())),
+                    JsValue::from(width),
+                    JsValue::from(height),
+                ],
+                context,
+            )
+            .into(),
+        };
+        if let Some(callback) = args.get_or_undefined(0).as_callable() {
+            callback.call(&JsValue::undefined(), &[value], context)?;
+        }
+        unit()
+    }),
+    ("canRecord", |page, _, _| {
+        Ok(JsValue::from(page.can_record()))
+    }),
+    ("startRecording", |page, args, context| {
+        let source = text(args, 0, context)?;
+        let bits = number(args, 1, context)?;
+        Ok(page
+            .start_recording(&source, bits)
+            .map_or(JsValue::null(), JsValue::from))
+    }),
+    ("stopRecording", |page, args, context| {
+        let handle = number(args, 0, context)? as u32;
+        let value = match page.stop_recording(handle) {
+            Some(bytes) => JsUint8Array::from_iter(bytes, context)?.into(),
+            None => JsValue::null(),
+        };
+        if let Some(callback) = args.get_or_undefined(1).as_callable() {
+            callback.call(&JsValue::undefined(), &[value], context)?;
+        }
+        unit()
+    }),
     // Nor does it show notifications.
     ("imagePixels", |_, _, _| Ok(JsValue::null())),
     ("loadStorage", |page, _, _| {
