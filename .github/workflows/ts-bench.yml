@@ -1,0 +1,141 @@
+name: TypeScript benchmark
+
+# Times the TypeScript compiler and language service (benchmarks/typescript)
+# under Node and built by this checkout's nativeboat release package: the
+# work VS Code's TypeScript server does, in about an hour instead of a VS
+# Code build. The two runs' diagnostics and answers must agree. Start it by
+# hand for a branch, or by changing the benchmark in a pull request.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - benchmarks/typescript/**
+      - .github/workflows/ts-bench.yml
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  toolchain:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust version
+        id: rust
+        shell: pwsh
+        run: |
+          $version = (Get-Content scripts/toolchain-version.txt -Raw).Trim()
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Build the release package
+        shell: pwsh
+        run: |
+          # A package of an earlier run may come back with the build cache.
+          Remove-Item target/release-package -Recurse -Force -ErrorAction SilentlyContinue
+          ./scripts/build-release.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nativeboat-bench-toolchain
+          path: target/release-package/*/nativeboat-*-windows-x64.zip
+          retention-days: 3
+
+  bench:
+    needs: toolchain
+    runs-on: windows-latest
+    timeout-minutes: 240
+    env:
+      ROOT: D:\bench
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: nativeboat-bench-toolchain
+          path: ${{ env.ROOT }}\package
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Dependencies
+        working-directory: benchmarks/typescript
+        run: npm install --omit=dev --no-audit --no-fund
+      - name: Node
+        shell: pwsh
+        working-directory: benchmarks/typescript
+        run: |
+          New-Item -ItemType Directory -Force "$env:ROOT\result" | Out-Null
+          Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name | Set-Content "$env:ROOT\result\processor.txt"
+          node main.js | Tee-Object "$env:ROOT\result\node.txt"
+          if ($LASTEXITCODE -ne 0) { throw "node exited with $LASTEXITCODE" }
+      - name: Build
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem "$env:ROOT\package" -Recurse -Filter *.zip | Select-Object -First 1
+          Expand-Archive $zip.FullName "$env:ROOT\nativeboat"
+          $project = (Resolve-Path benchmarks/typescript).Path
+          # Maps for naming sampled frames and compiled modules.
+          $env:NATIVEBOAT_LINK_MAP = "$env:ROOT\native.map"
+          $env:NATIVEBOAT_MODULE_MAP = "$env:ROOT\result\modules.txt"
+          $started = Get-Date
+          & "$env:ROOT\nativeboat\nativeboat.exe" build $project --out "$env:ROOT\out" 2>&1 | Tee-Object "$env:ROOT\result\build.log"
+          if ($LASTEXITCODE -ne 0) { throw "nativeboat build failed with $LASTEXITCODE" }
+          "build {0:n0} s" -f ((Get-Date) - $started).TotalSeconds | Tee-Object -Append "$env:ROOT\result\build.log"
+      - name: Native
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $env:BENCH_ROOT = (Resolve-Path benchmarks/typescript).Path
+          $executable = Get-ChildItem "$env:ROOT\out" -Filter *.exe | Where-Object { $_.Name -notlike '*-node.exe' } | Select-Object -First 1
+          $run = Start-Process -FilePath $executable.FullName -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput "$env:ROOT\result\native.txt" -RedirectStandardError "$env:ROOT\result\native-errors.txt"
+          Get-Content "$env:ROOT\result\native.txt"
+          Get-Content "$env:ROOT\result\native-errors.txt"
+          if ($run.ExitCode -ne 0) { throw "the native run exited with $($run.ExitCode)" }
+      - name: Compare
+        shell: pwsh
+        run: |
+          # Everything but the timings must be the same.
+          $results = 'node', 'native' | ForEach-Object {
+            ,@(Get-Content "$env:ROOT\result\$_.txt" | Where-Object { $_ -notmatch '^(round |cpu )' })
+          }
+          $differences = Compare-Object $results[0] $results[1]
+          if ($differences) {
+            $differences | Format-Table -AutoSize | Out-String -Width 400
+            throw 'the native run answered differently from Node'
+          }
+          'Node and native answered alike.'
+      - name: Profile
+        # Stack samples of two more native rounds, and the collector's
+        # work in them.
+        continue-on-error: true
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $env:BENCH_ROOT = (Resolve-Path benchmarks/typescript).Path
+          $env:BENCH_ROUNDS = '2'
+          $env:NATIVEBOAT_TRACE_GC = '1'
+          $executable = Get-ChildItem "$env:ROOT\out" -Filter *.exe | Where-Object { $_.Name -notlike '*-node.exe' } | Select-Object -First 1
+          $run = Start-Process -FilePath $executable.FullName -PassThru -NoNewWindow `
+            -RedirectStandardOutput "$env:ROOT\result\profiled.txt" -RedirectStandardError "$env:ROOT\result\profiled-errors.txt"
+          python scripts/sample-stacks.py --pid $run.Id --map "$env:ROOT\native.map" --modules "$env:ROOT\result\modules.txt" `
+            --out "$env:ROOT\result\stacks.txt" --seconds 60
+          $run.WaitForExit()
+          Get-Content "$env:ROOT\result\profiled.txt"
+          Get-Content "$env:ROOT\result\stacks.txt" -TotalCount 120
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-result
+          path: ${{ env.ROOT }}\result
+          if-no-files-found: ignore

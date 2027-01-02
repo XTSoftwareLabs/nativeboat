@@ -1,0 +1,14 @@
+{
+  "name": "nativeboat-typescript-benchmark",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Times the TypeScript compiler and language service, as VS Code's TypeScript server runs them, under Node and built by nativeboat.",
+  "main": "main.js",
+  "dependencies": {
+    "@types/react": "^19.1.0",
+    "typescript": "6.0.3"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0"
+  }
+}
