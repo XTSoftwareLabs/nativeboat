@@ -851,11 +851,12 @@ fn slots_grow_to_the_keys_objects_made_alike_had() {
     assert_eq!(room(&second), block_room::<Stored>(9));
     // One going further grows as a vector does past where they ended, and
     // the next one made like it finds where it went.
-    let longer = [&names[..], &["j"]].concat();
+    let longer = [&names[..], &["j", "k", "l"]].concat();
     let further = made(&longer);
-    assert_eq!(room(&further), block_room::<Stored>(18));
+    let doubled = 2 * block_room::<Stored>(names.len());
+    assert_eq!(room(&further), block_room::<Stored>(doubled));
     let again = made(&longer);
-    assert_eq!(room(&again), block_room::<Stored>(10));
+    assert_eq!(room(&again), block_room::<Stored>(longer.len()));
     // Objects used as maps, whose every key is new, double.
     let map = made(&["m1", "m2", "m3", "m4", "m5"]);
     assert_eq!(room(&map), block_room::<Stored>(8));

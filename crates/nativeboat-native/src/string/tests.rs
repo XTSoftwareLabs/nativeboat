@@ -40,15 +40,15 @@ fn substrings_share_long_buffers_and_compare_by_content() {
     // A long slice views the same buffer; a short one is its own copy.
     let long = text.slice(4, 30);
     assert_eq!(long.to_rust_lossy(), "quick brown fox jumps over");
-    assert_eq!(long.buffer, text.buffer);
+    assert_eq!(long.storage(), text.storage());
     let short = text.slice(4, 9);
     assert_eq!(short.to_rust_lossy(), "quick");
-    assert_ne!(short.buffer, text.buffer);
+    assert_ne!(short.storage(), text.storage());
     // Slicing all of a string is the string; slices of slices stay views.
     assert!(text.slice(0, text.len()).ptr_eq(&text));
     let nested = long.slice(6, 26);
     assert_eq!(nested.to_rust_lossy(), "brown fox jumps over");
-    assert_eq!(nested.buffer, text.buffer);
+    assert_eq!(nested.storage(), text.storage());
     // Views compare, hash and order by their units.
     let copy = JsStr::from("brown fox jumps over");
     assert_eq!(nested, copy);
@@ -66,7 +66,7 @@ fn substrings_share_long_buffers_and_compare_by_content() {
     // The empty string needs no buffer.
     let empty = text.slice(3, 3);
     assert!(empty.is_empty() && empty.units().is_empty());
-    assert_eq!(JsStr::from_units(&[]).buffer, None);
+    assert_eq!(JsStr::from_units(&[]).storage(), None);
     // Non-ASCII text keeps its code units.
     assert_eq!(JsStr::from("é😀").units(), [0xE9, 0xD83D, 0xDE00]);
     drop(text);
@@ -111,7 +111,7 @@ fn static_strings_are_shared_without_counting() {
     assert_eq!(LONG.header.0.count.get(), 0);
     let view = handle.slice(2, 19);
     assert_eq!(view.to_rust_lossy(), "cdefghijklmnopqrs");
-    assert_eq!(view.buffer, handle.buffer);
+    assert_eq!(view.storage(), handle.storage());
     drop(view);
     assert_eq!(LONG.header.0.count.get(), 0);
     assert_eq!(handle.concat(&ASCII.header.str()).len(), 23);
@@ -130,12 +130,12 @@ fn appending_grows_strings_in_place_without_changing_other_views() {
     assert_eq!(text(&pending), "abcdefghijklmnopqrstuvwxyz");
     assert_eq!(text(&kept[0]), "a");
     assert_eq!(text(&kept[3]), "abcd");
-    assert!(kept[24].buffer == pending.buffer);
+    assert!(kept[24].storage() == pending.storage());
     // An older view appends to a copy: the newer one keeps its units.
     let branch = kept[3].concat(&JsStr::from("!"));
     assert_eq!(text(&branch), "abcd!");
     assert_eq!(text(&pending), "abcdefghijklmnopqrstuvwxyz");
-    assert!(branch.buffer != pending.buffer);
+    assert!(branch.storage() != pending.storage());
     // The whole buffer's hash follows its units.
     let before = JsStr::from_units(pending.units());
     assert_eq!(pending.fingerprint(), before.fingerprint());
@@ -153,4 +153,37 @@ fn appending_grows_strings_in_place_without_changing_other_views() {
     // Long additions leave no room.
     let long = JsStr::from("x").concat(&JsStr::from_units(&[0x61; 100]));
     assert_eq!(long.len(), 101);
+}
+
+/// A string is one pointer, so a value is two words; views and appended
+/// strings keep their place in a header of their own.
+#[test]
+fn strings_are_one_pointer_and_views_free_their_buffers() {
+    assert_eq!(core::mem::size_of::<JsStr>(), 8);
+    assert_eq!(core::mem::size_of::<crate::Value>(), 16);
+    assert_eq!(core::mem::size_of::<Header>(), 32);
+    let text = JsStr::from("a string long enough to be shared by views");
+    let view = text.slice(2, 20);
+    let nested = view.slice(1, 18);
+    assert_eq!(nested.to_rust_lossy(), "tring long enough");
+    assert_eq!(nested.storage(), text.storage());
+    // The buffer outlives the string it was made for while views remain.
+    drop(text);
+    drop(view);
+    assert_eq!(nested.to_rust_lossy(), "tring long enough");
+    // A view's hash is its own.
+    assert_eq!(
+        nested.fingerprint(),
+        JsStr::from("tring long enough").fingerprint()
+    );
+    // An appended view appends again in place.
+    let grown = JsStr::from("ab").concat(&JsStr::from("c"));
+    let again = grown.concat(&JsStr::from("d"));
+    assert_eq!(again.storage(), grown.storage());
+    assert_eq!(again.to_rust_lossy(), "abcd");
+    assert_eq!(grown.to_rust_lossy(), "abc");
+    // A static empty string is empty.
+    static EMPTY: StaticStr<0> = StaticStr::new("");
+    assert!(EMPTY.header.str().is_empty());
+    assert_eq!(EMPTY.header.str(), JsStr::default());
 }

@@ -169,8 +169,10 @@ fn near_at(data: &ObjectData, slot: usize, key: &Key) -> Option<Near> {
     }
     Some(match properties.slots.get(slot)? {
         Stored::Data(value) => Near::Value(value.clone()),
-        Stored::Accessor(Some(getter), _) => Near::Getter(getter.clone()),
-        Stored::Accessor(None, _) => Near::Value(Value::Undefined),
+        Stored::Accessor(pair) => match &pair.0 {
+            Some(getter) => Near::Getter(getter.clone()),
+            None => Near::Value(Value::Undefined),
+        },
     })
 }
 
@@ -267,12 +269,12 @@ struct ShapeKey {
 }
 
 /// What an object keeps for each of its shape's keys: a data property's
-/// value, whose writability is the shape's, or accessors. As small as a
-/// value.
+/// value, whose writability is the shape's, or accessors. Accessors are
+/// rare and kept apart, so a slot takes no more room than a value.
 #[derive(Debug)]
 enum Stored {
     Data(Value),
-    Accessor(Option<Object>, Option<Object>),
+    Accessor(alloc::boxed::Box<(Option<Object>, Option<Object>)>),
 }
 
 impl Stored {
@@ -280,7 +282,9 @@ impl Stored {
     fn of(slot: Slot) -> (Stored, bool) {
         match slot {
             Slot::Data { value, writable } => (Stored::Data(value), writable),
-            Slot::Accessor { get, set } => (Stored::Accessor(get, set), false),
+            Slot::Accessor { get, set } => {
+                (Stored::Accessor(alloc::boxed::Box::new((get, set))), false)
+            }
         }
     }
 }
@@ -568,9 +572,9 @@ impl Properties {
                 value: value.clone(),
                 writable: entry.writable,
             },
-            Stored::Accessor(get, set) => Slot::Accessor {
-                get: get.clone(),
-                set: set.clone(),
+            Stored::Accessor(pair) => Slot::Accessor {
+                get: pair.0.clone(),
+                set: pair.1.clone(),
             },
         };
         Property {
@@ -1006,8 +1010,8 @@ impl ObjectData {
                         visit(target);
                     }
                 }
-                Stored::Accessor(get, set) => {
-                    for function in [get, set].into_iter().flatten() {
+                Stored::Accessor(pair) => {
+                    for function in [&pair.0, &pair.1].into_iter().flatten() {
                         visit(Target::Object(&function.0));
                     }
                 }
@@ -1108,7 +1112,7 @@ impl ObjectData {
         for (key, own) in self.properties.iter() {
             let held = match own {
                 Stored::Data(value) => leads(value),
-                Stored::Accessor(get, set) => [get, set].into_iter().flatten().any(to_object),
+                Stored::Accessor(pair) => [&pair.0, &pair.1].into_iter().flatten().any(to_object),
             };
             if held {
                 return Some(named(key));
@@ -1240,7 +1244,8 @@ impl ObjectData {
         for stored in properties.into_slots() {
             match stored {
                 Stored::Data(value) => dropped.push(value),
-                Stored::Accessor(get, set) => {
+                Stored::Accessor(pair) => {
+                    let (get, set) = *pair;
                     dropped.extend([get, set].into_iter().flatten().map(Value::Object));
                 }
             }
