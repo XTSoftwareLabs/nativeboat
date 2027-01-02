@@ -186,15 +186,14 @@ impl Vertex {
                 }
                 Err(_) => false,
             },
-            Vertex::Cell(cell) => match cell.try_borrow() {
-                Ok(value) => {
-                    if let Some(target) = value.as_ref().and_then(Target::of) {
+            Vertex::Cell(cell) => {
+                cell.inspect(|value| {
+                    if let Some(target) = value.and_then(Target::of) {
                         visit(target);
                     }
-                    true
-                }
-                Err(_) => false,
-            },
+                });
+                true
+            }
             Vertex::Entries(entries) => match entries.try_borrow() {
                 Ok(data) => {
                     data.trace(visit);
@@ -222,9 +221,7 @@ impl Vertex {
                 }
             }
             Vertex::Cell(cell) => {
-                if let Ok(mut value) = cell.try_borrow_mut()
-                    && let Some(value) = value.take()
-                {
+                if let Some(value) = cell.replace(None) {
                     dropped.push(value);
                 }
             }

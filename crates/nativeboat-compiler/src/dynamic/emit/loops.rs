@@ -207,10 +207,7 @@ impl Emitter<'_> {
         for symbol in captured {
             let index = symbol.index();
             let _ = writeln!(carry, "let mut k{index} = c{index}.clone();");
-            let _ = writeln!(
-                copy,
-                "let c{index} = binding::new(k{index}.borrow().clone());"
-            );
+            let _ = writeln!(copy, "let c{index} = binding::new(k{index}.get());");
             let _ = writeln!(store, "k{index} = c{index}.clone();");
         }
         format!(
