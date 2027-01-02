@@ -2209,6 +2209,34 @@ fn absolute_boxes_in_fixed_boxes_shrink_to_their_width() {
     assert_eq!(rect(&dom, &result, "marker").width, 130.0);
 }
 
+/// VS Code's webview find widget: an absolute wrapper of auto width around
+/// a flex row of a growing find input and three buttons. The input's
+/// intrinsic width makes the row wider than the wrapper's max-width, so
+/// the wrapper is as wide as that max-width, as in Chromium.
+#[test]
+fn rows_with_percentage_inputs_fill_their_absolute_wrappers_max_width() {
+    let css = "body{margin:0} \
+               #webview{position:absolute;left:0;top:0;width:229px;height:383px} \
+               #wrapper{overflow:hidden;position:absolute;top:0;right:18px;max-width:calc(100% - 64px);padding:0 10px 10px} \
+               #part{position:relative;top:-45px;display:flex;padding:4px;align-items:center;border:1px solid;font-size:12px} \
+               #find{flex:1;position:relative} \
+               #box{position:relative;display:block;box-sizing:border-box;font-size:13px;width:100%;border:1px solid} \
+               #ib{position:relative;width:100%} \
+               #in{display:inline-block;box-sizing:border-box;width:100%;height:100%;border:none;padding:4px 6px} \
+               .b{min-width:20px;width:20px;height:20px;display:flex;flex:initial;margin-left:3px}";
+    let (dom, result) = lay_out(
+        "<div id=webview><div id=wrapper><div id=part><div id=find><div id=box><div id=ib>\
+         <input id=in style='width: calc(100% - 0px)'></div></div><div style='display:none'></div></div>\
+         <div class=b></div><div class=b></div><div class=b></div></div></div></div>",
+        css,
+    );
+    let width = |id: &str| rect(&dom, &result, id).width;
+    assert_eq!(
+        (width("wrapper"), width("part"), width("find"), width("in")),
+        (185.0, 165.0, 86.0, 84.0)
+    );
+}
+
 #[test]
 fn transformed_boxes_contain_absolute_and_fixed_boxes() {
     // VS Code's dialog box, translated by nothing inside a fixed overlay,

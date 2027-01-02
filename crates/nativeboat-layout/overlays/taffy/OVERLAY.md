@@ -54,6 +54,8 @@ dependency, with these changes:
   box holding a row of wrapping text and a button grew to its `max-width`
   instead of shrinking to its containing block (VS Code's hovers were
   750px wide in a 458px editor). Upstream main has the same code.
+  The space it is given is its content box's, so the fitted row adds its
+  own padding and border (VS Code's webview find widget lost its 10px).
 
 `Cargo.toml` keeps the published features and dependencies and leaves out
 the examples, dev-dependencies and docs.rs metadata.
