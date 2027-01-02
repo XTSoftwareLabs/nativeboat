@@ -451,9 +451,11 @@ pub(crate) fn ambient_only(scoping: &Scoping, symbol: SymbolId) -> bool {
 }
 
 impl Collector<'_> {
-    /// These bindings initialize along runtime-dependent paths, so their
-    /// temporal dead zone needs a cell rather than emission-order tracking.
-    fn lexical_cells(&mut self, scope: ScopeId) {
+    /// A switch's bindings initialize along runtime-dependent paths, as a
+    /// jump to a later case skips their declarations, so their temporal dead
+    /// zone needs a cell rather than emission-order tracking: all but
+    /// `local` ones, which only their own case reads.
+    fn lexical_cells(&mut self, scope: ScopeId, local: &HashSet<SymbolId>) {
         let symbols: Vec<SymbolId> = self
             .scoping
             .get_bindings(scope)
@@ -461,7 +463,7 @@ impl Collector<'_> {
             .copied()
             .filter(|symbol| {
                 let flags = self.scoping.symbol_flags(*symbol);
-                flags.is_block_scoped() && !flags.is_function()
+                flags.is_block_scoped() && !flags.is_function() && !local.contains(symbol)
             })
             .collect();
         self.force(symbols);
@@ -632,7 +634,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_switch_statement(&mut self, statement: &SwitchStatement<'a>) {
-        self.lexical_cells(statement.scope_id());
+        let local = case_locals(self.scoping, statement);
+        self.lexical_cells(statement.scope_id(), &local);
         walk::walk_switch_statement(self, statement);
     }
 
@@ -833,6 +836,84 @@ impl<'a> Visit<'a> for Collector<'_> {
         walk::walk_static_block(self, block);
         self.functions.pop();
     }
+}
+
+/// The `let`, `const` and `class` names a switch's cases declare that only
+/// the statements of their own case read: each case's statements are one
+/// block, entered at its start, so those reads follow the declaration or
+/// precede it in the same block, where emission order tells the dead zone.
+/// Names read by another case, or by a case's test, which runs before any
+/// case's statements, are left out.
+fn case_locals(scoping: &Scoping, statement: &SwitchStatement<'_>) -> HashSet<SymbolId> {
+    struct Reads<'s> {
+        scoping: &'s Scoping,
+        read: HashSet<SymbolId>,
+    }
+    impl<'a> Visit<'a> for Reads<'_> {
+        fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
+            if let Some(symbol) = self
+                .scoping
+                .get_reference(identifier.reference_id())
+                .symbol_id()
+            {
+                self.read.insert(symbol);
+            }
+        }
+    }
+    let mut declared: Vec<Vec<SymbolId>> = Vec::new();
+    let mut reads: Vec<HashSet<SymbolId>> = Vec::new();
+    let mut tests = Reads {
+        scoping,
+        read: HashSet::new(),
+    };
+    for case in &statement.cases {
+        let mut names = Vec::new();
+        for statement in &case.consequent {
+            match statement {
+                Statement::VariableDeclaration(declaration) => {
+                    for declarator in &declaration.declarations {
+                        names.extend(
+                            declarator
+                                .id
+                                .get_binding_identifiers()
+                                .iter()
+                                .map(|binding| binding.symbol_id()),
+                        );
+                    }
+                }
+                Statement::ClassDeclaration(class) => {
+                    names.extend(class.id.as_ref().map(BindingIdentifier::symbol_id));
+                }
+                _ => {}
+            }
+        }
+        declared.push(names);
+        if let Some(test) = &case.test {
+            tests.visit_expression(test);
+        }
+        let mut body = Reads {
+            scoping,
+            read: HashSet::new(),
+        };
+        for statement in &case.consequent {
+            body.visit_statement(statement);
+        }
+        reads.push(body.read);
+    }
+    let mut local = HashSet::new();
+    for (index, names) in declared.iter().enumerate() {
+        for symbol in names {
+            let elsewhere = tests.read.contains(symbol)
+                || reads
+                    .iter()
+                    .enumerate()
+                    .any(|(other, read)| other != index && read.contains(symbol));
+            if !elsewhere {
+                local.insert(*symbol);
+            }
+        }
+    }
+    local
 }
 
 /// Whether a pattern's defaults or computed keys read a name it binds.
