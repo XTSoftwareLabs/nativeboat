@@ -690,6 +690,152 @@ fn parsed_markup_binds_compiled_handlers_and_loads_its_images() {
 }
 
 #[test]
+fn screens_are_captured_and_recorded_as_mp4() {
+    let mut page = fixture_with(
+        "<div></div>",
+        FakePage {
+            capture: Cell::new(2),
+            ..FakePage::default()
+        },
+    );
+    page.check(
+        r#"
+        const devices = navigator.mediaDevices;
+        eq([typeof devices.getDisplayMedia, devices === navigator.mediaDevices, devices instanceof MediaDevices, devices instanceof EventTarget], ['function', true, true, true], 'media devices');
+        eq(['video/mp4', 'video/mp4;codecs=avc1.42001E', 'video/mp4; codecs="avc1.64001F"', 'video/webm;codecs=vp8', 'video/mp4;codecs=hev1', '', ';x', 'audio/ogg'].map((type) => MediaRecorder.isTypeSupported(type)),
+          [true, true, true, false, false, true, false, false], 'recorded types');
+        throws(() => new MediaStreamTrack(), 'TypeError', 'tracks come from captures');
+        throws(() => new MediaDevices(), 'TypeError', 'one media devices');
+        throws(() => new MediaRecorder({}), 'TypeError', 'recorders need streams');
+        throws(() => new MediaRecorder(new MediaStream(), { mimeType: 'video/webm' }), 'NotSupportedError', 'webm is not recorded');
+        throws(() => new MediaRecorder(new MediaStream()).start(), 'NotSupportedError', 'nothing to record');
+        throws(() => new MediaRecorder(new MediaStream()).pause(), 'InvalidStateError', 'not recording');
+        throws(() => new BlobEvent('dataavailable'), 'TypeError', 'blob events need their init');
+        throws(() => new BlobEvent('dataavailable', {}), 'TypeError', 'blob events need data');
+        throws(() => new MediaStream([{}]), 'TypeError', 'streams hold tracks');
+        throws(() => MediaStreamTrack.prototype.stop.call({}), 'TypeError', 'illegal invocation');
+        const event = new BlobEvent('dataavailable', { data: new Blob(['ab']), timecode: 5 });
+        eq([event.data.size, event.timecode, event.type], [2, 5, 'dataavailable'], 'blob event');
+        const log = [];
+        globalThis.capture = { log };
+        devices.getDisplayMedia({ video: true, audio: false }).then((stream) => {
+          capture.stream = stream;
+          const recorder = capture.recorder = new MediaRecorder(stream, { mimeType: 'video/mp4;codecs=avc1.42001E', videoBitsPerSecond: 2500000 });
+          for (const type of ['start', 'stop', 'dataavailable', 'pause', 'resume', 'error']) {
+            recorder.addEventListener(type, (event) => log.push(type + (event.data ? ' ' + event.data.size + ' ' + event.data.type : '')));
+          }
+          recorder.start(1000);
+          capture.started = recorder.state;
+          try { recorder.start(); } catch (error) { capture.again = error.name; }
+          recorder.pause();
+          recorder.pause();
+          capture.paused = recorder.state;
+          recorder.resume();
+          recorder.resume();
+          recorder.requestData();
+        });
+        devices.getDisplayMedia({ video: false }).catch((error) => { capture.nothing = error.name; });
+        devices.getUserMedia({ video: true }).catch((error) => { capture.camera = error.name; });
+        devices.enumerateDevices().then((list) => { capture.devices = list.length; });
+        "#,
+    );
+    page.settle();
+    page.check(
+        r#"
+        const { stream, recorder, log } = capture;
+        const [track] = stream.getVideoTracks();
+        const settings = track.getSettings();
+        eq([stream.active, stream.getTracks().length, stream.getAudioTracks().length, track.kind, track.readyState, track.label, track.muted, track.enabled],
+          [true, 1, 0, 'video', 'live', 'screen:0:0', false, true], 'stream');
+        eq([settings.width, settings.height, settings.deviceId, settings.displaySurface, track.getCapabilities().width.max, JSON.stringify(track.getConstraints())],
+          [1920, 1080, 'screen:0:0', 'monitor', 1920, '{}'], 'settings');
+        eq([stream.getTrackById(track.id) === track, stream.getTrackById('x'), typeof stream.id, stream instanceof EventTarget], [true, null, 'string', true], 'track ids');
+        eq([capture.started, capture.again, capture.paused, recorder.state, recorder.mimeType, recorder.videoBitsPerSecond, recorder.audioBitsPerSecond, recorder.audioBitrateMode, recorder.stream === stream],
+          ['recording', 'InvalidStateError', 'paused', 'recording', 'video/mp4;codecs=avc1.42001E', 2500000, 128000, 'variable', true], 'recorder');
+        eq(log, ['start', 'pause', 'resume', 'dataavailable 0 video/mp4;codecs=avc1.42001e'], 'recorder events');
+        eq([capture.nothing, capture.camera, capture.devices, Object.keys(navigator.mediaDevices.getSupportedConstraints()).includes('displaySurface')], ['TypeError', 'NotFoundError', 0, true], 'other requests');
+        track.enabled = false; track.contentHint = 'detail'; track.contentHint = 'bad';
+        eq([track.enabled, track.contentHint], [false, 'detail'], 'track attributes');
+        const copy = track.clone();
+        const copies = new MediaStream(stream);
+        copies.addTrack(copy); copies.addTrack(copy);
+        eq([copy.id !== track.id, copy.readyState, copies.getTracks().length, stream.clone().getTracks()[0] !== track], [true, 'live', 2, true], 'clones');
+        copies.removeTrack(copy); copies.removeTrack(copy);
+        eq(copies.getTracks().length, 1, 'removed');
+        throws(() => copies.addTrack({}), 'TypeError', 'added tracks');
+        throws(() => copies.removeTrack({}), 'TypeError', 'removed tracks');
+        // Stopping the last live track stops the recording, whose data then
+        // arrives whole.
+        copy.stop();
+        eq(recorder.state, 'recording', 'a clone stopped');
+        track.stop();
+        track.stop();
+        eq([track.readyState, stream.active, recorder.state], ['ended', false, 'inactive'], 'stopped');
+        recorder.stop();
+        capture.applied = track.applyConstraints({ width: 10 }) instanceof Promise;
+        "#,
+    );
+    page.settle();
+    page.check(
+        r#"
+        const { log } = capture;
+        eq(log.slice(4), ['dataavailable 12 video/mp4;codecs=avc1.42001e', 'stop'], 'recorded');
+        eq(capture.applied, true, 'constraints');
+        // A recorder given no type records MP4; an ended stream none.
+        const recorder = new MediaRecorder(capture.stream.clone());
+        throws(() => recorder.start(), 'NotSupportedError', 'ended tracks');
+        "#,
+    );
+    assert!(
+        page.page
+            .calls
+            .borrow()
+            .iter()
+            .any(|call| call == "record screen:0:0 2500000")
+    );
+    assert!(page.page.calls.borrow().iter().any(|call| call == "stop 7"));
+    // A recording that cannot be encoded reports an error and empty data.
+    page.page.capture.set(3);
+    page.check(
+        r#"
+        const log = capture.failed = [];
+        navigator.mediaDevices.getDisplayMedia().then((stream) => {
+          const recorder = new MediaRecorder(stream, { bitsPerSecond: 1000 });
+          for (const type of ['stop', 'dataavailable', 'error']) recorder.addEventListener(type, (event) => log.push(type + (event.error ? ' ' + event.error.name : '') + (event.data ? ' ' + event.data.size : '')));
+          recorder.start();
+          log.push(recorder.mimeType + ' ' + recorder.videoBitsPerSecond);
+          recorder.stop();
+        });
+        "#,
+    );
+    page.settle();
+    page.check(
+        r#"
+        eq(capture.failed, ['video/mp4;codecs=avc1.42001E 1000', 'error UnknownError', 'dataavailable 0', 'stop'], 'failed recording');
+        "#,
+    );
+    // Without a screen, or a handler, nothing is captured or recorded.
+    page.page.capture.set(1);
+    page.check(
+        r#"
+        eq(MediaRecorder.isTypeSupported('video/mp4'), false, 'no recorder');
+        navigator.mediaDevices.getDisplayMedia().catch((error) => { capture.denied = error.name; });
+        navigator.mediaDevices.getDisplayMedia(null).catch((error) => { capture.nullDenied = error.name; });
+        "#,
+    );
+    page.settle();
+    page.page.capture.set(0);
+    page.check(
+        r#"
+        eq([capture.denied, capture.nullDenied], ['NotAllowedError', 'NotAllowedError'], 'denied');
+        navigator.mediaDevices.getDisplayMedia().catch((error) => { capture.unsupported = error.name; });
+        "#,
+    );
+    page.settle();
+    page.check("eq(capture.unsupported, 'NotSupportedError', 'no handler');");
+}
+
+#[test]
 fn media_elements_load_their_metadata_and_first_frame() {
     let mut page = fixture("<div id=box></div>");
     page.check(

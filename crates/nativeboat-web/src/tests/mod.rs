@@ -34,6 +34,10 @@ struct FakePage {
     /// The viewport in CSS pixels and the device pixel ratio, when not
     /// 800 by 600 at 1.25.
     zoomed: Cell<Option<(f32, f32, f32)>>,
+    /// What the display-media handler does: 0 there is none, 1 it picks
+    /// no screen, 2 it picks one that records, 3 one whose recordings
+    /// cannot be encoded.
+    capture: Cell<u8>,
 }
 
 impl Page for FakePage {
@@ -149,6 +153,35 @@ impl Page for FakePage {
         } else {
             None
         }
+    }
+
+    fn display_media(&self) -> Option<Option<CaptureSource>> {
+        match self.capture.get() {
+            0 => None,
+            1 => Some(None),
+            _ => Some(Some((
+                "screen:0:0".to_owned(),
+                "Entire Screen".to_owned(),
+                1920,
+                1080,
+            ))),
+        }
+    }
+
+    fn can_record(&self) -> bool {
+        self.capture.get() > 1
+    }
+
+    fn start_recording(&self, source: &str, bits_per_second: f64) -> Option<u32> {
+        self.calls
+            .borrow_mut()
+            .push(format!("record {source} {bits_per_second}"));
+        (self.capture.get() > 1).then_some(7)
+    }
+
+    fn stop_recording(&self, handle: u32) -> Option<Vec<u8>> {
+        self.calls.borrow_mut().push(format!("stop {handle}"));
+        (self.capture.get() == 2).then(|| b"\0\0\0\x18ftypmp42".to_vec())
     }
 
     fn add_frame(&self, key: &str, width: u32, height: u32, pixels: &[u8]) -> bool {

@@ -118,6 +118,12 @@ fn done<T>(result: Result<T, DomError>) -> JsResult<JsValue> {
     result.map(|_| JsValue::undefined()).map_err(failure)
 }
 
+thread_local! {
+    /// What each recording calls when it ends, by handle.
+    static RECORDINGS: RefCell<std::collections::HashMap<u32, JsValue>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
 fn unit() -> JsResult<JsValue> {
     Ok(JsValue::undefined())
 }
@@ -1048,6 +1054,56 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
         let pixels = args.get_or_undefined(3).to_object(context)?;
         let pixels = JsUint8Array::from_object(pixels)?.to_vec(context)?;
         Ok(JsValue::from(page.add_frame(&key, width, height, &pixels)))
+    }),
+    // It captures and records screens as the page asks, calling back at
+    // once: with `[id, name, width, height]`, `null` when the handler
+    // picks no screen, or nothing without a handler.
+    ("displayMedia", |page, args, context| {
+        let value = match page.display_media() {
+            None => JsValue::undefined(),
+            Some(None) => JsValue::null(),
+            Some(Some((id, name, width, height))) => JsArray::from_iter(
+                [
+                    JsValue::from(JsString::from(id.as_str())),
+                    JsValue::from(JsString::from(name.as_str())),
+                    JsValue::from(width),
+                    JsValue::from(height),
+                ],
+                context,
+            )
+            .into(),
+        };
+        if let Some(callback) = args.get_or_undefined(0).as_callable() {
+            callback.call(&JsValue::undefined(), &[value], context)?;
+        }
+        unit()
+    }),
+    ("canRecord", |page, _, _| {
+        Ok(JsValue::from(page.can_record()))
+    }),
+    // A recording calls its third argument with its bytes, or `null`, when
+    // it is stopped.
+    ("startRecording", |page, args, context| {
+        let source = text(args, 0, context)?;
+        let bits = number(args, 1, context)?;
+        let Some(handle) = page.start_recording(&source, bits) else {
+            return Ok(JsValue::null());
+        };
+        let ended = args.get_or_undefined(2).clone();
+        RECORDINGS.with_borrow_mut(|recordings| recordings.insert(handle, ended));
+        Ok(JsValue::from(handle))
+    }),
+    ("stopRecording", |page, args, context| {
+        let handle = number(args, 0, context)? as u32;
+        let value = match page.stop_recording(handle) {
+            Some(bytes) => JsUint8Array::from_iter(bytes, context)?.into(),
+            None => JsValue::null(),
+        };
+        let ended = RECORDINGS.with_borrow_mut(|recordings| recordings.remove(&handle));
+        if let Some(ended) = ended.as_ref().and_then(JsValue::as_callable) {
+            ended.call(&JsValue::undefined(), &[value], context)?;
+        }
+        unit()
     }),
     // Nor does it show notifications.
     ("imagePixels", |_, _, _| Ok(JsValue::null())),

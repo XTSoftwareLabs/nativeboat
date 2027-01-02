@@ -420,7 +420,6 @@ Object.assign(navigator, {
     mobile: false,
     platform: 'Windows',
   },
-  mediaDevices: undefined,
   clipboard: {
     writeText: (text) => (page.writeClipboard(String(text)) ? Promise.resolve() : clipboardDenied()),
     readText: () => {
@@ -1895,6 +1894,380 @@ class Blob {
   }
 }
 
+// Screen capture. ---------------------------------------------------------------
+// getDisplayMedia captures the screen the application's display-media
+// request handler picks, and a MediaRecorder records it as H.264 in MP4,
+// the format Windows encodes. The recording arrives whole when it stops:
+// `start`'s timeslice and `requestData` hand over no data before then.
+// Pausing changes the recorder's state, not what is recorded.
+const CAPTURE = Symbol('nativeboat.capture');
+const captureState = (object) => {
+  if (object === null || typeof object !== 'object' || !own(object, CAPTURE)) throw new TypeError('Illegal invocation');
+  return object[CAPTURE];
+};
+const recorderAvailable = () => typeof page.canRecord === 'function' && page.canRecord();
+// Whether a MediaRecorder records a type: MP4 of H.264, when the page can
+// record at all.
+const recordable = (type) => {
+  if (!recorderAvailable()) return false;
+  const [container, ...parameters] = String(type).toLowerCase().split(';').map((part) => part.trim());
+  if (container === '') return parameters.length === 0;
+  if (container !== 'video/mp4') return false;
+  const listed = parameters.find((parameter) => parameter.startsWith('codecs='));
+  if (!listed) return true;
+  return listed.slice(7).replace(/^"|"$/g, '').split(',').every((codec) => codec.trim().split('.')[0] === 'avc1');
+};
+
+class MediaStreamTrack extends EventTarget {
+  constructor() {
+    illegal();
+  }
+
+  get kind() {
+    return captureState(this).kind;
+  }
+
+  get id() {
+    return captureState(this).id;
+  }
+
+  get label() {
+    return captureState(this).label;
+  }
+
+  get enabled() {
+    return captureState(this).enabled;
+  }
+
+  set enabled(value) {
+    captureState(this).enabled = Boolean(value);
+  }
+
+  get muted() {
+    captureState(this);
+    return false;
+  }
+
+  get readyState() {
+    return captureState(this).readyState;
+  }
+
+  get contentHint() {
+    return captureState(this).contentHint;
+  }
+
+  set contentHint(value) {
+    const state = captureState(this);
+    if (['', 'motion', 'detail', 'text'].includes(String(value))) state.contentHint = String(value);
+  }
+
+  getSettings() {
+    const { source, width, height } = captureState(this).capture;
+    return {
+      aspectRatio: width / height,
+      cursor: 'always',
+      deviceId: source,
+      displaySurface: 'monitor',
+      frameRate: 30,
+      height,
+      logicalSurface: true,
+      resizeMode: 'crop-and-scale',
+      width,
+    };
+  }
+
+  getConstraints() {
+    captureState(this);
+    return {};
+  }
+
+  getCapabilities() {
+    const { source, width, height } = captureState(this).capture;
+    return {
+      aspectRatio: { max: width, min: 1 / height },
+      cursor: ['always'],
+      deviceId: source,
+      displaySurface: 'monitor',
+      frameRate: { max: 30, min: 0 },
+      height: { max: height, min: 1 },
+      logicalSurface: true,
+      resizeMode: ['none', 'crop-and-scale'],
+      width: { max: width, min: 1 },
+    };
+  }
+
+  applyConstraints() {
+    captureState(this);
+    return Promise.resolve();
+  }
+
+  clone() {
+    const state = captureState(this);
+    return makeTrack({ ...state, id: crypto.randomUUID() });
+  }
+
+  // Stopping fires no `ended` at the track; recorders whose tracks have
+  // all ended stop.
+  stop() {
+    const state = captureState(this);
+    if (state.readyState === 'ended') return;
+    state.readyState = 'ended';
+    for (const watcher of [...state.capture.watchers]) watcher();
+  }
+}
+defineHandlers(MediaStreamTrack.prototype, ['mute', 'unmute', 'ended']);
+const makeTrack = (state) => {
+  const track = Object.create(MediaStreamTrack.prototype);
+  hidden(track, CAPTURE, state);
+  return track;
+};
+
+class MediaStream extends EventTarget {
+  constructor(tracks = undefined) {
+    super();
+    let list = [];
+    if (tracks instanceof MediaStream) list = captureState(tracks).tracks.slice();
+    else if (tracks !== undefined) {
+      list = Array.from(tracks, (track) => {
+        if (!(track instanceof MediaStreamTrack)) throw new TypeError("Failed to construct 'MediaStream': Failed to convert value to 'MediaStreamTrack'.");
+        return track;
+      });
+    }
+    hidden(this, CAPTURE, { id: crypto.randomUUID(), tracks: [...new Set(list)] });
+  }
+
+  get id() {
+    return captureState(this).id;
+  }
+
+  get active() {
+    return captureState(this).tracks.some((track) => track.readyState === 'live');
+  }
+
+  getTracks() {
+    return captureState(this).tracks.slice();
+  }
+
+  getVideoTracks() {
+    return this.getTracks().filter((track) => track.kind === 'video');
+  }
+
+  getAudioTracks() {
+    return this.getTracks().filter((track) => track.kind === 'audio');
+  }
+
+  getTrackById(id) {
+    return this.getTracks().find((track) => track.id === String(id)) || null;
+  }
+
+  addTrack(track) {
+    if (!(track instanceof MediaStreamTrack)) throw new TypeError("Failed to execute 'addTrack' on 'MediaStream': parameter 1 is not of type 'MediaStreamTrack'.");
+    const { tracks } = captureState(this);
+    if (!tracks.includes(track)) tracks.push(track);
+  }
+
+  removeTrack(track) {
+    if (!(track instanceof MediaStreamTrack)) throw new TypeError("Failed to execute 'removeTrack' on 'MediaStream': parameter 1 is not of type 'MediaStreamTrack'.");
+    const { tracks } = captureState(this);
+    const index = tracks.indexOf(track);
+    if (index >= 0) tracks.splice(index, 1);
+  }
+
+  clone() {
+    return new MediaStream(this.getTracks().map((track) => track.clone()));
+  }
+}
+defineHandlers(MediaStream.prototype, ['addtrack', 'removetrack', 'active', 'inactive']);
+
+const BlobEventBase = eventClass('BlobEvent', Event, { data: undefined, timecode: 0 });
+class BlobEvent extends BlobEventBase {
+  constructor(type, init) {
+    if (arguments.length < 2) throw new TypeError(`Failed to construct 'BlobEvent': 2 arguments required, but only ${arguments.length} present.`);
+    if (init === null || typeof init !== 'object' || !(init.data instanceof Blob)) {
+      throw new TypeError("Failed to construct 'BlobEvent': Failed to read the 'data' property from 'BlobEventInit': Required member is undefined.");
+    }
+    super(type, init);
+  }
+}
+
+const recorderState = (recorder, method) => {
+  const state = captureState(recorder);
+  if (state.state === 'inactive') {
+    throw new DOMException(`Failed to execute '${method}' on 'MediaRecorder': The MediaRecorder's state is 'inactive'.`, 'InvalidStateError');
+  }
+  return state;
+};
+// The events of a recorder are queued, as Chromium's are.
+const queueRecorderEvent = (recorder, constructor, type, init = {}) => setTimeout(() => fire(recorder, constructor, type, init), 0);
+
+class MediaRecorder extends EventTarget {
+  constructor(stream, options = {}) {
+    super();
+    if (!(stream instanceof MediaStream)) throw new TypeError("Failed to construct 'MediaRecorder': parameter 1 is not of type 'MediaStream'.");
+    const mimeType = options.mimeType === undefined ? '' : String(options.mimeType);
+    if (mimeType && !recordable(mimeType)) {
+      throw new DOMException(`Failed to construct 'MediaRecorder': Failed to initialize native MediaRecorder the type provided (${mimeType}) is not supported.`, 'NotSupportedError');
+    }
+    hidden(this, CAPTURE, {
+      stream,
+      mimeType,
+      state: 'inactive',
+      recording: null,
+      capture: null,
+      watch: null,
+      started: 0,
+      videoBitsPerSecond: Number(options.videoBitsPerSecond ?? options.bitsPerSecond ?? 2500000),
+      audioBitsPerSecond: Number(options.audioBitsPerSecond ?? 128000),
+    });
+  }
+
+  static isTypeSupported(type) {
+    return recordable(type);
+  }
+
+  get stream() {
+    return captureState(this).stream;
+  }
+
+  get mimeType() {
+    return captureState(this).mimeType;
+  }
+
+  get state() {
+    return captureState(this).state;
+  }
+
+  get videoBitsPerSecond() {
+    return captureState(this).videoBitsPerSecond;
+  }
+
+  get audioBitsPerSecond() {
+    return captureState(this).audioBitsPerSecond;
+  }
+
+  get audioBitrateMode() {
+    captureState(this);
+    return 'variable';
+  }
+
+  start(timeslice = undefined) {
+    const state = captureState(this);
+    if (state.state !== 'inactive') {
+      throw new DOMException(`Failed to execute 'start' on 'MediaRecorder': The MediaRecorder's state is '${state.state}'.`, 'InvalidStateError');
+    }
+    const track = state.stream.getVideoTracks().find((candidate) => candidate.readyState === 'live');
+    if (!track) {
+      throw new DOMException("Failed to execute 'start' on 'MediaRecorder': The MediaRecorder cannot start because there are no audio or video tracks available.", 'NotSupportedError');
+    }
+    const { capture } = captureState(track);
+    if (!state.mimeType) state.mimeType = 'video/mp4;codecs=avc1.42001E';
+    const type = state.mimeType;
+    // The recording's data arrives when it ends, once stopped or failed.
+    const ended = (bytes) => {
+      setTimeout(() => {
+        if (state.state !== 'inactive') {
+          state.state = 'inactive';
+          capture.watchers.delete(state.watch);
+        }
+        if (bytes === null) {
+          fire(this, ErrorEvent, 'error', { error: new DOMException('The recording could not be encoded.', 'UnknownError') });
+        }
+        fire(this, BlobEvent, 'dataavailable', { data: new Blob(bytes === null ? [] : [bytes], { type }), timecode: state.started });
+        fire(this, Event, 'stop');
+      }, 0);
+    };
+    const recording = recorderAvailable() ? page.startRecording(capture.source, state.videoBitsPerSecond, ended) : null;
+    if (recording === null || recording === undefined) {
+      throw new DOMException("Failed to execute 'start' on 'MediaRecorder': There was an error starting the MediaRecorder.", 'NotSupportedError');
+    }
+    Object.assign(state, { state: 'recording', recording, capture, started: performance.now() });
+    state.watch = () => {
+      if (state.state !== 'inactive' && !state.stream.active) this.stop();
+    };
+    capture.watchers.add(state.watch);
+    queueRecorderEvent(this, Event, 'start');
+  }
+
+  stop() {
+    const state = captureState(this);
+    if (state.state === 'inactive') return;
+    state.state = 'inactive';
+    state.capture.watchers.delete(state.watch);
+    page.stopRecording(state.recording);
+  }
+
+  pause() {
+    const state = recorderState(this, 'pause');
+    if (state.state === 'paused') return;
+    state.state = 'paused';
+    queueRecorderEvent(this, Event, 'pause');
+  }
+
+  resume() {
+    const state = recorderState(this, 'resume');
+    if (state.state === 'recording') return;
+    state.state = 'recording';
+    queueRecorderEvent(this, Event, 'resume');
+  }
+
+  requestData() {
+    const state = recorderState(this, 'requestData');
+    queueRecorderEvent(this, BlobEvent, 'dataavailable', { data: new Blob([], { type: state.mimeType }), timecode: state.started });
+  }
+}
+defineHandlers(MediaRecorder.prototype, ['start', 'stop', 'dataavailable', 'pause', 'resume', 'error']);
+
+class MediaDevices extends EventTarget {
+  constructor() {
+    illegal();
+  }
+
+  // The application's handler picks the screen; without one, or when it
+  // picks none, the promise is rejected as in Electron.
+  getDisplayMedia(constraints = {}) {
+    const options = constraints === null || typeof constraints !== 'object' ? {} : constraints;
+    if (options.video === false && !options.audio) {
+      return Promise.reject(new TypeError("Failed to execute 'getDisplayMedia' on 'MediaDevices': At least one of audio and video must be requested"));
+    }
+    return new Promise((resolve, reject) => {
+      if (typeof page.displayMedia !== 'function') {
+        reject(new DOMException('Not supported', 'NotSupportedError'));
+        return;
+      }
+      page.displayMedia((source) => {
+        if (source === undefined) {
+          reject(new DOMException('Not supported', 'NotSupportedError'));
+          return;
+        }
+        if (source === null) {
+          reject(new DOMException('Permission denied', 'NotAllowedError'));
+          return;
+        }
+        const [id, , width, height] = source;
+        const capture = { source: String(id), width: Number(width), height: Number(height), watchers: new Set() };
+        const track = makeTrack({ kind: 'video', id: crypto.randomUUID(), label: String(id), enabled: true, readyState: 'live', contentHint: '', capture });
+        resolve(new MediaStream([track]));
+      });
+    });
+  }
+
+  // No cameras or microphones are offered.
+  getUserMedia() {
+    return Promise.reject(new DOMException('Requested device not found', 'NotFoundError'));
+  }
+
+  enumerateDevices() {
+    return Promise.resolve([]);
+  }
+
+  getSupportedConstraints() {
+    return { aspectRatio: true, deviceId: true, displaySurface: true, frameRate: true, height: true, logicalSurface: true, resizeMode: true, width: true };
+  }
+}
+defineHandlers(MediaDevices.prototype, ['devicechange']);
+const mediaDevices = Object.create(MediaDevices.prototype);
+Object.defineProperty(Navigator.prototype, 'mediaDevices', { get: () => mediaDevices, configurable: true, enumerable: true });
+
 // The formats navigator.clipboard reads and writes.
 const clipboardTypes = ['text/plain', 'text/html'];
 const clipboardRead = Symbol('read');
@@ -2581,6 +2954,11 @@ const globals = {
   Notification,
   FormData,
   Blob,
+  BlobEvent,
+  MediaDevices,
+  MediaRecorder,
+  MediaStream,
+  MediaStreamTrack,
   File,
   FileReader,
   FontFace,
