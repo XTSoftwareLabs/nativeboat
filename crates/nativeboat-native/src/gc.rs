@@ -35,7 +35,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 /// A captured variable's cell.
-pub(crate) type CellData = RefCell<Option<Value>>;
+pub(crate) use crate::binding::CellData;
 
 /// The shared storage of a Map or Set.
 pub(crate) type Entries = RefCell<crate::collection_builtin::Data>;
@@ -461,8 +461,27 @@ pub fn release_unreachable_nodes() -> usize {
 /// Records a new captured variable's cell.
 pub(crate) fn register_cell(cell: &Rc<CellData>) {
     with_registry(|registry| {
-        registry.cells.borrow_mut().push(Rc::downgrade(cell));
+        let mut cells = registry.cells.borrow_mut();
+        cell.registered
+            .set(u32::try_from(cells.len()).unwrap_or(u32::MAX));
+        cells.push(Rc::downgrade(cell));
         registry.made.set(registry.made.get() + 1);
+    });
+}
+
+/// Takes a dropped binding out of the registry, at `position` if it is
+/// still there, as [`unregister_object`] takes objects.
+pub(crate) fn unregister_cell(cell: &CellData, position: u32) {
+    let address = core::ptr::from_ref(cell) as usize;
+    with_registry(|registry| {
+        // Bindings are dropped while the registry's list is not in use; if
+        // one were not, its entry would go at the next collection.
+        if let Ok(mut cells) = registry.cells.try_borrow_mut()
+            && let Some(entry) = cells.get_mut(position as usize)
+            && entry.as_ptr() as usize == address
+        {
+            *entry = Weak::new();
+        }
     });
 }
 
@@ -690,7 +709,9 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
         });
         let mut cells = registry.cells.borrow_mut();
         let first = old_cells.min(cells.len());
-        retain_from(&mut cells, first, |cell, _| {
+        retain_from(&mut cells, first, |cell, position| {
+            cell.registered
+                .set(u32::try_from(position).unwrap_or(u32::MAX));
             vertices.push(Vertex::Cell(cell));
         });
     }

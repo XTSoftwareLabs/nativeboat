@@ -10,14 +10,52 @@ use crate::object::{Key, Object, Property, Slot};
 use crate::realm::{ErrorKind, Realm};
 use crate::value::{Completion, Thrown, Value};
 use alloc::rc::Rc;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 /// A shared, mutable binding.
-pub type Binding = Rc<RefCell<Option<Value>>>;
+pub type Binding = Rc<CellData>;
+
+/// What a binding holds: its value, read and written as a `RefCell`, and
+/// where the cycle collector's registry lists it, which it leaves when it
+/// is dropped: its memory is then freed at once instead of at the next
+/// collection.
+#[derive(Debug)]
+pub struct CellData {
+    value: RefCell<Option<Value>>,
+    /// `u32::MAX` for bindings no registry lists.
+    pub(crate) registered: Cell<u32>,
+}
+
+impl CellData {
+    /// An unlisted binding's storage.
+    pub(crate) fn new(initial: Option<Value>) -> CellData {
+        CellData {
+            value: RefCell::new(initial),
+            registered: Cell::new(u32::MAX),
+        }
+    }
+}
+
+impl core::ops::Deref for CellData {
+    type Target = RefCell<Option<Value>>;
+
+    fn deref(&self) -> &RefCell<Option<Value>> {
+        &self.value
+    }
+}
+
+impl Drop for CellData {
+    fn drop(&mut self) {
+        let position = self.registered.get();
+        if position != u32::MAX {
+            crate::gc::unregister_cell(self, position);
+        }
+    }
+}
 
 /// A binding, initialized (`var`, parameters) or not yet (`let`, `const`).
 pub fn new(initial: Option<Value>) -> Binding {
-    let binding = Rc::new(RefCell::new(initial));
+    let binding = Rc::new(CellData::new(initial));
     crate::gc::register_cell(&binding);
     binding
 }

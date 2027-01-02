@@ -342,7 +342,7 @@ fn kind_reports_count_what_collections_keep_and_free() {
     let kept = object();
     link(&kept, "tag", &kept);
     let freed = object();
-    let cell: Rc<CellData> = Rc::new(RefCell::new(None));
+    let cell: Rc<CellData> = Rc::new(CellData::new(None));
     let vertices = alloc::vec![
         Vertex::Object(kept.0.clone()),
         Vertex::Object(freed.0.clone()),
@@ -381,6 +381,39 @@ fn full_collections_that_find_little_garbage_come_later() {
     // Less: twice as much, then two and a half times as much.
     assert_eq!(next_full(1000, 1100, 100), 1000 + 1000 + THRESHOLD);
     assert_eq!(next_full(1000, 1010, 10), 1000 + 1500 + THRESHOLD);
+}
+
+#[test]
+fn dropped_bindings_leave_the_registry_at_once() {
+    let empty = || {
+        with_registry(|registry| {
+            registry
+                .cells
+                .borrow()
+                .iter()
+                .filter(|entry| entry.ptr_eq(&Weak::new()))
+                .count()
+        })
+        .unwrap()
+    };
+    collect();
+    let gone: Vec<crate::binding::Binding> = (0..10).map(|_| crate::binding::new(None)).collect();
+    // The registry's handle is the only other one, which the drop takes.
+    assert_eq!(Rc::weak_count(&gone[0]), 1);
+    drop(gone);
+    assert_eq!(empty(), 10);
+    // A collection drops the empty entries and moves the others, which
+    // still find theirs.
+    let first = crate::binding::new(None);
+    let moved = crate::binding::new(Some(Value::Null));
+    drop(first);
+    collect();
+    assert_eq!(empty(), 0);
+    drop(moved);
+    assert_eq!(empty(), 1);
+    // Storage no registry lists leaves none.
+    drop(CellData::new(None));
+    assert_eq!(empty(), 1);
 }
 
 #[test]
