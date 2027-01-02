@@ -493,6 +493,10 @@ unsafe extern "system" fn framed(
         WM_WINDOWPOSCHANGING => {
             // SAFETY: WINDOWPOSCHANGING passes a writable WINDOWPOS.
             let position = unsafe { &mut *(lparam as *mut WindowPos) };
+            // A menu bar's menu opens below the drawn bar.
+            if position.flags & SWP_NOMOVE == 0 {
+                position.y += super::menu_draw::drop_offset(position.y);
+            }
             if position.flags & SWP_NOSIZE == 0 {
                 let packed = property(window, BORDERS) as usize;
                 let [left, top, right, bottom] =

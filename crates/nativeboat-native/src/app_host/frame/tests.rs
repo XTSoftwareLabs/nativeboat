@@ -1,7 +1,7 @@
 use super::*;
 use crate::app_host::{
-    CreateWindowExW, Hinstance, NativeMenuItem, WindowEvent, create, destroy_window,
-    lock_host_tests, set_window_menu,
+    CreateWindowExW, EndMenu, Hinstance, KillTimer, NativeMenuItem, SetTimer, WindowEvent, create,
+    destroy_window, lock_host_tests, set_window_menu,
 };
 
 fn options(title: &[u16]) -> WindowOptions<'_> {
@@ -132,12 +132,49 @@ fn content_sizes_leave_room_for_the_drawn_menu_bar() {
     let bare = outer((0, 0), style, false, dpi).1;
     let windows = outer((0, 0), style, true, dpi).1 - bare;
     let drawn = menu_bar_height(hwnd, style, dpi);
-    assert!(drawn > windows, "drawn {drawn}, Windows' {windows}");
+    let strip = bar_strip(hwnd);
+    assert_eq!(drawn, windows + strip, "Windows' {windows}, strip {strip}");
+    assert!(strip > 0);
+    // The rows take points from the client area for the bar, and paint
+    // with the frame.
+    let mut outer = WinRect::default();
+    let mut client = Point { x: 0, y: 0 };
+    // SAFETY: the window is live and the rectangle and point writable.
+    unsafe {
+        GetWindowRect(hwnd, &mut outer);
+        ClientToScreen(hwnd, &mut client);
+    }
+    let point = |x: i32, y: i32| ((y as isize & 0xffff) << 16) | (x as isize & 0xffff);
+    let below = point(client.x + 4, client.y - 1);
+    assert_eq!(message(hwnd, WM_NCHITTEST, 0, below), Some(HTMENU));
+    assert_ne!(
+        message(hwnd, WM_NCHITTEST, 0, point(client.x + 4, client.y + 4)),
+        Some(HTMENU)
+    );
+    assert!(message(hwnd, WM_NCHITTEST, 0, point(outer.left - 50, 0)).is_some());
+    for (kind, wparam) in [(WM_NCPAINT, 1), (WM_NCACTIVATE, 0)] {
+        assert!(message(hwnd, kind, wparam, 0).is_some());
+    }
+    // A press on them opens the button's menu above, in a menu loop a
+    // timer ends.
+    // SAFETY: a thread timer whose callback closes the menu loop.
+    unsafe { SetTimer(core::ptr::null_mut(), 0, 50, Some(end_menu)) };
+    assert!(message(hwnd, WM_NCLBUTTONDOWN, HTMENU as usize, below).is_some());
+    // Other presses there are Windows'.
+    assert!(message(hwnd, WM_NCLBUTTONDOWN, 0, below).is_some());
     // With no client area, the bar cannot be measured: Windows' height
     // stands in.
     place(window, None, Some((200, 1)));
     assert_eq!(device_client(window).1, 0);
-    assert_eq!(menu_bar_height(hwnd, style, dpi), windows);
+    assert_eq!(menu_bar_height(hwnd, style, dpi), windows + strip);
+}
+
+unsafe extern "system" fn end_menu(_: Hwnd, _: u32, timer: usize, _: u32) {
+    // SAFETY: ends this thread's menu loop and timer.
+    unsafe {
+        EndMenu();
+        KillTimer(core::ptr::null_mut(), timer);
+    }
 }
 
 #[test]

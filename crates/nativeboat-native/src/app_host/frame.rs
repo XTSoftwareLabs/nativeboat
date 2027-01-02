@@ -733,9 +733,45 @@ fn menu_bar_height(hwnd: Hwnd, style: u32, dpi: u32) -> i32 {
         (window.bottom - window.top) - (client.bottom - client.top) - bare
     } else {
         // A window with no client area, as when minimized, has no bar to
-        // measure: Windows' own height stands in.
-        outer((0, 0), style, true, dpi).1 - bare
+        // measure: Windows' own height and the drawn rows stand in.
+        outer((0, 0), style, true, dpi).1 - bare + bar_strip(hwnd)
     }
+}
+
+/// The rows a window's drawn menu bar adds below Windows' own, whose
+/// height Windows keeps whatever drawn buttons measure, so that the bar is
+/// as tall as Electron's; none without a drawn bar.
+pub(super) fn bar_strip(hwnd: Hwnd) -> i32 {
+    let Some(slot) = super::window_slot(Window(hwnd as usize)) else {
+        return 0;
+    };
+    // SAFETY: GetMenu accepts stale handles.
+    if unsafe { GetMenu(hwnd) }.is_null() || super::menu_draw::bar(slot).is_none() {
+        return 0;
+    }
+    // SAFETY: these queries accept any HWND.
+    let (style, dpi) = unsafe {
+        (
+            GetWindowLongPtrW(hwnd, GWL_STYLE) as u32,
+            GetDpiForWindow(hwnd),
+        )
+    };
+    let windows = outer((0, 0), style, true, dpi).1 - outer((0, 0), style, false, dpi).1;
+    (super::menu_draw::bar_height(dpi_scale(dpi)) - windows).max(0)
+}
+
+/// Whether a screen point is in the rows below a drawn menu bar.
+fn in_strip(window: Hwnd, lparam: isize) -> bool {
+    let (x, y) = (i32::from(lparam as i16), i32::from((lparam >> 16) as i16));
+    let mut outer = WinRect::default();
+    // SAFETY: the rectangle is writable; stale handles fail.
+    if unsafe { GetWindowRect(window, &mut outer) } == 0 {
+        return false;
+    }
+    super::menu_draw::strip_area(window).is_some_and(|area| {
+        let (x, y) = (x - outer.left, y - outer.top);
+        x >= area.left && x < area.right && y >= area.top && y < area.bottom
+    })
 }
 
 /// Centers a window on the work area of its display, as Electron does: at
@@ -990,6 +1026,43 @@ fn hit_test(window: Hwnd, lparam: isize) -> isize {
     }
 }
 
+const WM_NCPAINT: u32 = 0x0085;
+const WM_NCACTIVATE: u32 = 0x0086;
+const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+const HTMENU: isize = 5;
+
+/// Answers the non-client messages of a window with a drawn menu bar.
+fn strip_message(window: Hwnd, message: u32, wparam: usize, lparam: isize) -> isize {
+    // SAFETY: the window's own default handling.
+    let default = |lparam| unsafe { super::DefWindowProcW(window, message, wparam, lparam) };
+    match message {
+        WM_NCCALCSIZE => {
+            let result = default(lparam);
+            // SAFETY: the first of the RECTs NCCALCSIZE passes is writable,
+            // and is now the client area.
+            let rect = unsafe { &mut *(lparam as *mut WinRect) };
+            rect.top = (rect.top + bar_strip(window)).min(rect.bottom);
+            result
+        }
+        WM_NCPAINT | WM_NCACTIVATE => {
+            let result = default(lparam);
+            super::menu_draw::paint_strip(window);
+            result
+        }
+        WM_NCHITTEST if in_strip(window, lparam) => HTMENU,
+        // A press on the rows opens the menu of the button above them.
+        WM_NCLBUTTONDOWN if wparam as isize == HTMENU && in_strip(window, lparam) => {
+            let mut outer = WinRect::default();
+            // SAFETY: the rectangle is writable.
+            unsafe { GetWindowRect(window, &mut outer) };
+            let row =
+                super::menu_draw::strip_area(window).map_or(0, |area| outer.top + area.top - 1);
+            default((lparam & 0xffff) | (((row & 0xffff) as isize) << 16))
+        }
+        _ => default(lparam),
+    }
+}
+
 /// Answers the messages that window geometry depends on.
 pub(super) fn message(window: Hwnd, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
     let frame = frame(window)?;
@@ -1007,6 +1080,13 @@ pub(super) fn message(window: Hwnd, message: u32, wparam: usize, lparam: isize) 
         // The whole window is client area.
         WM_NCCALCSIZE if frameless => Some(0),
         WM_NCHITTEST if frameless => Some(hit_test(window, lparam)),
+        // A drawn menu bar takes its rows below Windows' bar from the client
+        // area, paints them with the frame, and opens its menus from them.
+        WM_NCCALCSIZE | WM_NCPAINT | WM_NCACTIVATE | WM_NCHITTEST | WM_NCLBUTTONDOWN
+            if bar_strip(window) > 0 =>
+        {
+            Some(strip_message(window, message, wparam, lparam))
+        }
         // F10 or a lone Alt enters no menu loop in a window without a menu
         // bar, as in Chromium, so the keys that follow reach the page.
         // Alt with a character (Alt+Space) still opens the window menu.

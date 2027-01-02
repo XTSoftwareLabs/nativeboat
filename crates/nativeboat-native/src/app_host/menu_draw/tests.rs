@@ -242,18 +242,13 @@ fn item(label: &str, id: u16) -> NativeMenuItem {
     }
 }
 
-#[link(name = "user32", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn GetMenu(window: Hwnd) -> *mut c_void;
-    fn GetMenuItemRect(window: Hwnd, menu: *mut c_void, item: u32, rect: *mut WinRect) -> i32;
-}
-
 #[link(name = "gdi32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GetPixel(dc: Hdc, x: i32, y: i32) -> u32;
+    fn SelectClipRgn(dc: Hdc, region: *mut c_void) -> i32;
 }
 
-/// Draws a bar row in a state onto a bitmap; returns the color at the
+/// Draws a bar or popup row in a state onto a bitmap; returns the color at the
 /// button's corner and whether a label was drawn over it.
 fn drawn_button(data: usize, state: u32) -> (u32, bool) {
     let (width, height) = (80, 26);
@@ -280,6 +275,9 @@ fn drawn_button(data: usize, state: u32) -> (u32, bool) {
             data,
         };
         assert!(draw(&raw const item as isize));
+        // A popup's row keeps Windows from drawing over it by clipping it
+        // out; its pixels are read without the clip.
+        SelectClipRgn(dc, core::ptr::null_mut());
         let corner = GetPixel(dc, 1, 1);
         let inked = (0..width).any(|x| (0..height).any(|y| GetPixel(dc, x, y) != corner));
         super::super::SelectObject(dc, previous);
@@ -331,27 +329,44 @@ fn framed_menu_bars_are_drawn_as_electrons() {
             enabled: false,
             ..item("Help", 3)
         },
+        NativeMenuItem {
+            separator: true,
+            ..item("", 0)
+        },
+        NativeMenuItem {
+            submenu: true,
+            children: vec![item("", 6)],
+            ..item("Edit", 0)
+        },
     ];
     super::super::set_window_menu(window, &items).unwrap();
     let slot = super::super::window_slot(window).unwrap();
     let drawn = bar(slot).unwrap();
     let scale = drawn.scale;
-    // The bar takes Electron's 26 pixels of the window, not Windows' 20,
-    // and its buttons are as wide as their labels with their padding.
+    // The bar takes Electron's 26 pixels of the window, not Windows' 20:
+    // rows below Windows' bar make up the difference. Its buttons are as
+    // wide as their labels with their padding.
     let mut rect = WinRect::default();
     // SAFETY: the window is live with its menu bar.
     unsafe { GetMenuItemRect(owner, GetMenu(owner), 0, &mut rect) };
     let (width, height) = bar_button(scale, drawn.rows[0].width);
+    let strip = super::super::frame::bar_strip(owner);
     assert_eq!(
-        (
-            without - client(),
-            rect.right - rect.left,
-            rect.bottom - rect.top
-        ),
-        (px(scale, BAR_HEIGHT), width, height),
-        "scale {scale}, label {}",
-        drawn.rows[0].width
+        (without - client(), rect.right - rect.left),
+        (px(scale, BAR_HEIGHT), width),
+        "scale {scale}, label {}, strip {strip}, button height {}",
+        drawn.rows[0].width,
+        rect.bottom - rect.top
     );
+    assert!(strip > 0);
+    let area = strip_area(owner).unwrap();
+    assert!(area.bottom - area.top >= strip);
+    let mut outer = WinRect::default();
+    // SAFETY: the window is live.
+    unsafe { super::super::GetWindowRect(owner, &mut outer) };
+    assert_eq!(outer.top + area.top, rect.bottom);
+    // No bar menu is open to move down.
+    assert_eq!(drop_offset(rect.bottom), 0);
     // Windows measures the buttons, and the rows of their menus.
     let base = (slot + 1) << BAR_SHIFT;
     let mut measured = MeasureItem {
@@ -365,8 +380,9 @@ fn framed_menu_bars_are_drawn_as_electrons() {
     assert!(measure(&raw mut measured as isize));
     assert_eq!(
         (measured.width as i32, measured.height as i32),
-        (width, height)
+        (width - drawn.bar_extra, height)
     );
+    assert!(drawn.bar_extra > 0);
     measured.data = base + 2;
     assert!(measure(&raw mut measured as isize));
     assert_eq!(measured.height as i32, row_height(scale, false, true, true));
@@ -378,7 +394,17 @@ fn framed_menu_bars_are_drawn_as_electrons() {
     // A button is white, or gray with its menu open, under its label.
     assert_eq!(drawn_button(base + 1, ODS_NOACCEL), (BACKGROUND, true));
     assert_eq!(drawn_button(base + 1, ODS_SELECTED), (OPEN, true));
+    // The open button's gray reaches down the rows below the bar.
+    assert_eq!(drawn.open.get(), Some((0, 80)));
+    paint_strip(owner);
+    fill_strip(owner, Some((area.right, area.right + 4)), OPEN);
+    assert_eq!(drawn_button(base + 1, ODS_NOACCEL), (BACKGROUND, true));
+    assert_eq!(drawn.open.get(), None);
+    paint_strip(owner);
     assert_eq!(drawn_button(base + 3, ODS_SELECTED), (BACKGROUND, true));
+    // A separator's button, and a row, with no label show no text.
+    assert_eq!(drawn_button(base + 4, 0), (BACKGROUND, false));
+    assert_eq!(drawn_button(base + 6, 0), (BACKGROUND, false));
     // Typing a letter in the bar picks the button with that access key.
     // SAFETY: the window is live with its menu bar.
     let menu = unsafe { GetMenu(owner) } as isize;
@@ -390,6 +416,10 @@ fn framed_menu_bars_are_drawn_as_electrons() {
         super::super::window_procedure(owner, 0x0211, 0, 0);
         assert_eq!(BAR_OPEN.load(Ordering::Acquire), slot + 1);
         assert_ne!(HOOK.load(Ordering::Relaxed), 0);
+        // Its menus open below the drawn bar, and their submenus where
+        // Windows puts them.
+        assert_eq!(drop_offset(rect.bottom), area.bottom - area.top);
+        assert_eq!(drop_offset(rect.bottom + 40), 0);
         super::super::window_procedure(owner, 0x0211, 0, 0);
         menu_select(owner, (super::super::MF_GRAYED as usize) << 16, menu);
         // A popup's loop leaves the bar's as it is.

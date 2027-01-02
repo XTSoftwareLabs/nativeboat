@@ -89,6 +89,9 @@ pub(super) struct DrawItem {
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GetDpiForWindow(window: Hwnd) -> u32;
+    fn GetMenu(window: Hwnd) -> *mut c_void;
+    fn GetMenuItemRect(window: Hwnd, menu: *mut c_void, item: u32, rect: *mut WinRect) -> i32;
+    fn GetWindowDC(window: Hwnd) -> Hdc;
     fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
     fn SystemParametersInfoForDpi(
         action: u32,
@@ -430,6 +433,35 @@ impl Columns {
 
 /// The size of a menu bar button with a label of a width, in device
 /// pixels.
+/// A font's average letter width as Windows measures it for menus: the
+/// width of the 52 Latin letters over 52, rounded.
+fn letter_width(owner: Hwnd, font: &LogFont) -> i32 {
+    let letters: Vec<u16> = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        .encode_utf16()
+        .collect();
+    let mut size = super::WinSize {
+        width: 0,
+        height: 0,
+    };
+    // SAFETY: the font and DC are released below, and GDI fails calls on
+    // null handles; the text and size are live for the call.
+    unsafe {
+        let made = CreateFontIndirectW(font);
+        let dc = super::GetDC(owner);
+        let previous = super::SelectObject(dc, made);
+        super::GetTextExtentPoint32W(dc, letters.as_ptr(), letters.len() as i32, &mut size);
+        super::SelectObject(dc, previous);
+        super::ReleaseDC(owner, dc);
+        super::DeleteObject(made);
+    }
+    (size.width / 26 + 1) / 2
+}
+
+/// The height of a drawn menu bar, in device pixels.
+pub(super) fn bar_height(scale: f64) -> i32 {
+    px(scale, BAR_HEIGHT)
+}
+
 pub(super) fn bar_button(scale: f64, label: i32) -> (i32, i32) {
     (label + 2 * px(scale, BAR_PADDING), px(scale, BAR_HEIGHT))
 }
@@ -532,6 +564,9 @@ pub(super) struct Popup {
     scale: f64,
     /// The width Windows adds to drawn rows for a check mark.
     check: i32,
+    /// The width Windows adds to drawn menu bar buttons: twice the average
+    /// width of its menu font's letters.
+    bar_extra: i32,
     font: GdiObject,
     /// The GDI+ session that draws marks and arrows as Chromium's vector
     /// icons; without one they are text.
@@ -539,6 +574,11 @@ pub(super) struct Popup {
     background: GdiObject,
     rows: Vec<Row>,
     menus: Vec<Menu>,
+    /// The window the popup or bar belongs to.
+    owner: Hwnd,
+    /// A bar's open button, by its left and right edges in window
+    /// coordinates, whose gray reaches down the rows below Windows' bar.
+    open: core::cell::Cell<Option<(i32, i32)>>,
 }
 
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -584,17 +624,25 @@ impl Popup {
         if unsafe { GdiplusStartup(&mut gdiplus, &input, core::ptr::null_mut()) } != 0 {
             gdiplus = 0;
         }
+        let bar_extra = if found != 0 {
+            2 * letter_width(owner, &metrics.menu_font)
+        } else {
+            0
+        };
         // SAFETY: CreateSolidBrush has no pointer preconditions.
         let background = unsafe { super::CreateSolidBrush(BACKGROUND) };
         Self {
             base: 0,
             scale,
             check,
+            bar_extra,
             font,
             gdiplus,
             background,
             rows: Vec::new(),
             menus: Vec::new(),
+            owner,
+            open: core::cell::Cell::new(None),
         }
     }
 
@@ -831,7 +879,7 @@ pub(super) fn replace_bar(slot: usize, bar: Option<Popup>) -> Option<Popup> {
     (old != 0).then(|| *unsafe { alloc::boxed::Box::from_raw(old as *mut Popup) })
 }
 
-fn bar(slot: usize) -> Option<&'static Popup> {
+pub(super) fn bar(slot: usize) -> Option<&'static Popup> {
     let raw = BARS.get(slot)?.load(Ordering::Acquire);
     // SAFETY: a bar stays in the table until replaced, on this thread,
     // never while Windows draws it.
@@ -858,6 +906,100 @@ fn showing(menu: isize) -> Option<(&'static Popup, &'static Menu)> {
                 .find(|shown| shown.handle as isize == menu)?;
             Some((popup, found))
         })
+}
+
+/// The rows between the bottom of Windows' menu bar and the client area, in
+/// window coordinates: Windows' border under the bar and the rows that make
+/// the bar as tall as Electron's. `None` without a menu bar.
+pub(super) fn strip_area(owner: Hwnd) -> Option<WinRect> {
+    let mut item = WinRect::default();
+    let mut window = WinRect::default();
+    let mut client = WinRect::default();
+    let mut origin = super::frame::Point { x: 0, y: 0 };
+    // SAFETY: the rectangles and point are writable; stale handles fail.
+    unsafe {
+        let menu = GetMenu(owner);
+        if menu.is_null()
+            || GetMenuItemRect(owner, menu, 0, &mut item) == 0
+            || super::GetWindowRect(owner, &mut window) == 0
+        {
+            return None;
+        }
+        super::GetClientRect(owner, &mut client);
+        super::ClientToScreen(owner, &mut origin);
+    }
+    let left = origin.x - window.left;
+    let area = WinRect {
+        left,
+        top: item.bottom - window.top,
+        right: left + client.right,
+        bottom: origin.y - window.top,
+    };
+    (area.bottom > area.top && area.right > area.left).then_some(area)
+}
+
+/// Fills the rows below a window's menu bar, or a button's part of them.
+fn fill_strip(owner: Hwnd, span: Option<(i32, i32)>, color: u32) {
+    let Some(mut area) = strip_area(owner) else {
+        return;
+    };
+    if let Some((left, right)) = span {
+        area.left = area.left.max(left);
+        area.right = area.right.min(right);
+    }
+    if area.right <= area.left {
+        return;
+    }
+    // SAFETY: the window's DC is released and the brush deleted after the
+    // fill.
+    unsafe {
+        let dc = GetWindowDC(owner);
+        if dc.is_null() {
+            return;
+        }
+        let brush = super::CreateSolidBrush(color);
+        super::FillRect(dc, &area, brush);
+        super::DeleteObject(brush);
+        super::ReleaseDC(owner, dc);
+    }
+}
+
+/// Paints the rows below a drawn menu bar, after Windows painted the
+/// window's frame: white, and gray under an open button.
+pub(super) fn paint_strip(owner: Hwnd) {
+    let Some(slot) = super::window_slot(super::Window(owner as usize)) else {
+        return;
+    };
+    let Some(drawn) = bar(slot) else {
+        return;
+    };
+    fill_strip(owner, None, BACKGROUND);
+    if let Some(span) = drawn.open.get() {
+        fill_strip(owner, Some(span), OPEN);
+    }
+}
+
+/// How far a bar's menu moves down so that it opens below the drawn bar, as
+/// Electron's do, not below Windows' shorter one: the rows between them
+/// when the menu would open at the bottom of Windows' bar, at screen row
+/// `y`.
+pub(super) fn drop_offset(y: i32) -> i32 {
+    let open = BAR_OPEN.load(Ordering::Acquire);
+    let Some(drawn) = open.checked_sub(1).and_then(bar) else {
+        return 0;
+    };
+    let owner = drawn.owner;
+    let Some(area) = strip_area(owner) else {
+        return 0;
+    };
+    let mut window = WinRect::default();
+    // SAFETY: the rectangle is writable.
+    unsafe { super::GetWindowRect(owner, &mut window) };
+    if y == window.top + area.top {
+        area.bottom - area.top
+    } else {
+        0
+    }
 }
 
 /// Notes that a window's menu bar opened its menus: they pass over
@@ -912,7 +1054,7 @@ pub(super) fn measure(lparam: isize) -> bool {
     };
     if row.bar {
         let (width, height) = bar_button(popup.scale, row.width);
-        item.width = width as u32;
+        item.width = (width - popup.bar_extra).max(0) as u32;
         item.height = height as u32;
         return true;
     }
@@ -976,20 +1118,37 @@ pub(super) fn draw(lparam: isize) -> bool {
         } else {
             0
         };
-        // SAFETY: the font is live and the label is a valid UTF-16 slice.
-        unsafe {
-            let previous = super::SelectObject(dc, popup.font);
-            super::SetTextColor(dc, if enabled { LABEL } else { DISABLED });
-            super::SetBkMode(dc, TRANSPARENT);
-            DrawTextW(
-                dc,
-                row.label.as_ptr(),
-                row.label.len() as i32,
-                &mut area,
-                prefix | DT_SINGLELINE | DT_NOCLIP,
-            );
-            super::SelectObject(dc, previous);
+        // Windows reads text it is given even when told it has none, and an
+        // empty label has no text to point to: a separator's button shows
+        // none.
+        if !row.label.is_empty() {
+            // SAFETY: the font is live and the label is a valid UTF-16 slice.
+            unsafe {
+                let previous = super::SelectObject(dc, popup.font);
+                super::SetTextColor(dc, if enabled { LABEL } else { DISABLED });
+                super::SetBkMode(dc, TRANSPARENT);
+                DrawTextW(
+                    dc,
+                    row.label.as_ptr(),
+                    row.label.len() as i32,
+                    &mut area,
+                    prefix | DT_SINGLELINE | DT_NOCLIP,
+                );
+                super::SelectObject(dc, previous);
+            }
         }
+        // The button reaches down the rows below Windows' bar.
+        let (left, right) = (rect.left, rect.right);
+        if open {
+            popup.open.set(Some((left, right)));
+        } else if popup.open.get().is_some_and(|(shown, _)| shown == left) {
+            popup.open.set(None);
+        }
+        fill_strip(
+            popup.owner,
+            Some((left, right)),
+            if open { OPEN } else { BACKGROUND },
+        );
         return true;
     }
     fill(rect.left, rect.top, rect.right, rect.bottom, BACKGROUND);
@@ -1012,6 +1171,10 @@ pub(super) fn draw(lparam: isize) -> bool {
         fill(rect.left, top, rect.right, bottom, HOVER);
     }
     let text = |font: GdiObject, color: u32, units: &[u16], left: i32, right: i32, format: u32| {
+        // Empty text has nothing to point to, which Windows would read.
+        if units.is_empty() {
+            return;
+        }
         let mut area = WinRect {
             left,
             top,
