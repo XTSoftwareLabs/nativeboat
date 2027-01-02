@@ -870,6 +870,38 @@ fn slots_grow_to_the_keys_objects_made_alike_had() {
     drop((first, second, further, again, map, own));
 }
 
+/// Objects made alike with more properties than shapes share at first
+/// come to share one: each of the first goes a key further along the
+/// shared path before keeping a shape of its own. Objects used as maps,
+/// whose keys no other object has, keep their own.
+#[test]
+fn objects_made_alike_with_many_keys_come_to_share_a_shape() {
+    let names: Vec<String> = (0..30).map(|index| format!("k{index}")).collect();
+    let made = |names: &[String]| {
+        let object = Object::new(None, Kind::Ordinary);
+        for name in names {
+            object.define(Key::name(name), data(1.0));
+        }
+        object
+    };
+    let shape = |object: &Object| object.data().properties.shape.clone().unwrap();
+    let objects: Vec<Object> = (0..20).map(|_| made(&names)).collect();
+    assert!(shape(&objects[0]).shared.is_none());
+    assert!(shape(&objects[13]).shared.is_none());
+    let shared = shape(&objects[19]);
+    assert!(shared.shared.is_some());
+    assert!(Rc::ptr_eq(&shared, &shape(&objects[16])));
+    assert_eq!(shared.position(&Key::name("k25")), Some(25));
+    assert_eq!(shared.position(&Key::name("k30")), None);
+    let maps: Vec<Object> = (0..3)
+        .map(|map| {
+            let keys: Vec<String> = (0..20).map(|index| format!("m{map}.{index}")).collect();
+            made(&keys)
+        })
+        .collect();
+    assert!(maps.iter().all(|map| shape(map).shared.is_none()));
+}
+
 /// Objects used as maps lead from the root shape to a shape for each first
 /// key: objects with the same first key still share theirs, and the
 /// transitions of objects gone are dropped.

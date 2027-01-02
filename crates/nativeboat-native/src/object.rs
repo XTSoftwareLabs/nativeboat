@@ -233,6 +233,9 @@ struct Shape {
     index: Option<alloc::boxed::Box<Index>>,
     /// Set for a shared shape.
     shared: Option<Shared>,
+    /// For a shape of an object's own, the shared shape the object left,
+    /// held so that objects made alike see others went that way.
+    origin: Option<Rc<Shape>>,
 }
 
 /// What a shared shape keeps beyond its keys.
@@ -298,11 +301,16 @@ struct Index {
     indexed: usize,
 }
 
-/// Shapes with more keys than this are not shared, so a shared shape never
-/// needs a table: objects used as maps would otherwise make a shape, each a
-/// copy of the last, for every key they add. Index keys, as maps by number
-/// use, are not shared either.
+/// Shapes with more keys than this are shared only where another object
+/// went before: objects used as maps would otherwise make a shape, each a
+/// copy of the last with a table of its own, for every key they add, while
+/// objects a constructor makes alike, with more properties, share one
+/// instead of each keeping its own. Index keys, as maps by number use, are
+/// not shared either.
 const SHARED_KEYS: usize = LINEAR_PROPERTIES;
+
+/// Shapes with more keys than this are never shared.
+const MOST_SHARED_KEYS: usize = 64;
 
 /// A fingerprint's bit in [`Shape::bloom`].
 fn bloom_bit(fingerprint: u64) -> u64 {
@@ -316,6 +324,7 @@ impl Shape {
             removed: 0,
             bloom: 0,
             index: None,
+            origin: None,
             shared: shared.then(|| Shared {
                 transitions: RefCell::new(alloc::collections::BTreeMap::new()),
                 last: RefCell::new(Weak::new()),
@@ -334,6 +343,7 @@ impl Shape {
             bloom: self.bloom,
             index: self.index.clone(),
             shared: None,
+            origin: None,
         }
     }
 
@@ -652,14 +662,39 @@ impl Properties {
         let sharable = !matches!(entry.key, Some(Key::Index(_)));
         let shared = match &self.shape {
             None if sharable => root_shape(),
-            Some(shape) if sharable && shape.shared.is_some() && shape.keys.len() < SHARED_KEYS => {
+            // Past the first keys, a shape leads on only from a shape
+            // another object holds, or a later shape's path or an object
+            // that left it: the first objects made alike keep their own,
+            // each taking the shared path a key further for the next.
+            Some(shape)
+                if sharable
+                    && shape.shared.is_some()
+                    && (shape.keys.len() < SHARED_KEYS
+                        || (shape.keys.len() < MOST_SHARED_KEYS
+                            && Rc::strong_count(shape) > 1)) =>
+            {
                 Some(shape.clone())
             }
             _ => None,
         };
         match shared {
             Some(shape) => self.shape = Some(shape.follow(entry)),
-            None => self.own_shape().push(entry),
+            None => {
+                // An object that leaves a shared shape no other went on from
+                // holds it, for the next made alike to go a key further.
+                let left = self
+                    .shape
+                    .as_ref()
+                    .filter(|shape| {
+                        sharable && shape.shared.is_some() && shape.keys.len() < MOST_SHARED_KEYS
+                    })
+                    .cloned();
+                let own = self.own_shape();
+                if left.is_some() {
+                    own.origin = left;
+                }
+                own.push(entry);
+            }
         }
         if self.slots.len() == self.slots.capacity() {
             self.grow();
