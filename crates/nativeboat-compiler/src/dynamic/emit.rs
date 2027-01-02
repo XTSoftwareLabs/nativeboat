@@ -2185,6 +2185,19 @@ impl Emitter<'_> {
             self.function_body(scope, params, body, &prologue, generator);
         self.strict = previous_strict;
         let label = item_label(name);
+        // A name of the module's static strings, which the function takes
+        // without a copy; the empty name needs none, and coroutines, which
+        // their factories name, take Rust text.
+        let make = if callable != Callable::Normal
+            || name.is_empty()
+            || name.len() > STATIC_STRING_UNITS
+        {
+            format!("realm.function({}, ", rust_str(name))
+        } else {
+            let units: Vec<u16> = name.encode_utf16().collect();
+            format!("realm.function_named({}.str(), ", self.static_str(&units))
+        };
+        // Coroutine factories take the name as Rust text.
         let name = rust_str(name);
         let sloppy_this = if !arrow && !strict {
             "let this = ops::sloppy_this(realm, this);\n"
@@ -2223,7 +2236,7 @@ impl Emitter<'_> {
                 &label,
                 &captures,
                 parameters,
-                &format!("realm.function({name}, {length}, {constructor}, "),
+                &format!("{make}{length}, {constructor}, "),
                 "::nativeboat_native::Completion",
                 &format!("{sloppy_this}{head}{code}{result}"),
             );
@@ -2243,7 +2256,7 @@ impl Emitter<'_> {
         let maker = match callable {
             Callable::Normal => {
                 return format!(
-                    "{{\n{captures}{record}let __function = realm.function({name}, {length}, {constructor}, move |realm: &mut Realm, this: Value, args: &[Value]| -> ::nativeboat_native::Completion {{\n{taken}{sloppy_this}{head}{code}{result}\n}});\n{register}Value::Object(__function)\n}}"
+                    "{{\n{captures}{record}let __function = {make}{length}, {constructor}, move |realm: &mut Realm, this: Value, args: &[Value]| -> ::nativeboat_native::Completion {{\n{taken}{sloppy_this}{head}{code}{result}\n}});\n{register}Value::Object(__function)\n}}"
                 );
             }
             Callable::Generator => "generator_function",

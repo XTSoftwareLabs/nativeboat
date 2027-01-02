@@ -211,6 +211,14 @@ fn functions_have_names_lengths_and_constructor_prototypes() {
     assert!(ops::strict_equals(&constructor, &value));
     let arrow = realm.function("", 0, false, |_, _, _| Ok(Value::Undefined));
     assert!(arrow.own_property(&Key::name("prototype")).is_none());
+    // A name given as a JS string is the function's name as it is.
+    static NAME: crate::string::StaticStr<5> = crate::string::StaticStr::new("given");
+    let named = realm.function_named(NAME.header.str(), 1, false, |_, _, _| Ok(Value::Null));
+    let value = Value::Object(named);
+    let name = ops::get(&mut realm, &value, &Key::name("name")).unwrap();
+    assert!(ops::strict_equals(&name, &Value::str("given")));
+    let length = ops::get(&mut realm, &value, &Key::name("length")).unwrap();
+    assert!(ops::strict_equals(&length, &Value::Number(1.0)));
 }
 
 #[test]
