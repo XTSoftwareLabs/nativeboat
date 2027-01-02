@@ -417,6 +417,24 @@ fn dropped_bindings_leave_the_registry_at_once() {
 }
 
 #[test]
+fn functions_record_what_they_captured() {
+    let function = object();
+    let held = object();
+    let traced = |function: &Object| {
+        let mut count = 0;
+        function.data().trace(&mut |_| count += 1);
+        count
+    };
+    // Nothing traceable captured records nothing.
+    captured(&function, &mut [None, edge(&Value::Number(1.0))]);
+    assert_eq!(traced(&function), 0);
+    let mut edges = [edge(&held), None, edge(&Value::Object(held.clone()))];
+    captured(&function, &mut edges);
+    assert_eq!(traced(&function), 2);
+    assert!(edges.iter().all(Option::is_none));
+}
+
+#[test]
 fn dropped_objects_leave_the_registry_at_once() {
     let empty = || {
         with_registry(|registry| {

@@ -114,11 +114,16 @@ pub fn edge<T: Traced + ?Sized>(captured: &T) -> Option<Edge> {
 }
 
 /// Records what the closure of the compiled function `function` captured.
+/// The edges are counted first: collected unsized, the few most closures
+/// capture would be allocated for four and then moved to fit.
 pub fn captured(function: &crate::object::Object, edges: &mut [Option<Edge>]) {
-    let edges: Vec<Edge> = edges.iter_mut().filter_map(Option::take).collect();
-    if !edges.is_empty() {
-        function.data_mut().set_captured(edges.into_boxed_slice());
+    let count = edges.iter().filter(|edge| edge.is_some()).count();
+    if count == 0 {
+        return;
     }
+    let mut taken = Vec::with_capacity(count);
+    taken.extend(edges.iter_mut().filter_map(Option::take));
+    function.data_mut().set_captured(taken.into_boxed_slice());
 }
 
 /// A traced node, held for the length of a collection.
