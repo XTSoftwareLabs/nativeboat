@@ -720,6 +720,10 @@ pub enum Kind {
         /// something first looks at the function's own properties, so the
         /// many functions never constructed make no object and no cycle.
         pending_prototype: Option<Object>,
+        /// What a compiled closure captured, for the cycle collector. Kept
+        /// here rather than on every object, so that other objects stay
+        /// smaller.
+        captured: Option<alloc::boxed::Box<[crate::gc::Edge]>>,
     },
     /// A native built-in with distinct call and construction behavior.
     BuiltinConstructor {
@@ -840,8 +844,6 @@ pub struct ObjectData {
     properties: Properties,
     /// What few objects have, kept apart so that the others stay small.
     rare: Option<alloc::boxed::Box<Rare>>,
-    /// What a compiled function's closure captured, for the cycle collector.
-    captured: Option<alloc::boxed::Box<[crate::gc::Edge]>>,
     /// Where the collector's registry lists the object, which it leaves
     /// when it is dropped; `u32::MAX` for objects of other threads.
     pub(crate) registered: u32,
@@ -855,6 +857,9 @@ struct Rare {
     /// Private class elements, keyed by their class's private names. They are
     /// invisible to property operations and reflection.
     private: Vec<(Symbol, Property)>,
+    /// What the call behavior of an object other than a compiled function,
+    /// such as a bound function, captured, for the cycle collector.
+    captured: Option<alloc::boxed::Box<[crate::gc::Edge]>>,
 }
 
 /// How many objects are alive, as `NATIVEBOAT_TRACE_MEMORY` reports.
@@ -961,7 +966,18 @@ impl ObjectData {
         {
             visit(Target::Cell(binding));
         }
-        for edge in self.captured.iter().flatten() {
+        let captured = match &self.kind {
+            Kind::Function {
+                captured: Some(edges),
+                ..
+            } => &edges[..],
+            _ => self
+                .rare
+                .as_ref()
+                .and_then(|rare| rare.captured.as_deref())
+                .unwrap_or(&[]),
+        };
+        for edge in captured {
             match edge {
                 crate::gc::Edge::Cell(cell) => {
                     if let Some(cell) = cell.upgrade() {
@@ -1073,7 +1089,17 @@ impl ObjectData {
             }
             _ => {}
         }
-        if self.captured.is_some() {
+        if matches!(
+            self.kind,
+            Kind::Function {
+                captured: Some(_),
+                ..
+            }
+        ) || self
+            .rare
+            .as_ref()
+            .is_some_and(|rare| rare.captured.is_some())
+        {
             return Some("[[Captured]]".into());
         }
         None
@@ -1133,9 +1159,13 @@ impl ObjectData {
         alloc::format!("{kind} {} {{{keys}}}", constructor.unwrap_or_default())
     }
 
-    /// Records what a compiled function's closure captured.
+    /// Records what a function's call behavior captured: a compiled
+    /// function in its kind, others, such as bound functions, apart.
     pub(crate) fn set_captured(&mut self, edges: alloc::boxed::Box<[crate::gc::Edge]>) {
-        self.captured = Some(edges);
+        match &mut self.kind {
+            Kind::Function { captured, .. } => *captured = Some(edges),
+            _ => self.rare_mut().captured = Some(edges),
+        }
     }
 
     /// Drops what the object holds, as the cycle collector does to garbage;
@@ -1148,6 +1178,7 @@ impl ObjectData {
         let Rare {
             mapped_arguments,
             private,
+            ..
         } = self.rare.take().map(|rare| *rare).unwrap_or_default();
         for stored in properties.into_slots() {
             match stored {
@@ -1166,7 +1197,6 @@ impl ObjectData {
             }
         }
         drop(mapped_arguments);
-        self.captured = None;
         let kind = core::mem::replace(&mut self.kind, Kind::Ordinary);
         match kind {
             Kind::Array(array) => dropped.extend(array.elements.into_iter().flatten()),
@@ -1450,7 +1480,6 @@ impl Object {
             kind,
             properties: Properties::with_capacity(properties),
             rare: None,
-            captured: None,
             registered: u32::MAX,
         }));
         crate::gc::register_object(&object);

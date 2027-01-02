@@ -418,7 +418,16 @@ fn dropped_bindings_leave_the_registry_at_once() {
 
 #[test]
 fn functions_record_what_they_captured() {
-    let function = object();
+    let function = Object::new(
+        None,
+        Kind::Function {
+            code: alloc::rc::Rc::new(|_, _, _| Ok(Value::Undefined)),
+            constructor: false,
+            realm: 0,
+            pending_prototype: None,
+            captured: None,
+        },
+    );
     let held = object();
     let traced = |function: &Object| {
         let mut count = 0;
@@ -432,6 +441,10 @@ fn functions_record_what_they_captured() {
     captured(&function, &mut edges);
     assert_eq!(traced(&function), 2);
     assert!(edges.iter().all(Option::is_none));
+    // Other objects, such as bound functions, keep theirs apart.
+    let plain = object();
+    captured(&plain, &mut [edge(&held)]);
+    assert_eq!(traced(&plain), 1);
 }
 
 #[test]

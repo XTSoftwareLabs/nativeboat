@@ -777,6 +777,7 @@ fn deletion_membership_calls_and_construction() {
             constructor: true,
             realm: 0,
             pending_prototype: None,
+            captured: None,
         },
     );
     trap.define(
@@ -790,6 +791,7 @@ fn deletion_membership_calls_and_construction() {
                         constructor: false,
                         realm: 0,
                         pending_prototype: None,
+                        captured: None,
                     },
                 )),
                 set: None,
