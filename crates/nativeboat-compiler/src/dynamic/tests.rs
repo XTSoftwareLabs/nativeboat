@@ -6001,6 +6001,8 @@ fn modules_too_large_for_one_crate_compile_in_parts_that_behave_the_same() {
         assert!(main[0].contains("pub fn P"));
         assert!(main[0].contains("pub static P"));
         assert!(main.last().unwrap().contains("fn m"));
+        // A function's items end in its name, which samples then show.
+        assert!(main.iter().any(|part| part.contains("_add(realm")));
         assert_eq!(print_result(&split), expected, "{limit}");
     }
 }

@@ -617,6 +617,23 @@ pub(super) fn rust_str(text: &str) -> String {
     format!("{text:?}")
 }
 
+/// A function's name as the end of its Rust items' names, so stack samples
+/// of a compiled program name the function: `_` and the name's ASCII
+/// letters, digits and underscores, at most 40 of them; nothing for a
+/// function without any.
+fn item_label(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(40)
+        .collect();
+    if kept.is_empty() {
+        String::new()
+    } else {
+        format!("_{kept}")
+    }
+}
+
 /// The JavaScript text of a function whose source is `text`, as
 /// `Function.prototype.toString` gives it: TypeScript's types, `this`
 /// parameters and other type-only syntax are removed, as `tsc` emits it.
@@ -2050,20 +2067,22 @@ impl Emitter<'_> {
     }
 
     /// A function value of a split module whose body became the Rust
-    /// function `body` returning `returns`. A Rust function beside it makes
-    /// the value with `make` (`realm.function` or a coroutine maker) from a
-    /// closure calling the body, so the code creating it holds no closure of
-    /// its own. The part ends once it is large enough.
+    /// function `body` returning `returns`, its items' names ending in
+    /// `label`. A Rust function beside it makes the value with `make`
+    /// (`realm.function` or a coroutine maker) from a closure calling the
+    /// body, so the code creating it holds no closure of its own. The part
+    /// ends once it is large enough.
     fn outlined_closure(
         &mut self,
+        label: &str,
         captures: &str,
         parameters: &[(String, &str)],
         make: &str,
         returns: &str,
         body: &str,
     ) -> String {
-        let function = self.item_name("f", self.outlined);
-        let maker = self.item_name("v", self.outlined);
+        let function = format!("{}{label}", self.item_name("f", self.outlined));
+        let maker = format!("{}{label}", self.item_name("v", self.outlined));
         self.outlined += 1;
         let declared = parameters
             .iter()
@@ -2143,6 +2162,7 @@ impl Emitter<'_> {
         let (head, code, result, length) =
             self.function_body(scope, params, body, &prologue, generator);
         self.strict = previous_strict;
+        let label = item_label(name);
         let name = rust_str(name);
         let sloppy_this = if !arrow && !strict {
             "let this = ops::sloppy_this(realm, this);\n"
@@ -2178,6 +2198,7 @@ impl Emitter<'_> {
             && callable == Callable::Normal
         {
             return self.outlined_closure(
+                &label,
                 &captures,
                 parameters,
                 &format!("realm.function({name}, {length}, {constructor}, "),
@@ -2209,6 +2230,7 @@ impl Emitter<'_> {
         };
         if let Some(parameters) = &outlined {
             return self.outlined_closure(
+                &label,
                 &captures,
                 parameters,
                 &format!("::nativeboat_native::coroutine::{maker}(realm, {name}, {length}, "),
