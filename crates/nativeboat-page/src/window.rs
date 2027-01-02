@@ -21,6 +21,17 @@ use nativeboat_win32::{
     PointerKind, WindowId,
 };
 
+/// Where the pointer last was over a page, in CSS pixels at the zoom they
+/// were taken at, with the buttons and modifiers held then.
+#[derive(Clone, Copy)]
+struct Pointed {
+    x: f32,
+    y: f32,
+    buttons: u16,
+    modifiers: Modifiers,
+    zoom: f32,
+}
+
 /// A page and the native window that shows it.
 pub struct PageWindow {
     page: Rc<DocumentPage>,
@@ -32,9 +43,8 @@ pub struct PageWindow {
     rendered: Cell<Option<(RenderState, [f32; 4])>>,
     /// The target, button and click count of the last press.
     pressed: Cell<Option<(Option<NodeId>, i16, u32)>>,
-    /// Where the pointer last was over the page, with the buttons and
-    /// modifiers held then; none once it left.
-    pointed: Cell<Option<(f32, f32, u16, Modifiers)>>,
+    /// Where the pointer last was over the page; none once it left.
+    pointed: Cell<Option<Pointed>>,
     /// The drag of a resize grip under way.
     resizing: Cell<Option<Resizing>>,
     /// Whether a scrollbar the page paints is pressed, and the drag of its
@@ -598,6 +608,8 @@ impl PageWindow {
         let zoom = self.host_zoom();
         if zoom != nativeboat_win32::zoom(self.window) {
             nativeboat_win32::set_zoom(self.window, zoom);
+            // What is under a still pointer changes with the zoom.
+            self.observed.set(None);
         }
         self.page.set_scale(nativeboat_win32::scale(self.window));
         let size = self.size();
@@ -1323,9 +1335,25 @@ impl PageWindow {
     /// HTML5 drag, until the pointer moves, the page sees the pointer where
     /// the drag started, as Chromium's last mouse event left it.
     fn rehover(&self) {
-        let Some((x, y, buttons, modifiers)) = self.pointed.get() else {
+        let Some(pointed) = self.pointed.get() else {
             return;
         };
+        // A zoom leaves the pointer where it is on the screen, at other CSS
+        // pixels, where Chromium looks for what it hovers.
+        let zoom = nativeboat_win32::zoom(self.window);
+        let (x, y) = (
+            pointed.x * pointed.zoom / zoom,
+            pointed.y * pointed.zoom / zoom,
+        );
+        let Pointed {
+            buttons, modifiers, ..
+        } = pointed;
+        self.pointed.set(Some(Pointed {
+            x,
+            y,
+            zoom,
+            ..pointed
+        }));
         if buttons != 0 || self.scrollbar.get().is_some() || self.resizing.get().is_some() {
             return;
         }
@@ -1363,8 +1391,15 @@ impl PageWindow {
         (x, y): (f32, f32),
         modifiers: &Modifiers,
     ) -> bool {
+        let zoom = nativeboat_win32::zoom(self.window);
         self.pointed
-            .set((kind != PointerKind::Leave).then_some((x, y, buttons, *modifiers)));
+            .set((kind != PointerKind::Leave).then_some(Pointed {
+                x,
+                y,
+                buttons,
+                modifiers: *modifiers,
+                zoom,
+            }));
         let target = if kind == PointerKind::Leave {
             None
         } else {
