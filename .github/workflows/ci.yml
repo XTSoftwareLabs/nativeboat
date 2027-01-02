@@ -44,6 +44,8 @@ jobs:
       - name: Example dependencies
         working-directory: examples/react-vite
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Probe sizes
+        run: "cargo test -p nativeboat-native --lib object::tests::probe_sizes -- --nocapture"
       - name: Format
         run: cargo fmt --all -- --check
       - name: Coverage profile checks

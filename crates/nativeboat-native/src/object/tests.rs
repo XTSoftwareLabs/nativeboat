@@ -1028,3 +1028,42 @@ fn arguments_objects_hold_their_values_length_callee_and_iterator() {
         [Key::name("length"), Key::name("callee"), iterator]
     );
 }
+
+#[test]
+fn probe_sizes() {
+    use core::mem::size_of;
+    let sizes = [
+        ("ObjectData", size_of::<ObjectData>()),
+        ("Kind", size_of::<Kind>()),
+        ("Properties", size_of::<Properties>()),
+        ("Stored", size_of::<Stored>()),
+        ("Value", size_of::<Value>()),
+        ("Property", size_of::<Property>()),
+        ("ArrayData", size_of::<ArrayData>()),
+        ("Wrapped", size_of::<Wrapped>()),
+        ("iter::State", size_of::<crate::iter::State>()),
+        (
+            "Collection",
+            size_of::<crate::collection_builtin::Collection>(),
+        ),
+        (
+            "CollectionIterator",
+            size_of::<crate::collection_builtin::CollectionIterator>(),
+        ),
+        ("RegExpData", size_of::<crate::regexp_builtin::RegExpData>()),
+        ("View", size_of::<crate::typed_array_builtin::View>()),
+        (
+            "DataView",
+            size_of::<crate::typed_array_builtin::DataView>(),
+        ),
+        ("Proxy", size_of::<crate::proxy_builtin::Proxy>()),
+        (
+            "WeakCollection",
+            size_of::<crate::weak_builtin::WeakCollection>(),
+        ),
+        ("Shared", size_of::<crate::promise_builtin::Shared>()),
+        ("CellData", size_of::<crate::binding::CellData>()),
+        ("JsStr", size_of::<crate::JsStr>()),
+    ];
+    panic!("SIZES {sizes:?}");
+}
