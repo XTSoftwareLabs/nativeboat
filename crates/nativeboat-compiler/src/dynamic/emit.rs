@@ -1084,9 +1084,25 @@ impl Emitter<'_> {
     }
 
     fn captured(&self, symbol: SymbolId) -> bool {
-        self.analysis.captured.contains(&symbol)
+        (self.analysis.captured.contains(&symbol) && !self.by_value(symbol))
             || self.link.cells.contains_key(&symbol)
             || self.mapped_parameters.contains(&symbol)
+    }
+
+    /// Whether closures take a captured binding's value, not a cell: a
+    /// parameter no code assigns and no mapped `arguments` object aliases,
+    /// which its function binds before it makes any closure.
+    fn by_value(&self, symbol: SymbolId) -> bool {
+        self.analysis.by_value.contains(&symbol)
+            && !self.mapped_parameters.contains(&symbol)
+            && !self.link.cells.contains_key(&symbol)
+    }
+
+    /// The Rust variable a closure takes for a captured binding: its value
+    /// or its cell.
+    fn capture_name(&self, symbol: SymbolId) -> String {
+        let prefix = if self.by_value(symbol) { 'b' } else { 'c' };
+        format!("{prefix}{}", symbol.index())
     }
 
     /// The name of the module's Rust item of `kind` numbered `id`: in a
@@ -1941,7 +1957,8 @@ impl Emitter<'_> {
         }
         if let Some(free) = self.analysis.free.get(&scope) {
             for symbol in free {
-                let _ = writeln!(captures, "let c{0} = c{0}.clone();", symbol.index());
+                let name = self.capture_name(*symbol);
+                let _ = writeln!(captures, "let {name} = {name}.clone();");
             }
         }
         if let Some(owners) = self.analysis.this.get(&scope) {
@@ -1981,7 +1998,7 @@ impl Emitter<'_> {
         let mut names = Vec::new();
         let cells = self.analysis.own_names.get(&scope).into_iter();
         for symbol in cells.chain(self.analysis.free.get(&scope).into_iter().flatten()) {
-            names.push(format!("c{}", symbol.index()));
+            names.push(self.capture_name(*symbol));
         }
         for owner in self.analysis.this.get(&scope).into_iter().flatten() {
             names.push(format!("this{}", owner.index()));
@@ -2036,7 +2053,12 @@ impl Emitter<'_> {
         let mut parameters = Vec::new();
         let cells = self.analysis.own_names.get(&scope).into_iter();
         for symbol in cells.chain(self.analysis.free.get(&scope).into_iter().flatten()) {
-            parameters.push((format!("c{}", symbol.index()), "binding::Binding"));
+            let kind = if self.by_value(*symbol) {
+                "Value"
+            } else {
+                "binding::Binding"
+            };
+            parameters.push((self.capture_name(*symbol), kind));
         }
         for owner in self.analysis.this.get(&scope).into_iter().flatten() {
             let flags = self.scoping.scope_flags(*owner);

@@ -960,6 +960,39 @@ fn loop_heads_and_patterns_bind_locals_unless_their_dead_zone_shows() {
 }
 
 #[test]
+fn closures_take_the_values_of_parameters_no_code_assigns() {
+    let module = compile_dynamic(
+        r#"
+        function twice(n) { return () => n * 2; }
+        function nested(v) { return () => () => v; }
+        export default [twice, nested];
+        "#,
+        Path::new("values.ts"),
+    )
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert!(
+        !module.rust_source().contains("= binding::new("),
+        "{}",
+        module.rust_source()
+    );
+    let output = result(
+        r#"
+        function twice(n) { return () => n * 2; }
+        function counter(n) { return () => ++n; }
+        function hoisted(x) { return inner(); function inner() { return x; } }
+        function nested(v) { return () => () => v; }
+        function* made(p) { yield () => p; }
+        function defaulted(a, b = () => a) { return b(); }
+        class Box { constructor(value) { this.read = () => value; } }
+        const count = counter(1);
+        const log = [twice(3)(), count(), count(), hoisted(7), nested(4)()(), [...made(2)].map((f) => f())[0], defaulted(9), new Box("b").read()];
+        export const result = log.join(" ");
+        "#,
+    );
+    assert_eq!(output, "6 2 3 7 4 2 9 b");
+}
+
+#[test]
 fn exports_are_live_bindings() {
     let output = execute(
         r#"
