@@ -8,6 +8,7 @@
 //! renderer's modules run, [`Realm::install_web`] creates those three
 //! objects and leaves them for the prelude, which runs first.
 
+mod capture;
 mod dom_ops;
 mod history;
 mod media;

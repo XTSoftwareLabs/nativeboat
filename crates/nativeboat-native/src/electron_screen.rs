@@ -127,6 +127,60 @@ fn displays() -> Vec<Display> {
     displays
 }
 
+unsafe extern "system" fn collect_area(
+    monitor: Monitor,
+    _: DeviceContext,
+    _: *mut Rect,
+    data: isize,
+) -> i32 {
+    // SAFETY: `screen_area` passes a live vector pointer for the duration
+    // of enumeration.
+    let areas = unsafe { &mut *(data as *mut Vec<(i32, i32, i32, i32)>) };
+    let mut info = MonitorInfo {
+        size: size_of::<MonitorInfo>() as u32,
+        monitor: Rect::default(),
+        work: Rect::default(),
+        flags: 0,
+    };
+    // SAFETY: the handle comes from EnumDisplayMonitors and info is writable.
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+        let rect = info.monitor;
+        areas.push((
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+        ));
+    }
+    1
+}
+
+/// The area in device pixels of the display `screen.getAllDisplays()`
+/// lists at an index, as `desktopCapturer` names its screens.
+pub(crate) fn screen_area(index: usize) -> Option<(i32, i32, i32, i32)> {
+    let mut areas: Vec<(i32, i32, i32, i32)> = Vec::new();
+    // SAFETY: callback and vector remain live for the whole synchronous enumeration.
+    unsafe {
+        EnumDisplayMonitors(
+            core::ptr::null_mut(),
+            core::ptr::null(),
+            Some(collect_area),
+            core::ptr::from_mut(&mut areas) as isize,
+        )
+    };
+    area_at(&areas, index)
+}
+
+/// The area at an index, or with no monitors listed the whole screen's.
+fn area_at(areas: &[(i32, i32, i32, i32)], index: usize) -> Option<(i32, i32, i32, i32)> {
+    if areas.is_empty() && index == 0 {
+        let mut fallback = Vec::new();
+        ensure_display_fallback(&mut fallback);
+        return fallback.first().map(|display| display.bounds);
+    }
+    areas.get(index).copied()
+}
+
 fn ensure_display_fallback(displays: &mut Vec<Display>) {
     if displays.is_empty() {
         // Windows always has a primary display, but keep the Electron API
