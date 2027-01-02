@@ -144,6 +144,9 @@ pub(super) struct Emitter<'s> {
     frames: Vec<Frame>,
     /// Whether the next function body is an async generator's.
     async_body: bool,
+    /// Whether the next function body runs within its call, not as a
+    /// coroutine after it, so its parameters may refer into `args`.
+    borrowed_parameters: bool,
     /// The module awaits at top level, so its body runs as an async function.
     module_awaits: bool,
     next: usize,
@@ -217,6 +220,7 @@ pub(super) fn module(
         errors: Vec::new(),
         frames: Vec::new(),
         async_body: false,
+        borrowed_parameters: false,
         module_awaits: super::awaits_at_top_level(program),
         next: 0,
         classes: Vec::new(),
@@ -2189,6 +2193,7 @@ impl Emitter<'_> {
         };
         let generator = matches!(callable, Callable::Generator | Callable::AsyncGenerator);
         self.async_body = callable == Callable::AsyncGenerator;
+        self.borrowed_parameters = callable == Callable::Normal;
         let previous_strict = self.strict;
         self.strict = strict;
         let (mut head, code, result, length) =
@@ -2313,6 +2318,7 @@ impl Emitter<'_> {
         self.frames.push(frame(scope));
         self.frame().generator = generator;
         self.frame().async_generator = core::mem::take(&mut self.async_body);
+        let borrowed = core::mem::take(&mut self.borrowed_parameters);
         let mut code = String::new();
         let simple_parameters = params.rest.is_none()
             && params.items.iter().all(|parameter| {
@@ -2365,6 +2371,26 @@ impl Emitter<'_> {
                     .iter()
                     .map(|binding| binding.symbol_id()),
             );
+            // A parameter nothing assigns, redeclares or captures in a cell
+            // refers to its argument, which outlives the call, instead of
+            // holding a copy.
+            if let BindingPattern::BindingIdentifier(binding) = &parameter.pattern
+                && borrowed
+                && parameter.initializer.is_none()
+                && !self.captured(binding.symbol_id())
+                && !self.scoping.symbol_is_mutated(binding.symbol_id())
+                && self
+                    .scoping
+                    .symbol_redeclarations(binding.symbol_id())
+                    .is_empty()
+            {
+                let _ = writeln!(
+                    code,
+                    "let b{}: &Value = ops::argument(args, {index});",
+                    binding.symbol_id().index()
+                );
+                continue;
+            }
             let mut value = format!("args.get({index}).cloned().unwrap_or_default()");
             if let Some(default) = &parameter.initializer {
                 let fallback = self.expression(default);
