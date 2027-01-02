@@ -335,6 +335,10 @@ pub(crate) struct Analysis {
     /// For each function scope, the captured bindings declared outside it
     /// that it or its nested functions use. Its closure clones these cells.
     pub free: HashMap<ScopeId, BTreeSet<SymbolId>>,
+    /// Captured parameters that no code assigns, in parameter lists without
+    /// defaults or patterns: bound before their function makes any
+    /// closure, so closures take their values rather than cells.
+    pub by_value: HashSet<SymbolId>,
     /// For each function scope, the non-arrow functions whose `this` (and
     /// with it `super` and `new.target`) it reaches through arrow functions.
     /// Class field initializers count as functions scoped to their class.
@@ -368,6 +372,9 @@ struct Collector<'s> {
     /// Parameters named by an identifier: their function's span start and
     /// their position.
     parameters: HashMap<SymbolId, (u32, usize)>,
+    /// Bindings given cells for their temporal dead zones or evaluation
+    /// order rather than for closures.
+    forced: HashSet<SymbolId>,
     /// Calls of a binding: what each argument is, when a function or a
     /// binding.
     calls: Vec<(SymbolId, Vec<Option<Passed>>)>,
@@ -392,11 +399,24 @@ impl Analysis {
             stringified_bindings: HashSet::new(),
             function_bindings: HashMap::new(),
             parameters: HashMap::new(),
+            forced: HashSet::new(),
             calls: Vec::new(),
         };
         collector.visit_program(program);
         collector.passed_texts();
         let mut analysis = collector.analysis;
+        analysis.by_value = collector
+            .parameters
+            .keys()
+            .copied()
+            .filter(|symbol| {
+                analysis.captured.contains(symbol)
+                    && !collector.forced.contains(symbol)
+                    && scoping
+                        .get_resolved_references(*symbol)
+                        .all(|reference| !reference.is_write())
+            })
+            .collect();
         analysis.stringified.extend(
             collector
                 .stringified_bindings
@@ -434,18 +454,25 @@ impl Collector<'_> {
     /// These bindings initialize along runtime-dependent paths, so their
     /// temporal dead zone needs a cell rather than emission-order tracking.
     fn lexical_cells(&mut self, scope: ScopeId) {
-        self.analysis
-            .captured
-            .extend(
-                self.scoping
-                    .get_bindings(scope)
-                    .values()
-                    .copied()
-                    .filter(|symbol| {
-                        let flags = self.scoping.symbol_flags(*symbol);
-                        flags.is_block_scoped() && !flags.is_function()
-                    }),
-            );
+        let symbols: Vec<SymbolId> = self
+            .scoping
+            .get_bindings(scope)
+            .values()
+            .copied()
+            .filter(|symbol| {
+                let flags = self.scoping.symbol_flags(*symbol);
+                flags.is_block_scoped() && !flags.is_function()
+            })
+            .collect();
+        self.force(symbols);
+    }
+
+    /// Gives bindings cells whether or not closures capture them.
+    fn force(&mut self, symbols: impl IntoIterator<Item = SymbolId>) {
+        for symbol in symbols {
+            self.analysis.captured.insert(symbol);
+            self.forced.insert(symbol);
+        }
     }
 
     /// A function that reads the text of a parameter, as `templateFunction(fn)
@@ -578,23 +605,27 @@ impl<'a> Visit<'a> for Collector<'_> {
             parameter.initializer.is_some()
                 || !matches!(parameter.pattern, BindingPattern::BindingIdentifier(_))
         }) {
-            self.analysis
-                .captured
-                .extend(params.items.iter().flat_map(|parameter| {
+            let items: Vec<SymbolId> = params
+                .items
+                .iter()
+                .flat_map(|parameter| {
                     parameter
                         .pattern
                         .get_binding_identifiers()
                         .into_iter()
                         .map(|binding| binding.symbol_id())
-                }));
+                })
+                .collect();
+            self.force(items);
             if let Some(rest) = &params.rest {
-                self.analysis.captured.extend(
-                    rest.rest
-                        .argument
-                        .get_binding_identifiers()
-                        .iter()
-                        .map(|binding| binding.symbol_id()),
-                );
+                let rest: Vec<SymbolId> = rest
+                    .rest
+                    .argument
+                    .get_binding_identifiers()
+                    .iter()
+                    .map(|binding| binding.symbol_id())
+                    .collect();
+                self.force(rest);
             }
         }
         walk::walk_formal_parameters(self, params);
@@ -836,12 +867,12 @@ fn reads_own_names(scoping: &Scoping, pattern: &BindingPattern<'_>) -> bool {
 impl Collector<'_> {
     /// Gives every name a pattern binds a cell.
     fn capture_names(&mut self, pattern: &BindingPattern<'_>) {
-        self.analysis.captured.extend(
-            pattern
-                .get_binding_identifiers()
-                .iter()
-                .map(|binding| binding.symbol_id()),
-        );
+        let names: Vec<SymbolId> = pattern
+            .get_binding_identifiers()
+            .iter()
+            .map(|binding| binding.symbol_id())
+            .collect();
+        self.force(names);
     }
 
     /// Records a use of the innermost non-arrow function's `this`.
