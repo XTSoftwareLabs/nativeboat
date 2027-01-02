@@ -98,11 +98,20 @@ jobs:
           $env:BENCH_ROOT = (Resolve-Path benchmarks/typescript).Path
           # What the allocator holds at the end, on standard error.
           $env:NATIVEBOAT_TRACE_HEAP = '1'
+          # A line per collection, summed below: the time the collector took.
+          $env:NATIVEBOAT_TRACE_GC = '1'
           $executable = Get-ChildItem "$env:ROOT\out" -Filter *.exe | Where-Object { $_.Name -notlike '*-node.exe' } | Select-Object -First 1
           $run = Start-Process -FilePath $executable.FullName -Wait -PassThru -NoNewWindow `
             -RedirectStandardOutput "$env:ROOT\result\native.txt" -RedirectStandardError "$env:ROOT\result\native-errors.txt"
           Get-Content "$env:ROOT\result\native.txt"
-          Get-Content "$env:ROOT\result\native-errors.txt"
+          $errors = Get-Content "$env:ROOT\result\native-errors.txt"
+          $errors | Where-Object { $_ -notmatch '^nativeboat: gc ' }
+          foreach ($full in $false, $true) {
+            $lines = $errors | Where-Object { $_ -match '^nativeboat: gc (\(full\) )?scanned' -and ($_ -match '\(full\)') -eq $full }
+            $milliseconds = ($lines | ForEach-Object { [double]($_ -replace '.* in ([0-9.]+) ms.*', '$1') } | Measure-Object -Sum).Sum
+            $scanned = ($lines | ForEach-Object { [double]($_ -replace '.*scanned ([0-9]+),.*', '$1') } | Measure-Object -Sum).Sum
+            "gc $(if ($full) { 'full' } else { 'young' }): $($lines.Count) collections, $scanned scanned, $([math]::Round($milliseconds)) ms"
+          }
           if ($run.ExitCode -ne 0) { throw "the native run exited with $($run.ExitCode)" }
       - name: Compare
         shell: pwsh
