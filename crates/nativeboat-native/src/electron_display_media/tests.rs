@@ -29,7 +29,8 @@ fn display_media_handlers_are_stored_and_removed() {
     assert!(realm.electron_display_media.is_some());
     set_handler(&mut realm, &[Value::Null]).unwrap();
     assert!(realm.electron_display_media.is_none());
-    set_handler(&mut realm, &[handler_of(&realm)]).unwrap();
+    let handler = handler_of(&realm);
+    set_handler(&mut realm, &[handler]).unwrap();
     set_handler(&mut realm, &[]).unwrap();
     assert!(realm.electron_display_media.is_none());
     assert!(set_handler(&mut realm, &[Value::Number(1.0)]).is_err());
