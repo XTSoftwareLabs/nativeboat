@@ -1334,17 +1334,18 @@ fn determine_container_main_size(
 
                 if lines.len() > 1 {
                     f32_max(size, main_axis_available_space)
-                } else if constants.is_row && size > main_axis_available_space {
+                } else if constants.is_row && size > main_axis_available_space + main_content_box_inset {
                     // nativeboat: a row too long for the space it is sized into fits it, as browsers
                     // size a container's automatic width (fit-content): no less than its min-content
-                    // size, so that its items shrink to the space as far as they can.
+                    // size, so that its items shrink to the space as far as they can. The space is
+                    // the content box's, and the row keeps its own padding and border beside it.
                     let min_content = intrinsic_main_size(
                         tree,
                         available_space.with_main(dir, AvailableSpace::MinContent),
                         lines,
                         constants,
                     );
-                    f32_max(main_axis_available_space, min_content).min(size)
+                    f32_max(main_axis_available_space + main_content_box_inset, min_content).min(size)
                 } else {
                     size
                 }
