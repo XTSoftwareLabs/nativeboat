@@ -154,6 +154,17 @@ fn dragged_elements_show_painted_on_their_own_by_the_pointer() {
         Rc::new(Measurer),
     );
     assert!(!unshown.show_drag_image(editor, (0.0, 0.0), (10.0, 10.0)));
+    assert!(!unshown.show_link_drag_image("https://example.com/", "docs", (10.0, 10.0)));
+}
+
+#[test]
+fn dragged_links_show_their_label_by_the_pointer() {
+    let fixture = Fixture::new();
+    fixture.window.render();
+    let page = fixture.window.page();
+    assert!(page.show_link_drag_image("https://example.com/", "docs", (10.0, 10.0)));
+    page.move_drag_image((20.0, 20.0));
+    page.hide_drag_image();
 }
 
 #[test]

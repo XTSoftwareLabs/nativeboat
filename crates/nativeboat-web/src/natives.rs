@@ -1144,6 +1144,12 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
         let at = point(args, 3, context)?;
         Ok(JsValue::from(page.show_drag_image(node, offset, at)))
     }),
+    ("showLinkDragImage", |page, args, context| {
+        let url = text(args, 0, context)?;
+        let label = text(args, 1, context)?;
+        let at = point(args, 2, context)?;
+        Ok(JsValue::from(page.show_link_drag_image(&url, &label, at)))
+    }),
     ("moveDragImage", |page, args, context| {
         page.move_drag_image(point(args, 0, context)?);
         unit()
