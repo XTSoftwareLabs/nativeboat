@@ -443,19 +443,24 @@ impl Shape {
     }
 
     /// How many keys objects that reached this shared shape went on to
-    /// have, following the shapes last followed from it, up to `limit`; for
-    /// a shape no other object holds, `limit`, as objects used as maps make
-    /// a new one for each key.
+    /// have, following the shapes last followed from it up to one where
+    /// they part ways, at most `limit`; for a shape no other object holds,
+    /// `limit`, as objects used as maps make a new one for each key.
     fn expected_keys(self: &Rc<Shape>, limit: usize) -> usize {
         let mut shape = self.clone();
         loop {
             if shape.keys.len() >= limit {
                 return limit;
             }
-            let next = shape
-                .shared
-                .as_ref()
-                .and_then(|shared| shared.last.borrow().upgrade());
+            let Some(shared) = shape.shared.as_ref() else {
+                return shape.keys.len();
+            };
+            // Where objects made alike part ways, as kinds of one base do
+            // after its keys, the way last taken is only one of theirs.
+            if shared.transitions.borrow().len() > 1 {
+                return shape.keys.len();
+            }
+            let next = shared.last.borrow().upgrade();
             match next {
                 Some(next) => shape = next,
                 // The object and this function hold a shape just made.
