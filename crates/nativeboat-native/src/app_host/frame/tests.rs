@@ -117,6 +117,7 @@ fn windows_sized_by_their_content_keep_it_as_menu_bars_come_and_go() {
         ..options(&[])
     })
     .unwrap();
+    let closing = Closing(window);
     let content = device_client(window);
     set_window_menu(window, core::slice::from_ref(&file)).unwrap();
     assert_eq!(device_client(window), content);
@@ -125,15 +126,16 @@ fn windows_sized_by_their_content_keep_it_as_menu_bars_come_and_go() {
     assert_eq!(device_client(window), content);
     clear_window_menu(window).unwrap();
     assert_eq!(device_client(window), content);
-    close(window);
+    drop(closing);
     // Other windows keep their outer size, and the bar takes from the
     // content.
     let window = create(&options(&[])).unwrap();
+    let closing = Closing(window);
     assert!(content_to_keep(window).is_none());
     let before = device_client(window);
     set_window_menu(window, core::slice::from_ref(&file)).unwrap();
     assert!(device_client(window).1 < before.1);
-    close(window);
+    drop(closing);
     // So do windows whose bar hides until Alt shows it.
     let window = create(&WindowOptions {
         content_size: true,
