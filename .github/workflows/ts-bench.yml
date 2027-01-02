@@ -84,6 +84,9 @@ jobs:
           $zip = Get-ChildItem "$env:ROOT\package" -Recurse -Filter *.zip | Select-Object -First 1
           Expand-Archive $zip.FullName "$env:ROOT\nativeboat"
           $project = (Resolve-Path benchmarks/typescript).Path
+          # Maps for naming sampled frames and compiled modules.
+          $env:NATIVEBOAT_LINK_MAP = "$env:ROOT\native.map"
+          $env:NATIVEBOAT_MODULE_MAP = "$env:ROOT\result\modules.txt"
           $started = Get-Date
           & "$env:ROOT\nativeboat\nativeboat.exe" build $project --out "$env:ROOT\out" 2>&1 | Tee-Object "$env:ROOT\result\build.log"
           if ($LASTEXITCODE -ne 0) { throw "nativeboat build failed with $LASTEXITCODE" }
@@ -112,6 +115,24 @@ jobs:
             throw 'the native run answered differently from Node'
           }
           'Node and native answered alike.'
+      - name: Profile
+        # Stack samples of two more native rounds, and the collector's
+        # work in them.
+        continue-on-error: true
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $env:BENCH_ROOT = (Resolve-Path benchmarks/typescript).Path
+          $env:BENCH_ROUNDS = '2'
+          $env:NATIVEBOAT_TRACE_GC = '1'
+          $executable = Get-ChildItem "$env:ROOT\out" -Filter *.exe | Where-Object { $_.Name -notlike '*-node.exe' } | Select-Object -First 1
+          $run = Start-Process -FilePath $executable.FullName -PassThru -NoNewWindow `
+            -RedirectStandardOutput "$env:ROOT\result\profiled.txt" -RedirectStandardError "$env:ROOT\result\profiled-errors.txt"
+          python scripts/sample-stacks.py --pid $run.Id --map "$env:ROOT\native.map" --modules "$env:ROOT\result\modules.txt" `
+            --out "$env:ROOT\result\stacks.txt" --seconds 60
+          $run.WaitForExit()
+          Get-Content "$env:ROOT\result\profiled.txt"
+          Get-Content "$env:ROOT\result\stacks.txt" -TotalCount 120
       - uses: actions/upload-artifact@v4
         if: always()
         with:
