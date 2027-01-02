@@ -123,8 +123,9 @@ fn handlers_pick_screens_by_their_desktop_capturer_ids() {
     assert_eq!(take_picks(&mut main, 9), [(3, Some(None))]);
     let twice = callable(&main, |realm, args| {
         let screen = streams(realm, Some((Value::str("screen:0:0"), Value::Undefined)));
-        ops::call(realm, &args[1], Value::Undefined, &[screen.clone()])?;
-        ops::call(realm, &args[1], Value::Undefined, &[screen])
+        let answer = [screen];
+        ops::call(realm, &args[1], Value::Undefined, &answer)?;
+        ops::call(realm, &args[1], Value::Undefined, &answer)
     });
     main.electron_display_media = Some(twice);
     assert!(request(&mut main, 9, 4, "", false).is_err());
