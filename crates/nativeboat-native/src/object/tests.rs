@@ -826,6 +826,49 @@ fn objects_stay_small() {
     );
 }
 
+/// An object's slots fill the allocator's block for as many properties as
+/// objects made the same way had before it, instead of doubling.
+#[test]
+fn slots_grow_to_the_keys_objects_made_alike_had() {
+    assert_eq!(block_room::<[u8; 24]>(9), 9);
+    assert_eq!(block_room::<[u8; 24]>(11), 13);
+    assert_eq!(block_room::<[u8; 24]>(50), 50);
+    assert_eq!(block_room::<()>(3), 16);
+    let made = |names: &[&str]| {
+        let object = Object::new(None, Kind::Ordinary);
+        for name in names {
+            object.define(Key::name(name), data(1.0));
+        }
+        object
+    };
+    let room = |object: &Object| object.data().properties.slots.capacity();
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    // The first object makes the shapes and grows as a vector does.
+    let first = made(&names);
+    assert_eq!(room(&first), block_room::<Stored>(16));
+    // The next ones find where the first went.
+    let second = made(&names);
+    assert_eq!(room(&second), block_room::<Stored>(9));
+    // One going further grows as a vector does past where they ended, and
+    // the next one made like it finds where it went.
+    let longer = [&names[..], &["j"]].concat();
+    let further = made(&longer);
+    assert_eq!(room(&further), block_room::<Stored>(18));
+    let again = made(&longer);
+    assert_eq!(room(&again), block_room::<Stored>(10));
+    // Objects used as maps, whose every key is new, double.
+    let map = made(&["m1", "m2", "m3", "m4", "m5"]);
+    assert_eq!(room(&map), block_room::<Stored>(8));
+    // So do objects with shapes of their own.
+    let own = made(&names);
+    own.delete(&Key::name("a"));
+    for name in ["j", "k", "l", "m", "n", "o", "p", "q"] {
+        own.define(Key::name(name), data(1.0));
+    }
+    assert!(room(&own) >= 16);
+    drop((first, second, further, again, map, own));
+}
+
 /// Objects used as maps lead from the root shape to a shape for each first
 /// key: objects with the same first key still share theirs, and the
 /// transitions of objects gone are dropped.
