@@ -241,6 +241,7 @@ fn deep_recursion_becomes_a_range_error() {
             code: recurse.clone(),
             constructor: false,
             realm: 0,
+            pending_prototype: None,
         },
     );
     let thrown = realm

@@ -152,6 +152,7 @@ pub(crate) enum Near {
 /// environments and typed arrays answer string keys their own ways.
 fn plain_for(data: &ObjectData, key: &Key) -> bool {
     !data.has_mapped_arguments()
+        && !(data.prototype_pending() && is_prototype(key))
         && match &data.kind {
             Kind::Proxy(_) | Kind::Environment | Kind::TypedArray(_) => false,
             Kind::Array(_) | Kind::Primitive(Wrapped::String(_)) => !is_length(key),
@@ -702,6 +703,11 @@ pub enum Kind {
         constructor: bool,
         /// The id of the realm that made it, whose globals its code reads.
         realm: u32,
+        /// For a constructor whose `prototype` object is not made yet, the
+        /// `%Object.prototype%` to make it from. As in V8, it is made when
+        /// something first looks at the function's own properties, so the
+        /// many functions never constructed make no object and no cycle.
+        pending_prototype: Option<Object>,
     },
     /// A native built-in with distinct call and construction behavior.
     BuiltinConstructor {
@@ -857,6 +863,18 @@ impl Drop for ObjectData {
 }
 
 impl ObjectData {
+    /// Whether this is a function whose `prototype` object is yet to be
+    /// made.
+    fn prototype_pending(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Function {
+                pending_prototype: Some(_),
+                ..
+            }
+        )
+    }
+
     fn rare_mut(&mut self) -> &mut Rare {
         self.rare.get_or_insert_with(Default::default)
     }
@@ -955,6 +973,10 @@ impl ObjectData {
             }
             Kind::Collection(collection) => collection.trace(visit),
             Kind::Promise(shared) => visit(Target::Promise(shared)),
+            Kind::Function {
+                pending_prototype: Some(prototype),
+                ..
+            } => visit(Target::Object(&prototype.0)),
             Kind::Proxy(proxy) => proxy.trace(visit),
             // The call behavior holds the target and the bound receiver,
             // which the function records as captured; the leading
@@ -1136,6 +1158,10 @@ impl ObjectData {
         let kind = core::mem::replace(&mut self.kind, Kind::Ordinary);
         match kind {
             Kind::Array(array) => dropped.extend(array.elements.into_iter().flatten()),
+            Kind::Function {
+                pending_prototype: Some(prototype),
+                ..
+            } => dropped.push(Value::Object(prototype)),
             Kind::Proxy(proxy) => {
                 if let Some((target, handler)) = proxy.take_parts() {
                     dropped.extend([Value::Object(target), Value::Object(handler)]);
@@ -1589,6 +1615,7 @@ impl Object {
     pub(crate) fn cached_property(&self, key: &Key, cache: &crate::string::LookupCache) -> Cached {
         let ordinary = |data: &ObjectData| {
             !data.has_mapped_arguments()
+                && !(data.prototype_pending() && is_prototype(key))
                 && match &data.kind {
                     Kind::Proxy(_) | Kind::Environment => false,
                     // A typed array's numeric keys are its elements; its
@@ -1651,6 +1678,36 @@ impl Object {
         Cached::Unknown
     }
 
+    /// Makes a function's pending `prototype`: an ordinary object whose
+    /// `constructor` is the function, as making the function would have.
+    fn make_prototype(&self) {
+        let object_prototype = match &mut self.data_mut().kind {
+            Kind::Function {
+                pending_prototype, ..
+            } => pending_prototype.take(),
+            _ => None,
+        };
+        let Some(object_prototype) = object_prototype else {
+            return;
+        };
+        let prototype = Object::new(Some(object_prototype), Kind::Ordinary);
+        prototype.define(
+            crate::string::static_key!("constructor"),
+            Property::hidden(Value::Object(self.clone())),
+        );
+        self.data_mut().properties.insert(
+            crate::string::static_key!("prototype"),
+            Property {
+                slot: Slot::Data {
+                    value: Value::Object(prototype),
+                    writable: true,
+                },
+                enumerable: false,
+                configurable: false,
+            },
+        );
+    }
+
     /// An array's length, without a lookup; `None` for other objects.
     pub(crate) fn array_length(&self) -> Option<u32> {
         match &self.data().kind {
@@ -1700,6 +1757,11 @@ impl Object {
 
     pub(crate) fn lookup_own(&self, key: &Key) -> OwnLookup {
         let data = self.data();
+        if data.prototype_pending() && is_prototype(key) {
+            drop(data);
+            self.make_prototype();
+            return self.lookup_own(key);
+        }
         match &data.kind {
             Kind::Proxy(_) | Kind::Environment | Kind::TypedArray(_) | Kind::Primitive(_) => {
                 return OwnLookup::Exotic;
@@ -1730,6 +1792,11 @@ impl Object {
             return view.get(index).map(Property::data);
         }
         let data = self.data();
+        if data.prototype_pending() && is_prototype(key) {
+            drop(data);
+            self.make_prototype();
+            return self.own_property(key);
+        }
         if matches!(data.kind, Kind::Environment) {
             return crate::environment_builtin::property(key);
         }
@@ -1794,6 +1861,12 @@ impl Object {
             return self.define_own_property(&key, &Descriptor::of(&property));
         }
         let mut data = self.data_mut();
+        // The pending `prototype` comes before every key added after it.
+        if data.prototype_pending() {
+            drop(data);
+            self.make_prototype();
+            data = self.data_mut();
+        }
         if wrapped_text(&data.kind).is_some_and(|text| owned_by_text(text, &key)) {
             return false;
         }
@@ -1839,6 +1912,10 @@ impl Object {
         }
         let mut data = self.data_mut();
         if wrapped_text(&data.kind).is_some_and(|text| owned_by_text(text, key)) {
+            return false;
+        }
+        // A function's `prototype`, made or not, is not configurable.
+        if data.prototype_pending() && is_prototype(key) {
             return false;
         }
         if let Kind::Array(array) = &mut data.kind {
@@ -1918,6 +1995,11 @@ impl Object {
     /// a new data property. Returns false if the write is refused.
     pub(crate) fn write_own(&self, key: &Key, value: Value) -> bool {
         let mut guard = self.data_mut();
+        if guard.prototype_pending() {
+            drop(guard);
+            self.make_prototype();
+            guard = self.data_mut();
+        }
         let mapped = match key {
             Key::Index(index) => guard.mapped(*index).cloned(),
             _ => None,
@@ -2129,7 +2211,12 @@ impl Object {
     /// Own property keys in the source language's order: indexes ascending,
     /// then strings in creation order, then symbols in creation order.
     pub fn own_keys(&self) -> Vec<Key> {
-        let data = self.data();
+        let mut data = self.data();
+        if data.prototype_pending() {
+            drop(data);
+            self.make_prototype();
+            data = self.data();
+        }
         if matches!(data.kind, Kind::Environment) {
             return crate::environment_builtin::keys();
         }
@@ -2269,6 +2356,12 @@ fn fixed_length(length: u32, writable: bool) -> Property {
     }
 }
 
+/// Whether `key` is `prototype`, compared as `is_length` compares.
+fn is_prototype(key: &Key) -> bool {
+    matches!(key, Key::String(name)
+        if <&[u16; 9]>::try_from(name.units()).is_ok_and(|units| *units == PROTOTYPE))
+}
+
 pub(crate) fn is_length(key: &Key) -> bool {
     // Compared as an array of fixed size, which compiles to a few loads
     // rather than a call to `memcmp`.
@@ -2282,6 +2375,7 @@ fn owned_by_text(text: &JsStr, key: &Key) -> bool {
 }
 
 const LENGTH: [u16; 6] = [0x6C, 0x65, 0x6E, 0x67, 0x74, 0x68];
+const PROTOTYPE: [u16; 9] = [0x70, 0x72, 0x6F, 0x74, 0x6F, 0x74, 0x79, 0x70, 0x65];
 
 /// Sets an array's length: an integral number up to 2³² − 1. Shrinking
 /// deletes elements from the end and stops at a non-configurable one, which

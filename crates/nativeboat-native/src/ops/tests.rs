@@ -776,6 +776,7 @@ fn deletion_membership_calls_and_construction() {
             code: Rc::new(|_, _, _| Ok(Value::Undefined)),
             constructor: true,
             realm: 0,
+            pending_prototype: None,
         },
     );
     trap.define(
@@ -788,6 +789,7 @@ fn deletion_membership_calls_and_construction() {
                         code: getter,
                         constructor: false,
                         realm: 0,
+                        pending_prototype: None,
                     },
                 )),
                 set: None,

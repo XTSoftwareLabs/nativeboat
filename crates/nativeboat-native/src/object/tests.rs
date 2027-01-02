@@ -510,6 +510,108 @@ fn same_value_distinguishes_zeros_and_equates_nan() {
     }
 }
 
+/// A constructor's `prototype` is made when something first looks at the
+/// function's own properties, as if it had been made with the function.
+#[test]
+fn constructors_make_their_prototype_when_first_looked_at() {
+    let realm = Realm::new();
+    let key = Key::name;
+    let pending = |function: &Object| function.data().prototype_pending();
+    let make = || realm.function("f", 0, true, |_, _, _| Ok(Value::Undefined));
+    assert!(!pending(
+        &realm.function("m", 0, false, |_, _, _| Ok(Value::Undefined))
+    ));
+    // Other keys, the caches and `delete` leave it pending.
+    let function = make();
+    let cache = crate::string::LookupCache::new();
+    assert!(matches!(
+        function.lookup_own(&key("call")),
+        OwnLookup::Missing(_)
+    ));
+    assert!(function.own_property(&key("name")).is_some());
+    assert!(matches!(
+        function.cached_near(&key("prototype"), &cache),
+        Near::Unsure
+    ));
+    assert!(matches!(
+        function.cached_property(&key("prototype"), &cache),
+        Cached::Unknown
+    ));
+    assert!(!function.delete(&key("prototype")));
+    assert!(function.delete(&key("missing")));
+    assert!(pending(&function));
+    // The collector follows it to %Object.prototype% and frees it with the
+    // function.
+    let mut visited = Vec::new();
+    function
+        .data()
+        .trace(&mut |target| visited.push(target.address()));
+    assert!(visited.contains(&(Rc::as_ptr(&realm.object_prototype.0) as *const u8 as usize)));
+    let garbage = make();
+    let mut dropped = Vec::new();
+    garbage.data_mut().clear(&mut dropped);
+    assert!(
+        dropped.iter().any(
+            |value| matches!(value, Value::Object(object) if *object == realm.object_prototype)
+        )
+    );
+    // Looking it up makes it, once.
+    let OwnLookup::Found(property) = function.lookup_own(&key("prototype")) else {
+        panic!("a constructor has a prototype");
+    };
+    assert!(!pending(&function));
+    assert!(!property.enumerable && !property.configurable);
+    let Slot::Data {
+        value: Value::Object(prototype),
+        writable: true,
+    } = property.slot
+    else {
+        panic!("a writable data property");
+    };
+    assert_eq!(
+        prototype.data().prototype,
+        Some(realm.object_prototype.clone())
+    );
+    assert!(matches!(
+        prototype.own_property(&key("constructor")).map(|property| property.slot),
+        Some(Slot::Data { value: Value::Object(constructor), .. }) if constructor == function
+    ));
+    assert!(matches!(
+        function.own_property(&key("prototype")).map(|property| property.slot),
+        Some(Slot::Data { value: Value::Object(same), .. }) if same == prototype
+    ));
+    // Objects that are not pending functions have none to make.
+    let plain = realm.object();
+    plain.make_prototype();
+    function.make_prototype();
+    assert!(keys(&plain).is_empty());
+    // Every other look makes it before what it adds.
+    let looks: [fn(&Object); 5] = [
+        |function| {
+            function.own_property(&Key::name("prototype"));
+        },
+        |function| {
+            function.define(Key::name("added"), Property::data(Value::Null));
+        },
+        |function| {
+            function.write_own(&Key::name("added"), Value::Null);
+        },
+        |function| {
+            function.write_own(&Key::name("prototype"), Value::Null);
+        },
+        |function| {
+            function.own_keys();
+        },
+    ];
+    for look in looks {
+        let function = make();
+        look(&function);
+        assert!(!pending(&function));
+        let names = keys(&function);
+        assert_eq!(names[..3], ["length", "name", "prototype"], "{names:?}");
+    }
+}
+
 #[test]
 fn functions_expose_their_code() {
     let function = Object::new(
@@ -518,6 +620,7 @@ fn functions_expose_their_code() {
             code: Rc::new(|_, _, _| Ok(Value::Number(7.0))),
             constructor: true,
             realm: 0,
+            pending_prototype: None,
         },
     );
     let (code, constructor) = function.code().unwrap();
@@ -539,6 +642,7 @@ fn object_state_formats_for_diagnostics() {
             code: Rc::new(|_, _, _| Ok(Value::Undefined)),
             constructor: false,
             realm: 0,
+            pending_prototype: None,
         },
         Kind::Error,
     ];
