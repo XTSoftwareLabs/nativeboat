@@ -29,7 +29,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn CreateThread(
-        attributes: *const c_void,
+        security: *mut c_void,
         stack: usize,
         start: unsafe extern "system" fn(*mut c_void) -> u32,
         parameter: *mut c_void,
@@ -240,7 +240,7 @@ fn start_thread(
     // that may cross threads.
     let thread = unsafe {
         CreateThread(
-            core::ptr::null(),
+            core::ptr::null_mut(),
             WORKER_STACK,
             run,
             start.cast(),
@@ -339,10 +339,7 @@ unsafe extern "system" fn run(parameter: *mut c_void) -> u32 {
     listen(&mut realm, bridge.clone(), local);
     let _ = realm.start_host(scope);
     let signal = bridge.to_worker.signal().clone();
-    loop {
-        let Ok(wait) = realm.step_host() else {
-            break;
-        };
+    while let Ok(wait) = realm.step_host() {
         if realm.worker_closing || bridge.terminated.load(Ordering::Acquire) {
             break;
         }
