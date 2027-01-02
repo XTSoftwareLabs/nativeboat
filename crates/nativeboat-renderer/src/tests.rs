@@ -1164,6 +1164,51 @@ fn keys_wheels_scrolling_and_resizing() {
     });
 }
 
+/// What held an element removed from under the pointer is what the
+/// pointer leaves, as in Chromium with BoundaryEventDispatchTracksNodeRemoval:
+/// VS Code re-renders the editor line under the pointer and opens a menu
+/// over it in one frame, and its editor still hears the pointer leave.
+#[test]
+fn what_held_a_removed_element_is_left_when_the_pointer_comes_over_other_content() {
+    let mut fixture = fixture(
+        "<div id=editor><div id=lines><span id=old>Old</span></div></div>",
+        "body{margin:0} #editor{height:40px} #block{position:fixed;inset:0}",
+        &[],
+    );
+    fixture.renderer.render();
+    fixture.eval(
+        "globalThis.seen = []; for (const type of ['mouseover', 'mouseout']) \
+         document.addEventListener(type, (e) => seen.push(type + ':' + e.target.id + '<' + (e.relatedTarget?.id ?? ''))); \
+         for (const id of ['editor', 'lines']) document.getElementById(id).addEventListener('mouseleave', \
+         (e) => seen.push('mouseleave:' + id)); 0",
+    );
+    fixture.renderer.handle(&Event::Pointer {
+        kind: PointerKind::Move,
+        button: 0,
+        buttons: 0,
+        count: 0,
+        // On the span's text, in the first line.
+        x: 5.0,
+        y: 5.0,
+        modifiers: Modifiers::default(),
+    });
+    assert_eq!(fixture.eval("seen.splice(0).join()"), "mouseover:old<");
+    // The line is drawn again and a block covers the page before the
+    // pointer is next hit tested.
+    fixture.eval(
+        "lines.innerHTML = '<span id=fresh>Fresh</span>'; \
+         const block = document.createElement('div'); block.id = 'block'; document.body.append(block); 0",
+    );
+    std::thread::sleep(FRAME);
+    fixture.renderer.tick();
+    fixture.renderer.tick();
+    // The removed span gets no mouseout; what held it is left.
+    assert_eq!(
+        fixture.eval("seen.join()"),
+        "mouseleave:lines,mouseleave:editor,mouseover:block<lines"
+    );
+}
+
 #[test]
 fn content_that_changes_under_a_still_pointer_takes_the_hover() {
     let mut fixture = fixture(

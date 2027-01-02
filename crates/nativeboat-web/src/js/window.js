@@ -2770,16 +2770,26 @@ const ancestorsOf = (node) => {
 };
 
 const updateHover = (next, init) => {
-  const previous = hovered;
-  if (previous === next) return;
+  // When what the pointer was over is removed, the element left holding
+  // the hover is what it leaves, with no mouseout, as in Chromium with
+  // BoundaryEventDispatchTracksNodeRemoval: VS Code's editor replaces the
+  // line under the pointer and still hears the pointer leave it for a
+  // context menu, whatever rendered first.
+  const remaining = native.takeHoverRemaining();
+  const removed = hovered !== null && !hovered.isConnected;
+  const held = remaining === null ? null : wrap(remaining);
+  const previous = removed ? (held?.isConnected ? held : null) : hovered;
+  if (previous === next && !removed) return;
   hovered = next;
   // Tracing names what the pointer hovers now.
   if (native.tracing()) native.trace(`hover ${next ? `<${next.localName} class="${next.getAttribute('class') ?? ''}">` : 'none'} at ${init.clientX},${init.clientY}`);
   const old = ancestorsOf(previous);
   const fresh = ancestorsOf(next);
   if (previous) {
-    firePointer(previous, 'pointerout', { ...init, bubbles: true, cancelable: true, relatedTarget: next });
-    fire(previous, MouseEvent, 'mouseout', { ...init, bubbles: true, cancelable: true, relatedTarget: next });
+    if (!removed) {
+      firePointer(previous, 'pointerout', { ...init, bubbles: true, cancelable: true, relatedTarget: next });
+      fire(previous, MouseEvent, 'mouseout', { ...init, bubbles: true, cancelable: true, relatedTarget: next });
+    }
     for (const element of old.filter((item) => !fresh.includes(item))) {
       firePointer(element, 'pointerleave', { ...init, relatedTarget: next });
       fire(element, MouseEvent, 'mouseleave', { ...init, relatedTarget: next });
