@@ -268,6 +268,9 @@ struct Registry {
     /// How far into an object's allocation its data is from the cell that
     /// holds it, as a dropped object finds its own registry entry with.
     data_offset: Cell<usize>,
+    /// The empty shared shape the thread's objects start from.
+    #[cfg(not(test))]
+    root: core::cell::UnsafeCell<Option<Rc<crate::object::Shape>>>,
 }
 
 impl Registry {
@@ -282,6 +285,8 @@ impl Registry {
             full_at: Cell::new(FIRST_FULL),
             collecting: Cell::new(false),
             data_offset: Cell::new(0),
+            #[cfg(not(test))]
+            root: core::cell::UnsafeCell::new(None),
         }
     }
 }
@@ -327,9 +332,10 @@ fn thread_id() -> u64 {
     id
 }
 
-/// Runs `work` with the registry on the thread that owns it: the first
-/// thread that made an object, which runs the application's windows.
-/// Other threads' objects are not collected.
+/// Runs `work` with the running thread's registry: the static one of the
+/// thread that owns it, the first that made an object, which runs the
+/// application's windows; or one a worker's thread adopted. Objects of
+/// other threads are not collected.
 #[cfg(not(test))]
 fn with_registry<R>(work: impl FnOnce(&Registry) -> R) -> Option<R> {
     let current = thread_id();
@@ -337,9 +343,129 @@ fn with_registry<R>(work: impl FnOnce(&Registry) -> R) -> Option<R> {
     if owner == 0 {
         REGISTRY.1.set(current);
     } else if owner != current {
-        return None;
+        return thread_registry().map(work);
     }
     Some(work(&REGISTRY.0))
+}
+
+#[cfg(not(test))]
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn TlsAlloc() -> u32;
+    fn TlsFree(index: u32) -> i32;
+    fn TlsGetValue(index: u32) -> *mut core::ffi::c_void;
+    fn TlsSetValue(index: u32, value: *mut core::ffi::c_void) -> i32;
+}
+
+/// The thread-local slot, plus one, where threads other than the owner keep
+/// registries of their own; 0 until one adopts one.
+#[cfg(not(test))]
+static SLOT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The registry the running thread adopted, if it did.
+#[cfg(not(test))]
+fn thread_registry() -> Option<&'static Registry> {
+    let slot = SLOT.load(core::sync::atomic::Ordering::Acquire);
+    if slot == 0 {
+        return None;
+    }
+    // SAFETY: the slot was allocated; a thread that set no value in it
+    // reads null.
+    let registry = unsafe { TlsGetValue(slot - 1) }.cast::<Registry>();
+    // SAFETY: a registry a thread adopted lives until that thread, the only
+    // one that reads it, ends it.
+    unsafe { registry.as_ref() }
+}
+
+/// Gives the running thread, which does not own the main registry, one of
+/// its own, so that the garbage cycles of the realm it runs are collected
+/// as the main thread's are. [`end_thread`] ends it.
+#[cfg(not(test))]
+#[cfg_attr(not(feature = "dom"), allow(dead_code))]
+pub(crate) fn adopt_thread() {
+    use core::sync::atomic::Ordering;
+    if on_main_thread() || thread_registry().is_some() {
+        return;
+    }
+    let mut slot = SLOT.load(Ordering::Acquire);
+    if slot == 0 {
+        // SAFETY: TlsAlloc has no preconditions.
+        let index = unsafe { TlsAlloc() };
+        if index == u32::MAX {
+            return;
+        }
+        slot = match SLOT.compare_exchange(0, index + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => index + 1,
+            Err(winner) => {
+                // SAFETY: the slot was allocated above and never used.
+                unsafe { TlsFree(index) };
+                winner
+            }
+        };
+    }
+    let registry = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(Registry::new()));
+    // SAFETY: the slot is allocated; the registry is this thread's to free.
+    if unsafe { TlsSetValue(slot - 1, registry.cast()) } == 0 {
+        // SAFETY: nothing else has the registry.
+        drop(unsafe { alloc::boxed::Box::from_raw(registry) });
+    }
+}
+
+/// Ends the registry the running thread adopted, once its realm is gone:
+/// what is left are garbage cycles, which a full collection frees. The
+/// registry goes when nothing it records is alive, and stays otherwise.
+#[cfg(not(test))]
+#[cfg_attr(not(feature = "dom"), allow(dead_code))]
+pub(crate) fn end_thread() {
+    let Some(registry) = thread_registry() else {
+        return;
+    };
+    let _ = collect_in(registry, true);
+    let alive = registry
+        .objects
+        .borrow()
+        .iter()
+        .any(|object| object.strong_count() > 0)
+        || registry
+            .cells
+            .borrow()
+            .iter()
+            .any(|cell| cell.strong_count() > 0);
+    if alive {
+        return;
+    }
+    let slot = SLOT.load(core::sync::atomic::Ordering::Acquire);
+    // SAFETY: the slot is allocated, as this thread has a registry in it.
+    unsafe { TlsSetValue(slot - 1, core::ptr::null_mut()) };
+    let registry = core::ptr::from_ref(registry).cast_mut();
+    // SAFETY: the registry was this thread's, boxed by `adopt_thread`, and
+    // no reference to it is left: its slot is empty and nothing alive
+    // refers to it.
+    drop(unsafe { alloc::boxed::Box::from_raw(registry) });
+}
+
+/// Tests give each thread a registry of its own already.
+#[cfg(test)]
+#[cfg_attr(not(feature = "dom"), allow(dead_code))]
+pub(crate) fn adopt_thread() {}
+
+/// Tests' registries end with their threads.
+#[cfg(test)]
+#[cfg_attr(not(feature = "dom"), allow(dead_code))]
+pub(crate) fn end_thread() {}
+
+/// The empty shared shape objects of the running thread start from, made
+/// with `make` the first time; `None` on a thread without a registry.
+#[cfg(not(test))]
+pub(crate) fn root_shape(
+    make: impl FnOnce() -> Rc<crate::object::Shape>,
+) -> Option<Rc<crate::object::Shape>> {
+    with_registry(|registry| {
+        // SAFETY: only the registry's thread uses its root, and nothing
+        // borrows it across this call: making a shape makes no object.
+        let root = unsafe { &mut *registry.root.get() };
+        root.get_or_insert_with(make).clone()
+    })
 }
 
 /// Records a new object.
@@ -502,13 +628,6 @@ pub(crate) fn on_main_thread() -> bool {
 #[cfg_attr(not(feature = "dom"), allow(dead_code))]
 pub(crate) fn on_main_thread() -> bool {
     true
-}
-
-/// Whether this is the thread whose objects are collected: the first one
-/// that made an object.
-#[cfg(not(test))]
-pub(crate) fn on_collecting_thread() -> bool {
-    with_registry(|_| ()).is_some()
 }
 
 /// Whether enough objects were made since the last collection for another.
