@@ -948,6 +948,44 @@ fn a_drag_holds_the_hover_where_it_started() {
     assert_ne!(document.borrow().hovered(), Some(bold));
 }
 
+/// A zoom leaves the pointer where it is on the screen: what comes under
+/// it at the new zoom is hovered, with boundary events and no move, as
+/// Chromium looks again after the layout.
+#[test]
+fn a_still_pointer_hovers_what_a_zoom_brings_under_it() {
+    let fixture = Fixture::new();
+    fixture.window.render();
+    let page = fixture.window.page();
+    let document = page.document().unwrap();
+    let editor = page.element_from_point(10.0, 10.0).unwrap();
+    // Below the 50px editor at the start, with no button held.
+    assert!(!fixture.window.handle(&Event::Pointer {
+        kind: PointerKind::Move,
+        button: 0,
+        buttons: 0,
+        count: 0,
+        x: 10.0,
+        y: 60.0,
+        modifiers: Modifiers::default(),
+    }));
+    assert_ne!(document.borrow().hovered(), Some(editor));
+    fixture.take();
+    let hwnd = nativeboat_win32::hwnd(fixture.window.window).unwrap();
+    let window = nativeboat_native::app_host::Window::from_raw(hwnd as usize);
+    nativeboat_native::app_host::set_zoom(window, 2.0);
+    fixture.window.render();
+    assert_eq!(document.borrow().hovered(), Some(editor));
+    assert!(
+        fixture
+            .take()
+            .contains(&alloc::format!("pointer hover {} detail=0", editor.0))
+    );
+    // Back at the start's zoom the pointer is below the editor again.
+    nativeboat_native::app_host::set_zoom(window, 1.0);
+    fixture.window.render();
+    assert_ne!(document.borrow().hovered(), Some(editor));
+}
+
 #[test]
 fn a_still_pointer_hovers_what_comes_under_it_when_the_page_changes() {
     let fixture = Fixture::new();
