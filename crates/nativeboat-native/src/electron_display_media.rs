@@ -4,10 +4,10 @@
 //! the page captures. Its pick reaches the page's realm with the window's
 //! other messages.
 
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::{ErrorKind, Key, Property, Realm, Thrown, Value, ops};
+use crate::{ErrorKind, Realm, Thrown, Value, ops};
 
 /// A screen a page captures: its `desktopCapturer` id, its name, and its
 /// width and height in device pixels.
@@ -32,7 +32,8 @@ pub(crate) fn set_handler(realm: &mut Realm, args: &[Value]) -> Result<Value, Th
     Ok(Value::Undefined)
 }
 
-/// Asks the handler for the screen a window's page captures. The request
+/// Asks the handler for the screen a window's page captures.
+#[cfg(feature = "dom")] The request
 /// `id` is the page's; `origin` is its document's.
 pub(crate) fn request(
     main: &mut Realm,
@@ -47,7 +48,7 @@ pub(crate) fn request(
     };
     let request = main.object();
     let frame = match main.electron_web_contents(window) {
-        Some(contents) => ops::get(main, &Value::Object(contents), &Key::name("mainFrame"))?,
+        Some(contents) => ops::get(main, &Value::Object(contents), &crate::Key::name("mainFrame"))?,
         None => Value::Null,
     };
     for (name, value) in [
@@ -57,7 +58,7 @@ pub(crate) fn request(
         ("audioRequested", Value::Boolean(audio)),
         ("userGesture", Value::Boolean(true)),
     ] {
-        request.define(Key::name(name), Property::data(value));
+        request.define(crate::Key::name(name), crate::Property::data(value));
     }
     let answered = alloc::rc::Rc::new(core::cell::Cell::new(false));
     let once = answered.clone();
@@ -67,7 +68,7 @@ pub(crate) fn request(
         }
         let streams = args.first().cloned().unwrap_or_default();
         let video = match streams {
-            Value::Object(_) => ops::get(main, &streams, &Key::name("video"))?,
+            Value::Object(_) => ops::get(main, &streams, &crate::Key::name("video"))?,
             _ => Value::Undefined,
         };
         let source = match video {
@@ -98,9 +99,10 @@ pub(crate) fn request(
 
 /// The screen a `desktopCapturer` source names, as `screen:<index>:0`;
 /// `None` for other sources, which are not captured.
+#[cfg(feature = "dom")]
 fn source(main: &mut Realm, video: &Value) -> Result<Option<Source>, Thrown> {
-    let id = ops::get(main, video, &Key::name("id"))?;
-    let name = ops::get(main, video, &Key::name("name"))?;
+    let id = ops::get(main, video, &crate::Key::name("id"))?;
+    let name = ops::get(main, video, &crate::Key::name("name"))?;
     let Value::String(id) = id else {
         return Ok(None);
     };
@@ -110,12 +112,13 @@ fn source(main: &mut Realm, video: &Value) -> Result<Option<Source>, Thrown> {
     };
     let name = match name {
         Value::String(name) => name.to_rust_lossy(),
-        _ => "Entire Screen".to_string(),
+        _ => String::from("Entire Screen"),
     };
     Ok(Some((id, name, area.2.max(0) as u32, area.3.max(0) as u32)))
 }
 
 /// The display index of a screen source's id.
+#[cfg(feature = "dom")]
 pub(crate) fn screen_index(id: &str) -> Option<usize> {
     let rest = id.strip_prefix("screen:")?;
     let (index, _) = rest.split_once(':')?;

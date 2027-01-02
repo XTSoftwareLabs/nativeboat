@@ -135,6 +135,7 @@ fn geometry_handles_scaled_negative_bounds_and_all_edges() {
     assert_eq!(matching(&displays, (40.0, 40.0, 2.0, 2.0)).id, 2);
 }
 
+#[cfg(feature = "dom")]
 #[test]
 fn screens_are_captured_by_their_device_areas() {
     let first = screen_area(0).unwrap();

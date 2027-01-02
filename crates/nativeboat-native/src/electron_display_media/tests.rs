@@ -1,5 +1,6 @@
 //! Display-media request tests.
 use super::*;
+use crate::Key;
 use alloc::rc::Rc;
 use core::cell::RefCell;
 
@@ -10,13 +11,17 @@ fn callable(
     Value::Object(realm.function("", 2, false, move |realm, _, args| code(realm, args)))
 }
 
+#[cfg(feature = "dom")]
 fn streams(realm: &Realm, video: Option<(Value, Value)>) -> Value {
     let streams = realm.object();
     if let Some((id, name)) = video {
         let video = realm.object();
-        video.define(Key::name("id"), Property::data(id));
-        video.define(Key::name("name"), Property::data(name));
-        streams.define(Key::name("video"), Property::data(Value::Object(video)));
+        video.define(Key::name("id"), crate::Property::data(id));
+        video.define(Key::name("name"), crate::Property::data(name));
+        streams.define(
+            Key::name("video"),
+            crate::Property::data(Value::Object(video)),
+        );
     }
     Value::Object(streams)
 }
@@ -40,6 +45,7 @@ fn handler_of(realm: &Realm) -> Value {
     callable(realm, |_, _| Ok(Value::Undefined))
 }
 
+#[cfg(feature = "dom")]
 #[test]
 fn handlers_pick_screens_by_their_desktop_capturer_ids() {
     let mut main = Realm::new();
@@ -51,7 +57,7 @@ fn handlers_pick_screens_by_their_desktop_capturer_ids() {
     let frame = main.object();
     contents.define(
         Key::name("mainFrame"),
-        Property::data(Value::Object(frame.clone())),
+        crate::Property::data(Value::Object(frame.clone())),
     );
     main.register_electron_window(9, instance, contents);
     let seen = Rc::new(RefCell::new(Vec::new()));
@@ -132,6 +138,7 @@ fn handlers_pick_screens_by_their_desktop_capturer_ids() {
     assert_eq!(take_picks(&mut main, 9).len(), 1);
 }
 
+#[cfg(feature = "dom")]
 #[test]
 fn screen_ids_name_display_indexes() {
     assert_eq!(screen_index("screen:0:0"), Some(0));

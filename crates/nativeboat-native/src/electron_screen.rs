@@ -127,6 +127,7 @@ fn displays() -> Vec<Display> {
     displays
 }
 
+#[cfg(feature = "dom")]
 unsafe extern "system" fn collect_area(
     monitor: Monitor,
     _: DeviceContext,
@@ -157,6 +158,7 @@ unsafe extern "system" fn collect_area(
 
 /// The area in device pixels of the display `screen.getAllDisplays()`
 /// lists at an index, as `desktopCapturer` names its screens.
+#[cfg(feature = "dom")]
 pub(crate) fn screen_area(index: usize) -> Option<(i32, i32, i32, i32)> {
     let mut areas: Vec<(i32, i32, i32, i32)> = Vec::new();
     // SAFETY: callback and vector remain live for the whole synchronous enumeration.
@@ -172,6 +174,7 @@ pub(crate) fn screen_area(index: usize) -> Option<(i32, i32, i32, i32)> {
 }
 
 /// The area at an index, or with no monitors listed the whole screen's.
+#[cfg(feature = "dom")]
 fn area_at(areas: &[(i32, i32, i32, i32)], index: usize) -> Option<(i32, i32, i32, i32)> {
     if areas.is_empty() && index == 0 {
         let mut fallback = Vec::new();
