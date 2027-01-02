@@ -309,6 +309,7 @@ unsafe extern "system" fn run(parameter: *mut c_void) -> u32 {
     realm.worker_scope = Some(scope);
     realm.register_scripts(scripts);
     realm.use_io_signal(bridge.to_worker.signal().clone());
+    realm.main_thread = Some(bridge.to_page.clone());
     let host = crate::web::worker_host(&mut realm);
     realm.web_host = Some(host.clone());
     let ends = [0u8, 1].map(|channel| {

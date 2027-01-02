@@ -675,13 +675,17 @@ pub(crate) fn protocol(realm: &mut Realm) -> Object {
 /// not served or the handler refuses it.
 pub(crate) fn binding(realm: &mut Realm) -> Object {
     let binding = realm.object();
+    // The main realm's handlers answer on the main thread, also for a
+    // worker's realm on a thread of its own.
     method(realm, &binding, "serves", 1, |realm, args| {
         let url = ops::to_string(realm, &arg(args, 0))?.to_rust_lossy();
-        Ok(Value::Boolean(serves(&url)))
+        let served = crate::realm_ports::on_main_thread(realm, move || serves(&url));
+        Ok(Value::Boolean(served.unwrap_or(false)))
     });
     method(realm, &binding, "serve", 1, |realm, args| {
         let url = ops::to_string(realm, &arg(args, 0))?.to_rust_lossy();
-        let Some(reply) = reply(&url) else {
+        let replied = crate::realm_ports::on_main_thread(realm, move || reply(&url));
+        let Some(reply) = replied.flatten() else {
             return Ok(Value::Undefined);
         };
         let bytes = match reply.body {

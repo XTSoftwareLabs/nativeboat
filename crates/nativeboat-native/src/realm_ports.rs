@@ -24,6 +24,7 @@
 
 use crate::prelude::*;
 use crate::{Completion, ErrorKind, Key, Object, Property, Realm, Thrown, Value, ops};
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
 use alloc::sync::Arc;
@@ -65,11 +66,76 @@ type Message = (usize, Value, Vec<u64>);
 /// The realm of a remote end: one on another thread, no realm's address.
 const REMOTE: usize = 1;
 
-/// What crosses to a realm on another thread for one of its ends.
-#[derive(Debug)]
+/// What crosses to a realm on another thread for one of its ends, or, for
+/// the main thread, work only it may do.
 pub(crate) enum Envelope {
     Message(crate::structured_clone_builtin::Sent),
     Closed,
+    #[cfg_attr(not(feature = "dom"), allow(dead_code))]
+    Call(Box<dyn FnOnce() + Send>),
+}
+
+impl core::fmt::Debug for Envelope {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Envelope::Message(sent) => formatter.debug_tuple("Message").field(sent).finish(),
+            Envelope::Closed => formatter.write_str("Closed"),
+            Envelope::Call(_) => formatter.write_str("Call"),
+        }
+    }
+}
+
+/// Runs `work` on the main thread, which runs the application's windows
+/// and main realm, and returns its result: at once in a realm there, or by
+/// asking the page of a worker's realm on a thread of its own and waiting
+/// for the answer; `None` when none comes in time.
+pub(crate) fn on_main_thread<T: Send + 'static>(
+    realm: &Realm,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    #[cfg(feature = "dom")]
+    if let Some(outbox) = &realm.main_thread {
+        return ask(outbox, work);
+    }
+    let _ = realm;
+    Some(work())
+}
+
+/// Sends `work` to the main thread through `outbox` and waits for it.
+#[cfg(feature = "dom")]
+fn ask<T: Send + 'static>(outbox: &Outbox, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    /// The answer, written once before `done` is set.
+    struct Answer<T> {
+        ready: AtomicBool,
+        value: UnsafeCell<Option<T>>,
+    }
+    // SAFETY: the main thread writes the value once, then publishes it with
+    // `ready`; the asking thread reads it only after that.
+    unsafe impl<T: Send> Sync for Answer<T> {}
+    let done = crate::work_queue::Signal::new().ok()?;
+    let answer = Arc::new(Answer {
+        ready: AtomicBool::new(false),
+        value: UnsafeCell::new(None),
+    });
+    let (written, signal) = (answer.clone(), done.clone());
+    outbox.push(
+        0,
+        Envelope::Call(Box::new(move || {
+            let value = work();
+            // SAFETY: only this call writes the value, before `ready`.
+            unsafe { *written.value.get() = Some(value) };
+            written.ready.store(true, Ordering::Release);
+            signal.set();
+        })),
+    );
+    // Handlers answer at once; a page that stopped answering gets none.
+    let _ = done.wait(10_000);
+    if !answer.ready.load(Ordering::Acquire) {
+        return None;
+    }
+    // SAFETY: `ready` is set, so the value is written and nothing else
+    // reads it.
+    unsafe { (*answer.value.get()).take() }
 }
 
 /// The messages for the ends of a realm on another thread, by channel, and
@@ -491,6 +557,10 @@ pub(crate) fn arrive(realm: &mut Realm, local: u64, envelope: Envelope) {
             }
         },
         Envelope::Closed => None,
+        Envelope::Call(work) => {
+            work();
+            return;
+        }
     };
     let live = {
         let mut hub = realm.message_ports.borrow_mut();
