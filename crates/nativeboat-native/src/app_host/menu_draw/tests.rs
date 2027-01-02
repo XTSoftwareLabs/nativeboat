@@ -245,9 +245,10 @@ fn item(label: &str, id: u16) -> NativeMenuItem {
 #[link(name = "gdi32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GetPixel(dc: Hdc, x: i32, y: i32) -> u32;
+    fn SelectClipRgn(dc: Hdc, region: *mut c_void) -> i32;
 }
 
-/// Draws a bar row in a state onto a bitmap; returns the color at the
+/// Draws a bar or popup row in a state onto a bitmap; returns the color at the
 /// button's corner and whether a label was drawn over it.
 fn drawn_button(data: usize, state: u32) -> (u32, bool) {
     let (width, height) = (80, 26);
@@ -274,6 +275,9 @@ fn drawn_button(data: usize, state: u32) -> (u32, bool) {
             data,
         };
         assert!(draw(&raw const item as isize));
+        // A popup's row keeps Windows from drawing over it by clipping it
+        // out; its pixels are read without the clip.
+        SelectClipRgn(dc, core::ptr::null_mut());
         let corner = GetPixel(dc, 1, 1);
         let inked = (0..width).any(|x| (0..height).any(|y| GetPixel(dc, x, y) != corner));
         super::super::SelectObject(dc, previous);
