@@ -1187,8 +1187,9 @@ fn what_held_a_removed_element_is_left_when_the_pointer_comes_over_other_content
         button: 0,
         buttons: 0,
         count: 0,
-        x: 20.0,
-        y: 20.0,
+        // On the span's text, in the first line.
+        x: 5.0,
+        y: 5.0,
         modifiers: Modifiers::default(),
     });
     assert_eq!(fixture.eval("seen.splice(0).join()"), "mouseover:old<");
