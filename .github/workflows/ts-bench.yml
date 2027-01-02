@@ -124,7 +124,7 @@ jobs:
         run: |
           $env:BENCH_ROOT = (Resolve-Path benchmarks/typescript).Path
           $env:BENCH_ROUNDS = '2'
-          $env:NATIVEBOAT_TRACE_GC = '1'
+          $env:NATIVEBOAT_TRACE_GC = 'kinds'
           $executable = Get-ChildItem "$env:ROOT\out" -Filter *.exe | Where-Object { $_.Name -notlike '*-node.exe' } | Select-Object -First 1
           $run = Start-Process -FilePath $executable.FullName -PassThru -NoNewWindow `
             -RedirectStandardOutput "$env:ROOT\result\profiled.txt" -RedirectStandardError "$env:ROOT\result\profiled-errors.txt"

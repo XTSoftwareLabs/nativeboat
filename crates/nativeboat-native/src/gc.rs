@@ -831,7 +831,7 @@ fn collect_unguarded(registry: &Registry, full: bool) -> Collected {
     if paths {
         report_paths(&vertices, &tables, &live, &parent);
     }
-    if full && trace_mode().as_deref() == Some("kinds") {
+    if trace_mode().as_deref() == Some("kinds") {
         crate::platform::write_stderr(&report_kinds(&vertices, &live));
         crate::platform::write_stderr(&report_dom(&tables, &live));
     }
@@ -894,8 +894,8 @@ fn trace_mode() -> Option<alloc::string::String> {
 }
 
 /// The most common kinds of what a collection kept and freed, as
-/// NATIVEBOAT_TRACE_GC=kinds reports on each full collection: what makes
-/// a program's memory.
+/// NATIVEBOAT_TRACE_GC=kinds reports on each collection: on full ones what
+/// makes a program's memory, on the others what its garbage cycles are.
 /// For each document tree with a wrapper table: its nodes, and those no
 /// script can reach any more, given the wrappers that stay.
 #[cfg(feature = "dom")]
