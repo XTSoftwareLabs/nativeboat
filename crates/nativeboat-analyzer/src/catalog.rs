@@ -354,7 +354,7 @@ const INERT_SESSION: &[(&str, &str)] = &[
     ),
     (
         "setDisplayMediaRequestHandler",
-        "the handler is not called: pages do not capture the screen",
+        "the handler answers getDisplayMedia with a screen source; windows and audio are not captured",
     ),
     (
         "setDevicePermissionHandler",
@@ -850,8 +850,8 @@ pub fn web(api: &str) -> Option<Feature> {
         "web-audio" => ("Web Audio", Unsupported, "no audio stack"),
         "media-devices" => (
             "Media devices",
-            Unsupported,
-            "no camera or microphone access",
+            Partial,
+            "getDisplayMedia captures a screen, which MediaRecorder records as H.264 MP4; no camera, microphone or audio, and streams are not shown in video elements",
         ),
         "local-storage" => ("Web Storage", Supported, ""),
         "drag-drop" => ("HTML drag and drop", Supported, ""),
