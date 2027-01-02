@@ -558,6 +558,128 @@ fn page_notifications_are_shown_by_the_main_realm_and_their_events_return() {
 }
 
 #[test]
+fn pages_capture_the_screen_their_main_realm_picks_and_record_it() {
+    let fixture = Fixture::new("<main></main>");
+    let mut renderer = fixture.realm;
+    let global = Value::Object(renderer.global_object());
+    let arguments = ops::get(&mut renderer, &global, &Key::name(PRELUDE_ARGUMENTS)).unwrap();
+    let page = ops::get(&mut renderer, &arguments, &Key::Index(2)).unwrap();
+    let native =
+        |renderer: &mut Realm, name: &str| ops::get(renderer, &page, &Key::name(name)).unwrap();
+    let display_media = native(&mut renderer, "displayMedia");
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let record = seen.clone();
+    let picked = renderer.function("picked", 1, false, move |realm, _, args| {
+        let value = args.first().cloned().unwrap_or_default();
+        let text = match value {
+            Value::Object(_) => {
+                let id = ops::get(realm, &value, &Key::Index(0))?;
+                let width = ops::get(realm, &value, &Key::Index(2))?;
+                format!(
+                    "{} {}",
+                    ops::to_string(realm, &id)?.to_rust_lossy(),
+                    numeric(&width) > 0.0
+                )
+            }
+            Value::Null => "null".to_owned(),
+            _ => "undefined".to_owned(),
+        };
+        record.borrow_mut().push(text);
+        Ok(Value::Undefined)
+    });
+    let ask = |renderer: &mut Realm| {
+        ops::call(
+            renderer,
+            &display_media,
+            Value::Undefined,
+            &[
+                Value::Object(picked.clone()),
+                Value::str("file://"),
+                Value::Boolean(false),
+            ],
+        )
+        .unwrap();
+    };
+    // Pages outside Electron windows have no handler to ask.
+    ask(&mut renderer);
+    assert_eq!(*seen.borrow(), ["undefined"]);
+    let mut main = Realm::new();
+    renderer.electron_ipc_main = (&mut main as *mut Realm) as usize;
+    renderer.electron_window = 9;
+    // A main realm without a handler answers as Electron does.
+    ask(&mut renderer);
+    main.run_jobs().unwrap();
+    assert!(main.has_electron_messages(9));
+    main.deliver_electron_messages_to_page(9, &mut renderer);
+    assert_eq!(seen.borrow()[1..], ["undefined"]);
+    assert!(!main.has_electron_messages(9));
+    let handler = main.function("handler", 2, false, |realm, _, args| {
+        let streams = realm.object();
+        let video = realm.object();
+        video.define(Key::name("id"), Property::data(Value::str("screen:0:0")));
+        streams.define(Key::name("video"), Property::data(Value::Object(video)));
+        ops::call(realm, &args[1], Value::Undefined, &[Value::Object(streams)])
+    });
+    main.electron_display_media = Some(Value::Object(handler));
+    ask(&mut renderer);
+    main.run_jobs().unwrap();
+    main.deliver_electron_messages_to_page(9, &mut renderer);
+    assert_eq!(seen.borrow()[2..], ["screen:0:0 true"]);
+
+    let can_record = native(&mut renderer, "canRecord");
+    let available = ops::call(&mut renderer, &can_record, Value::Undefined, &[]).unwrap();
+    let available = matches!(available, Value::Boolean(true));
+    let start = native(&mut renderer, "startRecording");
+    let stop = native(&mut renderer, "stopRecording");
+    let bytes = Rc::new(RefCell::new(Vec::new()));
+    let keep = bytes.clone();
+    let ended = renderer.function("ended", 1, false, move |_, _, args| {
+        keep.borrow_mut()
+            .push(crate::typed_array_builtin::view_bytes(&args[0]));
+        Ok(Value::Undefined)
+    });
+    let recording = |renderer: &mut Realm, source: &str, bits: f64| {
+        ops::call(
+            renderer,
+            &start,
+            Value::Undefined,
+            &[
+                Value::str(source),
+                Value::Number(bits),
+                Value::Object(ended.clone()),
+            ],
+        )
+        .unwrap()
+    };
+    // Only screens are recorded.
+    assert!(matches!(
+        recording(&mut renderer, "window:1:0", 1e6),
+        Value::Null
+    ));
+    assert!(matches!(
+        recording(&mut renderer, "screen:64:0", 1e6),
+        Value::Null
+    ));
+    let handle = recording(&mut renderer, "screen:0:0", f64::NAN);
+    let stop_with = |renderer: &mut Realm, handle: Value| {
+        ops::call(renderer, &stop, Value::Undefined, &[handle]).unwrap();
+    };
+    stop_with(&mut renderer, Value::Number(-1.0));
+    if available {
+        assert!(matches!(handle, Value::Number(_)), "{handle:?}");
+        stop_with(&mut renderer, handle);
+        renderer.run_event_loop().unwrap();
+        let bytes = bytes.borrow();
+        let [Some(file)] = bytes.as_slice() else {
+            panic!("{bytes:?}");
+        };
+        assert_eq!(&file[4..8], b"ftyp");
+    } else {
+        assert!(matches!(handle, Value::Null));
+    }
+}
+
+#[test]
 fn input_patterns_match_whole_values_with_the_v_flag() {
     assert_eq!(input_pattern_matches("[0-9]+", "123"), Some(true));
     assert_eq!(input_pattern_matches("[0-9]+", "12a"), Some(false));

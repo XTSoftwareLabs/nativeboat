@@ -2247,7 +2247,7 @@ class MediaDevices extends EventTarget {
         const capture = { source: String(id), width: Number(width), height: Number(height), watchers: new Set() };
         const track = makeTrack({ kind: 'video', id: crypto.randomUUID(), label: String(id), enabled: true, readyState: 'live', contentHint: '', capture });
         resolve(new MediaStream([track]));
-      });
+      }, currentURL.origin, Boolean(options.audio));
     });
   }
 

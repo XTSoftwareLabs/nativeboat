@@ -819,7 +819,8 @@ fn session(realm: &Realm, protocol: &Object) -> (Object, Object) {
     (session, default_session)
 }
 
-/// A session's handlers, caches and request hooks. Native pages ask no
+/// A session's handlers, caches and request hooks. Pages' display capture
+/// asks the display-media handler. Native pages ask no other
 /// permissions, download nothing through the session and load their files
 /// without Chromium's network service, so handlers are accepted without
 /// being called, and caches have nothing to clear. Of the `webRequest`
@@ -829,7 +830,6 @@ pub(crate) fn session_handlers(realm: &Realm, session: &Object) {
     for name in [
         "setPermissionRequestHandler",
         "setPermissionCheckHandler",
-        "setDisplayMediaRequestHandler",
         "setDevicePermissionHandler",
         "setBluetoothPairingHandler",
         "setUSBProtectedClassesHandler",
@@ -845,6 +845,13 @@ pub(crate) fn session_handlers(realm: &Realm, session: &Object) {
     ] {
         crate::electron_window::define(realm, session, name, 1, |_, _, _| Ok(Value::Undefined));
     }
+    crate::electron_window::define(
+        realm,
+        session,
+        "setDisplayMediaRequestHandler",
+        2,
+        |realm, _, args| crate::electron_display_media::set_handler(realm, args),
+    );
     for name in [
         "clearData",
         "clearCache",

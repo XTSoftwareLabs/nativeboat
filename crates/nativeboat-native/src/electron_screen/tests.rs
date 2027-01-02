@@ -135,6 +135,21 @@ fn geometry_handles_scaled_negative_bounds_and_all_edges() {
     assert_eq!(matching(&displays, (40.0, 40.0, 2.0, 2.0)).id, 2);
 }
 
+#[cfg(feature = "dom")]
+#[test]
+fn screens_are_captured_by_their_device_areas() {
+    let first = screen_area(0).unwrap();
+    assert!(first.2 > 0 && first.3 > 0);
+    assert_eq!(screen_area(64), None);
+    let areas = [(0, 0, 10, 20), (10, 0, 30, 40)];
+    assert_eq!(area_at(&areas, 1), Some((10, 0, 30, 40)));
+    assert_eq!(area_at(&areas, 2), None);
+    let whole = area_at(&[], 0).unwrap();
+    assert_eq!((whole.0, whole.1), (0, 0));
+    assert!(whole.2 > 0 && whole.3 > 0);
+    assert_eq!(area_at(&[], 1), None);
+}
+
 #[test]
 fn display_fallback_is_created_only_when_monitor_enumeration_is_empty() {
     let mut displays = Vec::new();

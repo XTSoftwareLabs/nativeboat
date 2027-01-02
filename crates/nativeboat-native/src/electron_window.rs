@@ -1358,6 +1358,10 @@ impl Realm {
                 .page_notification_events
                 .iter()
                 .any(|(target, _, _)| *target == window)
+            || self
+                .display_media_picks
+                .iter()
+                .any(|(target, _, _)| *target == window)
     }
 
     /// Delivers this main realm's queued `webContents.send` messages for a
@@ -1400,6 +1404,11 @@ impl Realm {
         }
         #[cfg(not(feature = "dom"))]
         drop(events);
+        for (id, pick) in crate::electron_display_media::take_picks(self, window) {
+            if let Err(thrown) = crate::electron_display_media::answer(page, id, pick) {
+                page.host_errors.push(thrown);
+            }
+        }
     }
 
     fn deliver_to(&mut self, window: usize, preload: &mut Realm, messages: &mut [Outgoing]) {

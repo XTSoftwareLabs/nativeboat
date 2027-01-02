@@ -56,6 +56,7 @@ pub mod electron_builtin;
 pub mod electron_clipboard;
 mod electron_crash_reporter;
 pub mod electron_dialog;
+mod electron_display_media;
 pub mod electron_ipc;
 mod electron_login_item;
 pub mod electron_menu;

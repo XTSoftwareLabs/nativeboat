@@ -403,6 +403,9 @@ fn optional_text(
 }
 
 /// The page natives by name.
+/// A recording's bit rate when the page gives none, as Chromium's.
+const DEFAULT_BITS_PER_SECOND: u32 = 2_500_000;
+
 pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
     ("url", |page, _, _| Ok(string(&page.url()))),
     // A package script the page inserts, by URL: a promise of its run.
@@ -606,6 +609,86 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
             .map_err(|_| {
                 realm.throw(crate::ErrorKind::Error, "could not queue an image download")
             })?;
+        unit()
+    }),
+    // The screen an Electron window's page captures: its main realm's
+    // display-media handler picks it, and the page's callback gets
+    // `[id, name, width, height]`, `null` when none is picked, or
+    // `undefined` with no handler or no main realm to ask.
+    ("displayMedia", |_, realm, args| {
+        let callback = arg(args, 0).clone();
+        let origin = match arg(args, 1) {
+            Value::String(origin) => origin.to_rust_lossy(),
+            _ => String::new(),
+        };
+        let audio = crate::ops::to_boolean(arg(args, 2));
+        let main = realm.electron_ipc_main;
+        let window = realm.electron_window;
+        if main == 0 || window == 0 || main == realm as *mut Realm as usize {
+            crate::ops::call(realm, &callback, Value::Undefined, &[Value::Undefined])?;
+            return unit();
+        }
+        realm.page_display_media_id += 1;
+        let id = realm.page_display_media_id;
+        realm.page_display_media.push((id, callback));
+        // SAFETY: the generated host keeps the main realm alive, at a
+        // stable address, for as long as its windows' page realms; queued
+        // jobs make no objects of this realm.
+        let main = unsafe { &mut *(main as *mut Realm) };
+        main.enqueue(alloc::boxed::Box::new(move |main| {
+            crate::electron_display_media::request(main, window, id, &origin, audio)
+        }));
+        unit()
+    }),
+    ("canRecord", |_, _, _| {
+        Ok(Value::Boolean(super::capture::available()))
+    }),
+    // Records a screen source off the page's thread until it is stopped,
+    // then calls the third argument with the MP4 file's bytes, or `null`
+    // when it could not be encoded. The recording's handle, or `null` when
+    // the source cannot be recorded.
+    ("startRecording", |_, realm, args| {
+        let source = text(realm, args, 0)?;
+        let bits = number(realm, args, 1)?;
+        let ended = arg(args, 2).clone();
+        let area = crate::electron_display_media::screen_index(&source)
+            .and_then(crate::electron_screen::screen_area);
+        let (Some(area), true) = (area, super::capture::available()) else {
+            return Ok(Value::Null);
+        };
+        let Some(handle) = super::capture::claim() else {
+            return Ok(Value::Null);
+        };
+        let bits = if bits.is_finite() && bits >= 1.0 {
+            bits.min(f64::from(u32::MAX)) as u32
+        } else {
+            DEFAULT_BITS_PER_SECOND
+        };
+        realm
+            .submit_io(
+                move || super::capture::record(handle, area, bits),
+                move |realm, bytes| {
+                    super::capture::release(handle);
+                    let value = match bytes {
+                        Some(bytes) => {
+                            Value::Object(crate::typed_array_builtin::new_bytes(realm, bytes, None))
+                        }
+                        None => Value::Null,
+                    };
+                    crate::ops::call(realm, &ended, Value::Undefined, &[value]).map(drop)
+                },
+            )
+            .map_err(|_| {
+                super::capture::release(handle);
+                realm.throw(crate::ErrorKind::Error, "could not queue a recording")
+            })?;
+        Ok(Value::Number(handle as f64))
+    }),
+    ("stopRecording", |_, realm, args| {
+        let handle = number(realm, args, 0)?;
+        if handle >= 0.0 {
+            super::capture::stop(handle as usize);
+        }
         unit()
     }),
     // Reads a media element's media off the page's thread, then calls back

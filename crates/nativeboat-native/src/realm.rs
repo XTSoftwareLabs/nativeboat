@@ -183,6 +183,16 @@ pub struct Realm {
     /// Events of pages' notifications for their windows: the window, the
     /// page's notification and the event's type.
     pub(crate) page_notification_events: Vec<(usize, u32, &'static str)>,
+    /// The main realm's `setDisplayMediaRequestHandler` handler.
+    pub(crate) electron_display_media: Option<Value>,
+    /// The main realm's answers to pages' display-media requests: the
+    /// window, the page's request and the answer.
+    pub(crate) display_media_picks: Vec<(usize, u32, crate::electron_display_media::Pick)>,
+    /// A page realm's display-media requests awaiting their answers, and
+    /// the number of the last.
+    pub(crate) page_display_media: Vec<(u32, Value)>,
+    #[cfg(feature = "dom")]
+    pub(crate) page_display_media_id: u32,
     /// Messages a window's preload realm has had, for its page's realm.
     pub(crate) electron_preloaded: Vec<crate::electron_window::Outgoing>,
     /// A preload realm's `ipcRenderer` listeners.
@@ -1030,6 +1040,11 @@ impl Realm {
             electron_windows: Vec::new(),
             electron_outgoing: Vec::new(),
             page_notification_events: Vec::new(),
+            electron_display_media: None,
+            display_media_picks: Vec::new(),
+            page_display_media: Vec::new(),
+            #[cfg(feature = "dom")]
+            page_display_media_id: 0,
             electron_preloaded: Vec::new(),
             electron_renderer_listeners: None,
             electron_app: None,
