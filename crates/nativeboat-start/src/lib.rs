@@ -185,6 +185,9 @@ fn class(layout: Layout) -> Option<usize> {
 
 /// A block of a size class: a freed one, or a new one from the slab.
 fn small_block(class: usize) -> *mut u8 {
+    // Classes come from `class`; clamped, they index with no bounds check,
+    // whose panic executables have no code for.
+    let class = class.min(CLASSES.len() - 1);
     with_pools(|pools| {
         let free = pools.free[class];
         if !free.is_null() {
@@ -216,6 +219,8 @@ fn small_block(class: usize) -> *mut u8 {
 /// # Safety
 /// `block` must be a block of `class` that is no longer used.
 unsafe fn free_small(block: *mut u8, class: usize) {
+    // As in `small_block`.
+    let class = class.min(CLASSES.len() - 1);
     with_pools(|pools| {
         // SAFETY: the block is unused and at least a pointer wide.
         unsafe { (block as *mut *mut u8).write(pools.free[class]) };
