@@ -32,9 +32,9 @@ pub(crate) fn set_handler(realm: &mut Realm, args: &[Value]) -> Result<Value, Th
     Ok(Value::Undefined)
 }
 
-/// Asks the handler for the screen a window's page captures.
-#[cfg(feature = "dom")] The request
+/// Asks the handler for the screen a window's page captures. The request
 /// `id` is the page's; `origin` is its document's.
+#[cfg(feature = "dom")]
 pub(crate) fn request(
     main: &mut Realm,
     window: usize,
@@ -48,7 +48,11 @@ pub(crate) fn request(
     };
     let request = main.object();
     let frame = match main.electron_web_contents(window) {
-        Some(contents) => ops::get(main, &Value::Object(contents), &crate::Key::name("mainFrame"))?,
+        Some(contents) => ops::get(
+            main,
+            &Value::Object(contents),
+            &crate::Key::name("mainFrame"),
+        )?,
         None => Value::Null,
     };
     for (name, value) in [
