@@ -428,6 +428,29 @@ impl Shape {
         next
     }
 
+    /// How many keys objects that reached this shared shape went on to
+    /// have, following the shapes last followed from it, up to `limit`; for
+    /// a shape no other object holds, `limit`, as objects used as maps make
+    /// a new one for each key.
+    fn expected_keys(self: &Rc<Shape>, limit: usize) -> usize {
+        let mut shape = self.clone();
+        loop {
+            if shape.keys.len() >= limit {
+                return limit;
+            }
+            let next = shape
+                .shared
+                .as_ref()
+                .and_then(|shared| shared.last.borrow().upgrade());
+            match next {
+                Some(next) => shape = next,
+                // The object and this function hold a shape just made.
+                None if Rc::ptr_eq(&shape, self) && Rc::strong_count(self) <= 2 => return limit,
+                None => return shape.keys.len(),
+            }
+        }
+    }
+
     /// Whether a shape's last key is `entry`.
     fn ends_with(&self, entry: &ShapeKey) -> bool {
         self.keys.last().is_some_and(|last| {
@@ -479,6 +502,21 @@ impl Shape {
         }
         next
     }
+}
+
+/// The size classes of the allocator executables use (nativeboat-start's
+/// `CLASSES`): a vector's block is one of these when it is no larger.
+const BLOCK_SIZES: [usize; 20] = [
+    16, 32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896, 1024,
+];
+
+/// How many `T` the allocator's block for `count` of them holds.
+fn block_room<T>(count: usize) -> usize {
+    let size = core::mem::size_of::<T>().max(1);
+    BLOCK_SIZES
+        .iter()
+        .find(|&&block| block >= count * size)
+        .map_or(count, |block| block / size)
 }
 
 /// The empty shared shape objects start from, for the thread that collects
@@ -607,7 +645,6 @@ impl Properties {
             configurable,
             writable,
         };
-        self.slots.push(stored);
         let sharable = !matches!(entry.key, Some(Key::Index(_)));
         let shared = match &self.shape {
             None if sharable => root_shape(),
@@ -620,6 +657,26 @@ impl Properties {
             Some(shape) => self.shape = Some(shape.follow(entry)),
             None => self.own_shape().push(entry),
         }
+        if self.slots.len() == self.slots.capacity() {
+            self.grow();
+        }
+        self.slots.push(stored);
+    }
+
+    /// Makes room for at least one more slot: as many as objects that went
+    /// the same way before had keys, as the shapes they left tell, up to
+    /// twice as many as there are; for a new way or an own shape, twice as
+    /// many. The room is rounded up to what the allocator's block holds.
+    #[inline(never)]
+    fn grow(&mut self) {
+        let len = self.slots.len();
+        let doubled = (2 * len).max(4);
+        let wanted = match &self.shape {
+            Some(shape) if shape.shared.is_some() => shape.expected_keys(doubled),
+            _ => doubled,
+        };
+        self.slots
+            .reserve_exact(block_room::<Stored>(wanted.max(len + 1)) - len);
     }
 
     fn remove(&mut self, key: &Key) {
