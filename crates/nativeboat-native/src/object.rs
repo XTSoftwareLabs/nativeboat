@@ -222,7 +222,7 @@ struct Properties {
 /// removes a key or changes one's attributes gets a shape of its own, which
 /// it changes in place, as do objects with many keys.
 #[derive(Debug)]
-struct Shape {
+pub(crate) struct Shape {
     keys: Vec<ShapeKey>,
     /// Removed keys, in a shape of one object's own.
     removed: u32,
@@ -538,24 +538,11 @@ fn block_room<T>(count: usize) -> usize {
         .map_or(count, |block| block / size)
 }
 
-/// The empty shared shape objects start from, for the thread that collects
-/// garbage; objects of other threads keep shapes of their own.
+/// The empty shared shape objects start from, one for each thread that
+/// collects garbage; objects of other threads keep shapes of their own.
 #[cfg(not(test))]
 fn root_shape() -> Option<Rc<Shape>> {
-    struct Root(core::cell::UnsafeCell<Option<Rc<Shape>>>);
-    // SAFETY: only the collecting thread uses the root, below.
-    unsafe impl Sync for Root {}
-    static ROOT: Root = Root(core::cell::UnsafeCell::new(None));
-    if !crate::gc::on_collecting_thread() {
-        return None;
-    }
-    // SAFETY: this is the collecting thread, the only one that uses the
-    // root, and nothing borrows it across this call.
-    let root = unsafe { &mut *ROOT.0.get() };
-    Some(
-        root.get_or_insert_with(|| Rc::new(Shape::empty(true)))
-            .clone(),
-    )
+    crate::gc::root_shape(|| Rc::new(Shape::empty(true)))
 }
 
 #[cfg(test)]

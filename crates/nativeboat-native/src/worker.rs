@@ -6,6 +6,7 @@
 //! script that runs the page's own compiled functions by their text, and a
 //! service worker, run on the page's thread instead: the page steps them
 //! each time the host steps it, so their tasks interleave with the page's.
+//! A worker's thread collects its own garbage cycles.
 //! A worker's global scope is the Web API prelude's, which the
 //! renderer graph runs first, in its worker form. The worker's script is a
 //! compiled module of the renderer graph that its URL names, or, for a
@@ -304,6 +305,8 @@ unsafe extern "system" fn run(parameter: *mut c_void) -> u32 {
         name,
         script,
     } = *start;
+    // The worker's garbage cycles are collected on its thread.
+    crate::gc::adopt_thread();
     let mut realm = Box::new(Realm::new());
     realm.node_library = node_library;
     realm.worker_scope = Some(scope);
@@ -353,6 +356,7 @@ unsafe extern "system" fn run(parameter: *mut c_void) -> u32 {
     // Its ends close, as its page hears unless it ended the worker.
     end(&mut realm);
     drop(realm);
+    crate::gc::end_thread();
     bridge.finished.store(true, Ordering::Release);
     bridge.to_page.signal().set();
     0
