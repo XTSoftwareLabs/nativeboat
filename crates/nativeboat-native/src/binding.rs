@@ -22,13 +22,19 @@ pub fn new(initial: Option<Value>) -> Binding {
     binding
 }
 
-/// Reads a binding; before initialization this is a ReferenceError.
-#[inline]
+/// Reads a binding; before initialization this is a ReferenceError. The
+/// most frequent operation of compiled closures, it skips the `RefCell`'s
+/// borrow count. Out of line: inlined at each of the many reads of a
+/// large program, its value clone would grow the program by megabytes.
+#[inline(never)]
 pub fn read(realm: &Realm, binding: &Binding, name: &str) -> Completion {
-    binding
-        .borrow()
-        .clone()
-        .ok_or_else(|| uninitialized(realm, name))
+    debug_assert!(binding.try_borrow().is_ok(), "{name} is being written");
+    // SAFETY: a binding is borrowed mutably only while `write`,
+    // `initialize`, a mapped arguments object's write or the collector's
+    // clearing replaces its value, which runs no script code: no mutable
+    // borrow is alive while compiled code reads it.
+    let value = unsafe { &*binding.as_ptr() };
+    value.clone().ok_or_else(|| uninitialized(realm, name))
 }
 
 /// Assigns an initialized binding; before initialization this is a
