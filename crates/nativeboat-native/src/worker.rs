@@ -437,7 +437,7 @@ pub(crate) fn terminate(page: &mut Realm, id: u32) {
             Body::Here(mut realm) => {
                 // A frame's page lets its realm go first.
                 if let Some(frame_end) = page.frame_end {
-                    frame_end(&mut realm);
+                    frame_end(&mut *realm);
                 }
                 end(&mut realm);
             }
