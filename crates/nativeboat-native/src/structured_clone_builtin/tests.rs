@@ -305,3 +305,136 @@ fn nested_arrays_keep_their_own_values_between_realms() {
     let column = ops::get(&mut target_realm, &end, &Key::Index(1)).unwrap();
     assert!(matches!(column, Value::Number(6.0)), "{column:?}");
 }
+
+/// A value sent to a realm on another thread arrives as the same graph:
+/// shared references and cycles kept, each kind rebuilt with that realm's
+/// own constructors.
+#[test]
+fn sent_values_are_rebuilt_by_a_realm_on_another_thread() {
+    fn sendable<T: Send>(value: T) -> T {
+        value
+    }
+    let mut realm = Realm::new();
+    let global_object = Value::Object(realm.global_object());
+    let construct = |realm: &mut Realm, name: &str, args: &[Value]| {
+        let constructor = ops::get(realm, &global_object, &Key::name(name)).unwrap();
+        ops::construct(realm, &constructor, args).unwrap()
+    };
+    let root = realm.object();
+    let shared = Value::Object(realm.array(vec![Value::Number(1.0), Value::str("two")]));
+    let map = construct(&mut realm, "Map", &[]);
+    let map_set = ops::get(&mut realm, &map, &Key::name("set")).unwrap();
+    ops::call(
+        &mut realm,
+        &map_set,
+        map.clone(),
+        &[Value::str("k"), shared.clone()],
+    )
+    .unwrap();
+    let set = construct(&mut realm, "Set", &[]);
+    let set_add = ops::get(&mut realm, &set, &Key::name("add")).unwrap();
+    ops::call(&mut realm, &set_add, set.clone(), &[Value::Number(7.0)]).unwrap();
+    let cause = Value::Object(realm.object());
+    let error = construct(&mut realm, "TypeError", &[Value::str("bad")]);
+    ops::set(&mut realm, &error, &Key::name("cause"), cause).unwrap();
+    let words = construct(&mut realm, "Uint16Array", &[Value::Number(2.0)]);
+    ops::set(&mut realm, &words, &Key::Index(1), Value::Number(513.0)).unwrap();
+    let pattern = crate::regexp_builtin::literal(&mut realm, &[97, 43], "g").unwrap();
+    let date = Value::Object(Object::new(
+        Some(realm.date_prototype.clone()),
+        Kind::Date(5.0),
+    ));
+    let wrapper = Value::Object(ops::to_object(&mut realm, &Value::Boolean(true)).unwrap());
+    let big = crate::bigint::literal("123456789012345678901234567890");
+    for (name, value) in [
+        ("first", shared.clone()),
+        ("second", shared),
+        ("map", map),
+        ("set", set),
+        ("error", error),
+        ("words", words),
+        ("pattern", pattern),
+        ("date", date),
+        ("wrapper", wrapper),
+        ("big", big),
+        ("self", Value::Object(root.clone())),
+    ] {
+        root.define(Key::name(name), Property::data(value));
+    }
+    let sent = sendable(send(&mut realm, &Value::Object(root)).unwrap());
+    let report = std::thread::spawn(move || {
+        let mut realm = Realm::new();
+        let root = receive(&mut realm, sent).unwrap();
+        let get = |realm: &mut Realm, base: &Value, name: &str| {
+            ops::get(realm, base, &Key::name(name)).unwrap()
+        };
+        let call = |realm: &mut Realm, base: &Value, name: &str, args: &[Value]| {
+            let method = ops::get(realm, base, &Key::name(name)).unwrap();
+            ops::call(realm, &method, base.clone(), args).unwrap()
+        };
+        let first = get(&mut realm, &root, "first");
+        let second = get(&mut realm, &root, "second");
+        let map = get(&mut realm, &root, "map");
+        let from_map = call(&mut realm, &map, "get", &[Value::str("k")]);
+        let set = get(&mut realm, &root, "set");
+        let error = get(&mut realm, &root, "error");
+        let cause = get(&mut realm, &error, "cause");
+        let words = get(&mut realm, &root, "words");
+        let pattern = get(&mut realm, &root, "pattern");
+        let date = get(&mut realm, &root, "date");
+        let wrapper = get(&mut realm, &root, "wrapper");
+        let big = get(&mut realm, &root, "big");
+        let myself = get(&mut realm, &root, "self");
+        let has = call(&mut realm, &set, "has", &[Value::Number(7.0)]);
+        let name = get(&mut realm, &error, "name");
+        let message = get(&mut realm, &error, "message");
+        let word = ops::get(&mut realm, &words, &Key::Index(1)).unwrap();
+        let source = get(&mut realm, &pattern, "source");
+        let flags = get(&mut realm, &pattern, "flags");
+        let parts = [
+            text(&mut realm, &first),
+            ops::strict_equals(&first, &second).to_string(),
+            ops::strict_equals(&first, &from_map).to_string(),
+            text(&mut realm, &has),
+            text(&mut realm, &name),
+            text(&mut realm, &message),
+            cause.as_object().is_some().to_string(),
+            text(&mut realm, &word),
+            text(&mut realm, &source),
+            text(&mut realm, &flags),
+            matches!(date.as_object().unwrap().data().kind, Kind::Date(time) if time == 5.0)
+                .to_string(),
+            matches!(
+                wrapper.as_object().unwrap().data().kind,
+                Kind::Primitive(crate::object::Wrapped::Boolean(true))
+            )
+            .to_string(),
+            text(&mut realm, &big),
+            ops::strict_equals(&myself, &root).to_string(),
+        ];
+        parts.join(" ")
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        report,
+        "1,two true true true TypeError bad true 513 a+ g true true 123456789012345678901234567890 true"
+    );
+}
+
+/// Functions and symbols cannot be sent, as they cannot be cloned.
+#[test]
+fn functions_and_symbols_are_not_sent() {
+    let mut realm = Realm::new();
+    let function = Value::Object(realm.function("f", 0, false, |_, _, _| Ok(Value::Undefined)));
+    let holder = realm.object();
+    holder.define(Key::name("f"), Property::data(function));
+    assert!(send(&mut realm, &Value::Object(holder)).is_err());
+    let symbol = Value::Symbol(Symbol::new(None));
+    assert!(send(&mut realm, &symbol).is_err());
+    assert_eq!(
+        send(&mut realm, &Value::str("a")).unwrap(),
+        Sent::String(vec![97])
+    );
+    assert!(receive(&mut realm, Sent::Seen(3)).is_err());
+}
