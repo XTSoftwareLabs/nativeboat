@@ -14,12 +14,22 @@
 //! A message is cloned into the receiving realm when it is posted, or when
 //! it arrives if the receiving end was moving, and is delivered there as a
 //! task. Ports moved with a message move to the realm that receives it.
+//!
+//! A worker running on a thread of its own has a hub of its own. Each of
+//! its channels to its page then has, in each hub, a remote end standing
+//! for the end in the other: a message posted to it is sent, as a
+//! [`Sent`](crate::structured_clone_builtin::Sent) clone, to the other
+//! thread's [`Outbox`], whose realm rebuilds it and delivers it to the real
+//! end with [`arrive`].
 
 use crate::prelude::*;
 use crate::{Completion, ErrorKind, Key, Object, Property, Realm, Thrown, Value, ops};
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
-use core::cell::{Cell, RefCell};
+use alloc::sync::Arc;
+use core::cell::{Cell, RefCell, UnsafeCell};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// The channel ends of a process's realms. The two ends of a channel are
 /// `2n` and `2n + 1`.
@@ -53,10 +63,164 @@ pub(crate) type HubHandle = Rc<RefCell<Hub>>;
 /// value and the ends moved with it.
 type Message = (usize, Value, Vec<u64>);
 
+/// The realm of a remote end: one on another thread, no realm's address.
+const REMOTE: usize = 1;
+
+/// What crosses to a realm on another thread for one of its ends, or, for
+/// the main thread, work only it may do.
+pub(crate) enum Envelope {
+    Message(crate::structured_clone_builtin::Sent),
+    Closed,
+    #[cfg_attr(not(feature = "dom"), allow(dead_code))]
+    Call(Box<dyn FnOnce() + Send>),
+}
+
+impl core::fmt::Debug for Envelope {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Envelope::Message(sent) => formatter.debug_tuple("Message").field(sent).finish(),
+            Envelope::Closed => formatter.write_str("Closed"),
+            Envelope::Call(_) => formatter.write_str("Call"),
+        }
+    }
+}
+
+/// Runs `work` on the main thread, which runs the application's windows
+/// and main realm, and returns its result: at once in a realm there, or by
+/// asking the page of a worker's realm on a thread of its own and waiting
+/// for the answer; `None` when none comes in time.
+pub(crate) fn on_main_thread<T: Send + 'static>(
+    realm: &Realm,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    #[cfg(feature = "dom")]
+    if let Some(outbox) = &realm.main_thread {
+        return ask(outbox, work);
+    }
+    let _ = realm;
+    Some(work())
+}
+
+/// Sends `work` to the main thread through `outbox` and waits for it.
+#[cfg(feature = "dom")]
+fn ask<T: Send + 'static>(outbox: &Outbox, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    /// The answer, written once before `done` is set.
+    struct Answer<T> {
+        ready: AtomicBool,
+        value: UnsafeCell<Option<T>>,
+    }
+    // SAFETY: the main thread writes the value once, then publishes it with
+    // `ready`; the asking thread reads it only after that.
+    unsafe impl<T: Send> Sync for Answer<T> {}
+    let done = crate::work_queue::Signal::new().ok()?;
+    let answer = Arc::new(Answer {
+        ready: AtomicBool::new(false),
+        value: UnsafeCell::new(None),
+    });
+    let (written, signal) = (answer.clone(), done.clone());
+    outbox.push(
+        0,
+        Envelope::Call(Box::new(move || {
+            let value = work();
+            // SAFETY: only this call writes the value, before `ready`.
+            unsafe { *written.value.get() = Some(value) };
+            written.ready.store(true, Ordering::Release);
+            signal.set();
+        })),
+    );
+    // Handlers answer at once; a page that stopped answering gets none.
+    let _ = done.wait(10_000);
+    if !answer.ready.load(Ordering::Acquire) {
+        return None;
+    }
+    // SAFETY: `ready` is set, so the value is written and nothing else
+    // reads it.
+    unsafe { (*answer.value.get()).take() }
+}
+
+/// The messages for the ends of a realm on another thread, by channel, and
+/// the event that wakes that thread for them.
+#[cfg_attr(not(feature = "dom"), allow(dead_code))]
+pub(crate) struct Outbox {
+    busy: AtomicBool,
+    items: UnsafeCell<VecDeque<(u8, Envelope)>>,
+    signal: Arc<crate::work_queue::Signal>,
+}
+
+// SAFETY: the queue is only used while `busy` is held, and what it holds
+// owns its data.
+unsafe impl Sync for Outbox {}
+// SAFETY: as above.
+unsafe impl Send for Outbox {}
+
+impl core::fmt::Debug for Outbox {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_struct("Outbox").finish_non_exhaustive()
+    }
+}
+
+#[cfg_attr(not(feature = "dom"), allow(dead_code))]
+impl Outbox {
+    pub(crate) fn new(signal: Arc<crate::work_queue::Signal>) -> Arc<Outbox> {
+        Arc::new(Outbox {
+            busy: AtomicBool::new(false),
+            items: UnsafeCell::new(VecDeque::new()),
+            signal,
+        })
+    }
+
+    fn with<R>(&self, work: impl FnOnce(&mut VecDeque<(u8, Envelope)>) -> R) -> R {
+        while self
+            .busy
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        // SAFETY: `busy` is held, so no other thread uses the queue.
+        let result = work(unsafe { &mut *self.items.get() });
+        self.busy.store(false, Ordering::Release);
+        result
+    }
+
+    /// Queues an envelope for the end of `channel` and wakes its thread.
+    fn push(&self, channel: u8, envelope: Envelope) {
+        self.with(|items| items.push_back((channel, envelope)));
+        #[cfg(feature = "dom")]
+        self.signal.set();
+    }
+
+    /// What was queued since the last take.
+    pub(crate) fn take(&self) -> VecDeque<(u8, Envelope)> {
+        self.with(core::mem::take)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.with(|items| items.is_empty())
+    }
+
+    /// The event that wakes the thread this outbox is for.
+    pub(crate) fn signal(&self) -> &Arc<crate::work_queue::Signal> {
+        &self.signal
+    }
+}
+
+/// Where a remote end's messages go: the other thread's outbox, for its
+/// end of the channel numbered `channel`.
+#[derive(Clone)]
+#[cfg_attr(not(feature = "dom"), allow(dead_code))]
+pub(crate) struct Remote {
+    pub(crate) outbox: Arc<Outbox>,
+    pub(crate) channel: u8,
+}
+
 #[derive(Default)]
 struct End {
-    /// The realm the end lives in; 0 while a message moves it.
+    /// The realm the end lives in; 0 while a message moves it, [`REMOTE`]
+    /// for the stand-in of an end on another thread.
     realm: usize,
+    /// For a remote end, where its messages go.
+    remote: Option<Remote>,
     /// The handle standing for the end in its realm.
     handle: Option<Object>,
     /// What gets the end's messages, when its realm's port class wraps the
@@ -235,6 +399,9 @@ pub(crate) fn post(
         }
         return Ok(());
     };
+    if target == REMOTE {
+        return post_remote(realm, peer, value, &moved);
+    }
     // The value as it is now, in the realm that gets it, or in this one
     // while the other end moves.
     let (value_realm, value) = if target == 0 || target == here {
@@ -287,10 +454,140 @@ pub(crate) fn close(realm: &mut Realm, id: u64) {
         }
         let peer = hub.ends.get_mut(&(id ^ 1)).expect("checked above");
         peer.peer_closed = true;
+        // The end on the other thread learns of it there.
+        if let Some(remote) = &peer.remote {
+            remote.outbox.push(remote.channel, Envelope::Closed);
+            return;
+        }
         peer.realm
     };
     if target != 0 {
         schedule(realm, target);
+    }
+}
+
+/// Posts a message to the remote end `peer`: its clone goes to the thread
+/// of the end it stands for.
+fn post_remote(realm: &mut Realm, peer: u64, value: &Value, moved: &[u64]) -> Result<(), Thrown> {
+    if !moved.is_empty() {
+        return Err(data_clone_error(
+            realm,
+            "Message ports cannot move to or from a worker running on a thread of its own",
+            0,
+        ));
+    }
+    let sent = crate::structured_clone_builtin::send(realm, value)?;
+    let remote = realm
+        .message_ports
+        .borrow()
+        .ends
+        .get(&peer)
+        .and_then(|end| end.remote.clone());
+    if let Some(remote) = remote {
+        remote.outbox.push(remote.channel, Envelope::Message(sent));
+    }
+    Ok(())
+}
+
+/// Makes the ends `ends` of `realm`, which moved out for a worker that runs
+/// on a thread of its own, remote ends sending there; the messages they
+/// held go first.
+#[cfg(feature = "dom")]
+pub(crate) fn bridge_out(realm: &mut Realm, ends: &[(u64, Remote)]) -> Result<(), Thrown> {
+    let ids: Vec<u64> = ends.iter().map(|(id, _)| *id).collect();
+    move_out(realm, &ids);
+    for (id, remote) in ends {
+        let (waiting, closed) = {
+            let mut hub = realm.message_ports.borrow_mut();
+            let Some(end) = hub.ends.get_mut(id) else {
+                continue;
+            };
+            end.realm = REMOTE;
+            end.remote = Some(remote.clone());
+            (core::mem::take(&mut end.inbox), end.peer_closed)
+        };
+        for (_, value, moved) in waiting {
+            for end in moved {
+                close(realm, end);
+            }
+            let sent = crate::structured_clone_builtin::send(realm, &value)?;
+            remote.outbox.push(remote.channel, Envelope::Message(sent));
+        }
+        if closed {
+            remote.outbox.push(remote.channel, Envelope::Closed);
+        }
+    }
+    Ok(())
+}
+
+/// A channel of `realm`, on a thread of its own, to a realm on another:
+/// the end that lives here and its handle, beside a remote end sending to
+/// `remote`.
+#[cfg(feature = "dom")]
+pub(crate) fn bridged_end(realm: &mut Realm, remote: Remote) -> (u64, Object) {
+    let here = address(realm);
+    let local = {
+        let mut hub = realm.message_ports.borrow_mut();
+        let local = hub.next * 2;
+        hub.next += 1;
+        hub.ends.insert(
+            local,
+            End {
+                realm: here,
+                ..End::default()
+            },
+        );
+        hub.ends.insert(
+            local + 1,
+            End {
+                realm: REMOTE,
+                remote: Some(remote),
+                ..End::default()
+            },
+        );
+        local
+    };
+    (local, handle(realm, local))
+}
+
+/// Delivers what another thread sent to the end `local` of `realm`.
+#[cfg(feature = "dom")]
+pub(crate) fn arrive(realm: &mut Realm, local: u64, envelope: Envelope) {
+    let here = address(realm);
+    let value = match envelope {
+        Envelope::Message(sent) => match crate::structured_clone_builtin::receive(realm, sent) {
+            Ok(value) => Some(value),
+            Err(thrown) => {
+                report(realm, thrown);
+                return;
+            }
+        },
+        Envelope::Closed => None,
+        Envelope::Call(work) => {
+            work();
+            return;
+        }
+    };
+    let live = {
+        let mut hub = realm.message_ports.borrow_mut();
+        if value.is_none()
+            && let Some(stand_in) = hub.ends.get_mut(&(local ^ 1))
+        {
+            stand_in.closed = true;
+        }
+        match hub.ends.get_mut(&local) {
+            Some(end) if !end.closed => {
+                match value {
+                    Some(value) => end.inbox.push_back((here, value, Vec::new())),
+                    None => end.peer_closed = true,
+                }
+                end.realm == here
+            }
+            _ => false,
+        }
+    };
+    if live {
+        schedule(realm, here);
     }
 }
 

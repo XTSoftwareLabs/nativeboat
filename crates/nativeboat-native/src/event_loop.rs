@@ -213,14 +213,7 @@ impl Realm {
         complete: IoCompletion<T>,
         referenced: Option<Rc<Cell<bool>>>,
     ) -> Result<(), u32> {
-        let signal = match &self.event_loop.io_signal {
-            Some(signal) => signal.clone(),
-            None => {
-                let signal = (self.event_loop.io_create)()?;
-                self.event_loop.io_signal = Some(signal.clone());
-                signal
-            }
-        };
+        let signal = self.io_signal()?;
         let mut work = Work::submit(signal, work)?;
         let complete = self.in_context(complete);
         let mut complete = Some(complete);
@@ -233,6 +226,36 @@ impl Realm {
             referenced,
         });
         Ok(())
+    }
+
+    /// The event that wakes this realm's host loop when native work
+    /// completes, made on first use.
+    pub(crate) fn io_signal(&mut self) -> Result<Arc<Signal>, u32> {
+        if let Some(signal) = &self.event_loop.io_signal {
+            return Ok(signal.clone());
+        }
+        let signal = (self.event_loop.io_create)()?;
+        self.event_loop.io_signal = Some(signal.clone());
+        Ok(signal)
+    }
+
+    /// Wakes this realm's host loop with `signal`, which another thread
+    /// made for it before the realm's first native work.
+    #[cfg(feature = "dom")]
+    pub(crate) fn use_io_signal(&mut self, signal: Arc<Signal>) {
+        self.event_loop.io_signal = Some(signal);
+    }
+
+    /// Watches for work another thread hands this realm, which then sets
+    /// [`Realm::io_signal`]: each turn runs `poll`, and the job it gives,
+    /// once it gives one, in place of the watch. The watch keeps nothing
+    /// alive.
+    #[cfg(feature = "dom")]
+    pub(crate) fn watch_io(&mut self, poll: Box<dyn FnMut() -> Option<Job>>) {
+        self.event_loop.io.push(PendingIo {
+            poll,
+            referenced: Some(Rc::new(Cell::new(false))),
+        });
     }
 
     fn run_io(&mut self) -> Result<(), Thrown> {

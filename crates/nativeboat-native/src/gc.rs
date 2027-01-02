@@ -487,6 +487,23 @@ pub(crate) fn unregister_cell(cell: &CellData, position: u32) {
     });
 }
 
+/// Whether this is the thread that runs the application's windows and
+/// pages: the first one that made an object. Dedicated workers run on
+/// threads of their own.
+#[cfg(not(test))]
+#[cfg_attr(not(feature = "dom"), allow(dead_code))]
+pub(crate) fn on_main_thread() -> bool {
+    let owner = REGISTRY.1.get();
+    owner == 0 || owner == thread_id()
+}
+
+/// Tests run each realm on the thread that made it.
+#[cfg(test)]
+#[cfg_attr(not(feature = "dom"), allow(dead_code))]
+pub(crate) fn on_main_thread() -> bool {
+    true
+}
+
 /// Whether this is the thread whose objects are collected: the first one
 /// that made an object.
 #[cfg(not(test))]

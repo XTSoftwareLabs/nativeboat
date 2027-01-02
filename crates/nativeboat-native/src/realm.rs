@@ -357,6 +357,10 @@ pub struct Realm {
     /// Whether this worker's realm closed itself, so its page ends it.
     #[cfg(feature = "dom")]
     pub(crate) worker_closing: bool,
+    /// For a worker's realm on a thread of its own, the outbox to its page
+    /// on the main thread, which runs what only that thread may.
+    #[cfg(feature = "dom")]
+    pub(crate) main_thread: Option<alloc::sync::Arc<crate::realm_ports::Outbox>>,
     /// The documents the build compiled that this page's frames may show.
     #[cfg(feature = "dom")]
     pub(crate) frame_documents: &'static [crate::frame::FrameDocument],
@@ -445,8 +449,12 @@ impl Drop for Realm {
             let id = self.id;
             HOMES.0.borrow_mut().retain(|(known, _)| *known != id);
         }
+        // Only the thread that runs the pages registers service workers: a
+        // worker's realm on a thread of its own has none.
         #[cfg(feature = "dom")]
-        crate::service_worker::forget(self as *const Realm as usize);
+        if crate::gc::on_main_thread() {
+            crate::service_worker::forget(self as *const Realm as usize);
+        }
         crate::realm_ports::forget(self);
     }
 }
@@ -1133,6 +1141,8 @@ impl Realm {
             next_worker: 0,
             #[cfg(feature = "dom")]
             worker_closing: false,
+            #[cfg(feature = "dom")]
+            main_thread: None,
             #[cfg(feature = "dom")]
             frame_documents: &[],
             #[cfg(feature = "dom")]
