@@ -1279,10 +1279,33 @@ impl Realm {
         self.native_function(name, length, constructor, Rc::new(code))
     }
 
+    /// `function` named by a JS string, such as one of a compiled program's
+    /// static strings, which it takes without a copy.
+    pub fn function_named(
+        &self,
+        name: JsStr,
+        length: u32,
+        constructor: bool,
+        code: impl Fn(&mut Realm, Value, &[Value]) -> Completion + 'static,
+    ) -> Object {
+        self.named_function(Value::String(name), length, constructor, Rc::new(code))
+    }
+
     /// `function` for boxed code, generated once for every closure type.
     fn native_function(
         &self,
         name: &str,
+        length: u32,
+        constructor: bool,
+        code: NativeCode,
+    ) -> Object {
+        self.named_function(Value::str(name), length, constructor, code)
+    }
+
+    /// `native_function` with the name as a value.
+    fn named_function(
+        &self,
+        name: Value,
         length: u32,
         constructor: bool,
         code: NativeCode,
@@ -1295,7 +1318,6 @@ impl Realm {
             pending_prototype: constructor.then(|| self.object_prototype.clone()),
         };
         let length = Value::Number(f64::from(length));
-        let name = Value::str(name);
         // Every function starts with the same two keys: after the first,
         // the others take its shape instead of defining them.
         let shape = self.function_shape.borrow().clone();

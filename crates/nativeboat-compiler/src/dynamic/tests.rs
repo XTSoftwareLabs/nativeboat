@@ -1048,6 +1048,30 @@ fn case_names_only_their_case_reads_stay_rust_locals() {
 }
 
 #[test]
+fn functions_take_their_names_from_static_strings() {
+    let module = compile_dynamic(
+        r#"
+        export function named() {}
+        export const anonymous = [() => 1][0];
+        "#,
+        Path::new("names.ts"),
+    )
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let source = module.rust_source();
+    assert!(source.contains("realm.function_named("), "{source}");
+    assert!(source.contains("realm.function(\"\", "), "{source}");
+    let output = result(
+        r#"
+        function named() {}
+        const inferred = () => 1;
+        const anonymous = [() => 1][0];
+        export const result = [named.name, inferred.name, anonymous.name === ""].join(" ");
+        "#,
+    );
+    assert_eq!(output, "named inferred true");
+}
+
+#[test]
 fn exports_are_live_bindings() {
     let output = execute(
         r#"
