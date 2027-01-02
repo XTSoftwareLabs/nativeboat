@@ -645,6 +645,7 @@ fn functions_expose_their_code() {
             constructor: true,
             realm: 0,
             pending_prototype: None,
+            captured: None,
         },
     );
     let (code, constructor) = function.code().unwrap();
@@ -667,6 +668,7 @@ fn object_state_formats_for_diagnostics() {
             constructor: false,
             realm: 0,
             pending_prototype: None,
+            captured: None,
         },
         Kind::Error,
     ];
@@ -809,11 +811,13 @@ fn sized_objects_hold_more_properties_than_their_room() {
 
 /// Every value a program makes is an object, so each byte of one counts:
 /// what few objects need, such as mapped arguments, private elements and
-/// the table for many properties, is kept apart.
+/// the table for many properties, is kept apart, and what only functions
+/// have is part of their kind. With its reference counts and borrow flag
+/// an object fills a 128-byte block of the allocator.
 #[test]
 fn objects_stay_small() {
     let size = core::mem::size_of::<ObjectData>();
-    assert!(size <= 160, "an object takes {size} bytes");
+    assert!(size <= 104, "an object takes {size} bytes");
     assert!(core::mem::size_of::<Properties>() <= 48);
     // A property's value takes no more room than the value.
     assert_eq!(

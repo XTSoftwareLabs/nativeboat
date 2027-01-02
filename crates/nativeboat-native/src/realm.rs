@@ -941,6 +941,7 @@ impl Realm {
                 constructor: false,
                 realm: 0,
                 pending_prototype: None,
+                captured: None,
             },
         );
         let array_prototype = Object::new(
@@ -1316,6 +1317,7 @@ impl Realm {
             constructor,
             realm: self.id,
             pending_prototype: constructor.then(|| self.object_prototype.clone()),
+            captured: None,
         };
         let length = Value::Number(f64::from(length));
         // Every function starts with the same two keys: after the first,

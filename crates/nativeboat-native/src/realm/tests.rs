@@ -250,6 +250,7 @@ fn deep_recursion_becomes_a_range_error() {
             constructor: false,
             realm: 0,
             pending_prototype: None,
+            captured: None,
         },
     );
     let thrown = realm
