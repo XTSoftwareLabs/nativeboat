@@ -551,15 +551,25 @@ impl Collector<'_> {
 
 impl<'a> Visit<'a> for Collector<'_> {
     fn visit_binding_pattern(&mut self, pattern: &BindingPattern<'a>) {
-        if !matches!(pattern, BindingPattern::BindingIdentifier(_)) {
-            self.analysis.captured.extend(
-                pattern
-                    .get_binding_identifiers()
-                    .iter()
-                    .map(|binding| binding.symbol_id()),
-            );
+        // A pattern's names are declared before it runs, so a default or
+        // computed key reading one, as `{ a = b, b }` reads `b`, reads it in
+        // its temporal dead zone, which only a cell tells. Other patterns
+        // bind Rust locals, whose reads before the declaration, as in its
+        // initializer, compile to the ReferenceError.
+        if !matches!(pattern, BindingPattern::BindingIdentifier(_))
+            && reads_own_names(self.scoping, pattern)
+        {
+            self.capture_names(pattern);
         }
         walk::walk_binding_pattern(self, pattern);
+    }
+
+    fn visit_catch_parameter(&mut self, parameter: &CatchParameter<'a>) {
+        // A caught value's handler binds a destructured one's names in cells.
+        if !matches!(parameter.pattern, BindingPattern::BindingIdentifier(_)) {
+            self.capture_names(&parameter.pattern);
+        }
+        walk::walk_catch_parameter(self, parameter);
     }
 
     fn visit_formal_parameters(&mut self, params: &FormalParameters<'a>) {
@@ -593,16 +603,6 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_switch_statement(&mut self, statement: &SwitchStatement<'a>) {
         self.lexical_cells(statement.scope_id());
         walk::walk_switch_statement(self, statement);
-    }
-
-    fn visit_for_in_statement(&mut self, statement: &ForInStatement<'a>) {
-        self.lexical_cells(statement.scope_id());
-        walk::walk_for_in_statement(self, statement);
-    }
-
-    fn visit_for_of_statement(&mut self, statement: &ForOfStatement<'a>) {
-        self.lexical_cells(statement.scope_id());
-        walk::walk_for_of_statement(self, statement);
     }
 
     fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
@@ -804,7 +804,46 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 }
 
+/// Whether a pattern's defaults or computed keys read a name it binds.
+fn reads_own_names(scoping: &Scoping, pattern: &BindingPattern<'_>) -> bool {
+    struct Reads<'s> {
+        scoping: &'s Scoping,
+        names: HashSet<SymbolId>,
+        found: bool,
+    }
+    impl<'a> Visit<'a> for Reads<'_> {
+        fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
+            self.found |= self
+                .scoping
+                .get_reference(identifier.reference_id())
+                .symbol_id()
+                .is_some_and(|symbol| self.names.contains(&symbol));
+        }
+    }
+    let mut reads = Reads {
+        scoping,
+        names: pattern
+            .get_binding_identifiers()
+            .iter()
+            .map(|binding| binding.symbol_id())
+            .collect(),
+        found: false,
+    };
+    reads.visit_binding_pattern(pattern);
+    reads.found
+}
+
 impl Collector<'_> {
+    /// Gives every name a pattern binds a cell.
+    fn capture_names(&mut self, pattern: &BindingPattern<'_>) {
+        self.analysis.captured.extend(
+            pattern
+                .get_binding_identifiers()
+                .iter()
+                .map(|binding| binding.symbol_id()),
+        );
+    }
+
     /// Records a use of the innermost non-arrow function's `this`.
     fn this(&mut self) {
         let owner = self
