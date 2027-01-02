@@ -118,6 +118,12 @@ fn done<T>(result: Result<T, DomError>) -> JsResult<JsValue> {
     result.map(|_| JsValue::undefined()).map_err(failure)
 }
 
+thread_local! {
+    /// What each recording calls when it ends, by handle.
+    static RECORDINGS: RefCell<std::collections::HashMap<u32, JsValue>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
 fn unit() -> JsResult<JsValue> {
     Ok(JsValue::undefined())
 }
@@ -1075,12 +1081,17 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
     ("canRecord", |page, _, _| {
         Ok(JsValue::from(page.can_record()))
     }),
+    // A recording calls its third argument with its bytes, or `null`, when
+    // it is stopped.
     ("startRecording", |page, args, context| {
         let source = text(args, 0, context)?;
         let bits = number(args, 1, context)?;
-        Ok(page
-            .start_recording(&source, bits)
-            .map_or(JsValue::null(), JsValue::from))
+        let Some(handle) = page.start_recording(&source, bits) else {
+            return Ok(JsValue::null());
+        };
+        let ended = args.get_or_undefined(2).clone();
+        RECORDINGS.with_borrow_mut(|recordings| recordings.insert(handle, ended));
+        Ok(JsValue::from(handle))
     }),
     ("stopRecording", |page, args, context| {
         let handle = number(args, 0, context)? as u32;
@@ -1088,8 +1099,9 @@ pub(crate) const PAGE: &[(&str, PageOp)] = &[
             Some(bytes) => JsUint8Array::from_iter(bytes, context)?.into(),
             None => JsValue::null(),
         };
-        if let Some(callback) = args.get_or_undefined(1).as_callable() {
-            callback.call(&JsValue::undefined(), &[value], context)?;
+        let ended = RECORDINGS.with_borrow_mut(|recordings| recordings.remove(&handle));
+        if let Some(ended) = ended.as_ref().and_then(JsValue::as_callable) {
+            ended.call(&JsValue::undefined(), &[value], context)?;
         }
         unit()
     }),

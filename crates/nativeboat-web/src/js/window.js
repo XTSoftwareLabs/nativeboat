@@ -2160,11 +2160,26 @@ class MediaRecorder extends EventTarget {
       throw new DOMException("Failed to execute 'start' on 'MediaRecorder': The MediaRecorder cannot start because there are no audio or video tracks available.", 'NotSupportedError');
     }
     const { capture } = captureState(track);
-    const recording = recorderAvailable() ? page.startRecording(capture.source, state.videoBitsPerSecond) : null;
+    if (!state.mimeType) state.mimeType = 'video/mp4;codecs=avc1.42001E';
+    const type = state.mimeType;
+    // The recording's data arrives when it ends, once stopped or failed.
+    const ended = (bytes) => {
+      setTimeout(() => {
+        if (state.state !== 'inactive') {
+          state.state = 'inactive';
+          capture.watchers.delete(state.watch);
+        }
+        if (bytes === null) {
+          fire(this, ErrorEvent, 'error', { error: new DOMException('The recording could not be encoded.', 'UnknownError') });
+        }
+        fire(this, BlobEvent, 'dataavailable', { data: new Blob(bytes === null ? [] : [bytes], { type }), timecode: state.started });
+        fire(this, Event, 'stop');
+      }, 0);
+    };
+    const recording = recorderAvailable() ? page.startRecording(capture.source, state.videoBitsPerSecond, ended) : null;
     if (recording === null || recording === undefined) {
       throw new DOMException("Failed to execute 'start' on 'MediaRecorder': There was an error starting the MediaRecorder.", 'NotSupportedError');
     }
-    if (!state.mimeType) state.mimeType = 'video/mp4;codecs=avc1.42001E';
     Object.assign(state, { state: 'recording', recording, capture, started: performance.now() });
     state.watch = () => {
       if (state.state !== 'inactive' && !state.stream.active) this.stop();
@@ -2178,17 +2193,7 @@ class MediaRecorder extends EventTarget {
     if (state.state === 'inactive') return;
     state.state = 'inactive';
     state.capture.watchers.delete(state.watch);
-    const type = state.mimeType;
-    const timecode = state.started;
-    page.stopRecording(state.recording, (bytes) => {
-      setTimeout(() => {
-        if (bytes === null) {
-          fire(this, ErrorEvent, 'error', { error: new DOMException('The recording could not be encoded.', 'UnknownError') });
-        }
-        fire(this, BlobEvent, 'dataavailable', { data: new Blob(bytes === null ? [] : [bytes], { type }), timecode });
-        fire(this, Event, 'stop');
-      }, 0);
-    });
+    page.stopRecording(state.recording);
   }
 
   pause() {
