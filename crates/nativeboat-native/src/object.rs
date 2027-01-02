@@ -1846,7 +1846,7 @@ impl Object {
             && let Some(binding) = data.mapped(*index)
             && let Slot::Data { value, .. } = &mut property.slot
         {
-            *value = binding.borrow().clone().unwrap_or_default();
+            *value = binding.get().unwrap_or_default();
         }
         Some(property)
     }
@@ -2051,7 +2051,7 @@ impl Object {
             Some(Some(slot)) => {
                 *slot = value.clone();
                 if let Some(binding) = mapped {
-                    *binding.borrow_mut() = Some(value);
+                    drop(binding.replace(Some(value)));
                 }
                 true
             }
@@ -2171,7 +2171,7 @@ impl Object {
         let defined = self.define(key.clone(), merged);
         if defined && let Some(binding) = mapped {
             if let Some(value) = &descriptor.value {
-                *binding.borrow_mut() = Some(value.clone());
+                drop(binding.replace(Some(value.clone())));
             }
             if disconnect && let Key::Index(index) = key {
                 self.data_mut().unmap(*index);

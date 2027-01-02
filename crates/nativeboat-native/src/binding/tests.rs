@@ -137,3 +137,10 @@ fn commonjs_namespaces_snapshot_enumerable_string_keys() {
     let error = commonjs_namespace(&mut realm, &Value::Object(failing)).unwrap_err();
     assert_eq!(message(&mut realm, error), "RangeError: getter");
 }
+
+/// A binding is its value and its place in the collector's registry, with
+/// no borrow flag: with the reference counts it fills a 48-byte block.
+#[test]
+fn bindings_stay_small() {
+    assert_eq!(core::mem::size_of::<CellData>(), 32);
+}

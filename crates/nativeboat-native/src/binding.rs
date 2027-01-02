@@ -10,18 +10,21 @@ use crate::object::{Key, Object, Property, Slot};
 use crate::realm::{ErrorKind, Realm};
 use crate::value::{Completion, Thrown, Value};
 use alloc::rc::Rc;
-use core::cell::{Cell, RefCell};
+use core::cell::{Cell, UnsafeCell};
 
 /// A shared, mutable binding.
 pub type Binding = Rc<CellData>;
 
-/// What a binding holds: its value, read and written as a `RefCell`, and
-/// where the cycle collector's registry lists it, which it leaves when it
-/// is dropped: its memory is then freed at once instead of at the next
-/// collection.
+/// What a binding holds: its value, and where the cycle collector's
+/// registry lists it, which it leaves when it is dropped: its memory is
+/// then freed at once instead of at the next collection.
+///
+/// The value is read by cloning it and written by replacing it, and no
+/// reference to it outlives either, so it needs no borrow flag: without
+/// one a binding fills a 48-byte block of the allocator instead of 64.
 #[derive(Debug)]
 pub struct CellData {
-    value: RefCell<Option<Value>>,
+    value: UnsafeCell<Option<Value>>,
     /// `u32::MAX` for bindings no registry lists.
     pub(crate) registered: Cell<u32>,
 }
@@ -30,17 +33,42 @@ impl CellData {
     /// An unlisted binding's storage.
     pub(crate) fn new(initial: Option<Value>) -> CellData {
         CellData {
-            value: RefCell::new(initial),
+            value: UnsafeCell::new(initial),
             registered: Cell::new(u32::MAX),
         }
     }
-}
 
-impl core::ops::Deref for CellData {
-    type Target = RefCell<Option<Value>>;
+    /// The value, none before its declaration runs.
+    #[inline]
+    pub fn get(&self) -> Option<Value> {
+        // SAFETY: the value is only ever referred to for the length of a
+        // clone or a replacement, neither of which runs other code that
+        // refers to it: cloning a value counts a reference, and the old
+        // value is dropped after its replacement ends.
+        unsafe { (*self.value.get()).clone() }
+    }
 
-    fn deref(&self) -> &RefCell<Option<Value>> {
-        &self.value
+    /// Whether the declaration ran.
+    #[inline]
+    pub fn is_initialized(&self) -> bool {
+        // SAFETY: as in `get`.
+        unsafe { (*self.value.get()).is_some() }
+    }
+
+    /// Replaces the value, giving back the old one for the caller to drop
+    /// once the binding no longer refers to it.
+    #[inline]
+    pub fn replace(&self, value: Option<Value>) -> Option<Value> {
+        // SAFETY: as in `get`.
+        unsafe { core::mem::replace(&mut *self.value.get(), value) }
+    }
+
+    /// Runs `visit` with the value, as the cycle collector traces it; the
+    /// visit must not reach the binding.
+    pub(crate) fn inspect<R>(&self, visit: impl FnOnce(Option<&Value>) -> R) -> R {
+        // SAFETY: as in `get`; the collector's visit only records what the
+        // value refers to.
+        visit(unsafe { (*self.value.get()).as_ref() })
     }
 }
 
@@ -61,36 +89,29 @@ pub fn new(initial: Option<Value>) -> Binding {
 }
 
 /// Reads a binding; before initialization this is a ReferenceError. The
-/// most frequent operation of compiled closures, it skips the `RefCell`'s
-/// borrow count. Out of line: inlined at each of the many reads of a
-/// large program, its value clone would grow the program by megabytes.
+/// most frequent operation of compiled closures. Out of line: inlined at
+/// each of the many reads of a large program, its value clone would grow
+/// the program by megabytes.
 #[inline(never)]
 pub fn read(realm: &Realm, binding: &Binding, name: &str) -> Completion {
-    debug_assert!(binding.try_borrow().is_ok(), "{name} is being written");
-    // SAFETY: a binding is borrowed mutably only while `write`,
-    // `initialize`, a mapped arguments object's write or the collector's
-    // clearing replaces its value, which runs no script code: no mutable
-    // borrow is alive while compiled code reads it.
-    let value = unsafe { &*binding.as_ptr() };
-    value.clone().ok_or_else(|| uninitialized(realm, name))
+    binding.get().ok_or_else(|| uninitialized(realm, name))
 }
 
 /// Assigns an initialized binding; before initialization this is a
 /// ReferenceError.
 #[inline]
 pub fn write(realm: &Realm, binding: &Binding, name: &str, value: Value) -> Result<(), Thrown> {
-    let mut slot = binding.borrow_mut();
-    if slot.is_none() {
+    if !binding.is_initialized() {
         return Err(uninitialized(realm, name));
     }
-    *slot = Some(value);
+    drop(binding.replace(Some(value)));
     Ok(())
 }
 
 /// Runs a declaration: the binding leaves its temporal dead zone.
 #[inline]
 pub fn initialize(binding: &Binding, value: Value) {
-    *binding.borrow_mut() = Some(value);
+    drop(binding.replace(Some(value)));
 }
 
 #[cold]
