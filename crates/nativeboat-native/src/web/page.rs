@@ -635,7 +635,7 @@ pub(super) const OPERATIONS: &[(&str, PageOp)] = &[
         // stable address, for as long as its windows' page realms; queued
         // jobs make no objects of this realm.
         let main = unsafe { &mut *(main as *mut Realm) };
-        main.enqueue(Box::new(move |main| {
+        main.enqueue(alloc::boxed::Box::new(move |main| {
             crate::electron_display_media::request(main, window, id, &origin, audio)
         }));
         unit()
