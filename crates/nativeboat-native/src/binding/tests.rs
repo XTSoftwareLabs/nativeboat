@@ -139,8 +139,8 @@ fn commonjs_namespaces_snapshot_enumerable_string_keys() {
 }
 
 /// A binding is its value and its place in the collector's registry, with
-/// no borrow flag: with the reference counts it fills a 48-byte block.
+/// no borrow flag: with the reference counts it fits a 48-byte block.
 #[test]
 fn bindings_stay_small() {
-    assert_eq!(core::mem::size_of::<CellData>(), 32);
+    assert_eq!(core::mem::size_of::<CellData>(), 24);
 }
